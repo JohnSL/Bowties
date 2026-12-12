@@ -110,6 +110,24 @@ bit 15 = P17.
 | `DIR <addr> <mask>` | Set direction. 1 = input, 0 = output, as in the TCA9535 register. |
 | `OUT <addr> <value>` | Write all 16 output bits. The host keeps track of what it last wrote. |
 
+`DIR` and `OUT` take a value of 1 to 4 hex digits. They work on any address
+from 20 to 27, whether or not the last `SCAN` found a board there. A board that
+doesn't answer gets `ERR 4`.
+
+**Send `OUT` before `DIR`.** The output register powers up as `FFFF`, and it
+applies only to lines set as outputs. If `DIR` comes first, a line drives high
+the moment it becomes an output. If `OUT` comes first, the line starts at the
+value the host chose.
+
+Some things to know about outputs:
+- **Outputs show up in `! IN`.** The input register reads the real pin level,
+  including lines set as outputs. An `OUT` that changes a line produces an
+  `! IN` while watching is on. The host can ignore bits it set as outputs.
+- **Direction and output values survive an ESP32 reset.** They live in the
+  TCA9535, which keeps them until it loses power. The host should send `OUT`
+  and `DIR` on each connection and not assume power-on defaults. See open
+  question 2.
+
 ### Device → host
 | Line | Meaning |
 |---|---|
@@ -133,18 +151,21 @@ reply.
 ### Error codes
 | Code | Meaning |
 |---|---|
-| 1 | Unknown command. This includes commands from later spikes that aren't implemented yet. |
+| 1 | Unknown command. |
 | 2 | Line too long. The limit is 64 characters. |
-| 3 | Bad argument, for example `WATCH` without `0` or `1`. |
+| 3 | Bad argument, for example `WATCH` without `0` or `1`, or an address outside 20–27. |
+| 4 | No response. The board at that address did not acknowledge the write. |
 
 ### Example session
 ```
 > HELLO
-< OK IOMonitor 0.2.0 proto=1
+< OK IOMonitor 0.3.0 proto=1
 > SCAN
 < BOARD 20 dir=FFFF in=0000
 < BOARD 21 dir=FFFF in=0004
 < OK 2
+> OUT 21 0000
+< OK
 > DIR 21 00FF
 < OK
 > WATCH 1
@@ -170,7 +191,7 @@ reply.
 - Tested: the DIP address can be changed while the board is powered. The next
   `SCAN` finds it at the new address.
 
-### Spike 2: input polling, `WATCH`, and `! IN` events (implemented, not yet tested on hardware)
+### Spike 2: input polling, `WATCH`, and `! IN` events (done)
 - `WATCH 1` starts polling and `WATCH 0` stops it. It is off at boot.
 - While watching, every 10 ms, read the input registers of each board found by the last `SCAN`.
   Send `! IN <addr> <value>` whenever the value differs from the last one
@@ -181,8 +202,16 @@ reply.
   matching bit changed. A blinking LED produces one line per edge. After
   `WATCH 0`, the lines stop.
 
+### Spike 3: `DIR` and `OUT` (implemented, not yet tested on hardware)
+- `DIR <addr> <mask>` writes configuration registers 6 and 7. `OUT <addr> <value>`
+  writes output registers 2 and 3. Both reply `OK`, or `ERR 4` if the board
+  doesn't answer.
+- **Done when:** on a GPIO board, `OUT` then `DIR` drives a line low and high,
+  and a Tower LCC input follows it (its producer event shows up on the LCC
+  bus). `SCAN` shows the new `dir=`, and with `WATCH 1` on, each `OUT` that
+  changes a line produces an `! IN`.
+
 ### Planned spikes
-3. `DIR` and `OUT`. Test by driving a Tower LCC input from a GPIO board.
 4. Desktop-side client in the simulator: find the port with `HELLO`, `SCAN`,
    configure, `WATCH 1`, and consume `! IN` events.
 

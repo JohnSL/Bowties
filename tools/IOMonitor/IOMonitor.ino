@@ -3,10 +3,11 @@
 //
 // Spike 1: board discovery (! READY, HELLO, SCAN).
 // Spike 2: input polling, WATCH, and ! IN events.
+// Spike 3: DIR and OUT.
 
 #include <Wire.h>
 
-static const char *FW_VERSION = "0.2.0";
+static const char *FW_VERSION = "0.3.0";
 static const int PROTO_VERSION = 1;
 
 static const uint8_t FIRST_ADDR = 0x20;
@@ -18,12 +19,14 @@ static const uint32_t POLL_INTERVAL_MS = 10;
 // TCA9535 registers. Each is the first of a port 0/port 1 pair; reading two
 // bytes from it returns port 0, then port 1.
 static const uint8_t REG_INPUT = 0x00;
+static const uint8_t REG_OUTPUT = 0x02;
 static const uint8_t REG_CONFIG = 0x06;
 
 // Error codes for ERR replies (see README).
 static const int ERR_UNKNOWN_COMMAND = 1;
 static const int ERR_LINE_TOO_LONG = 2;
 static const int ERR_BAD_ARGUMENT = 3;
+static const int ERR_NO_RESPONSE = 4;
 
 static const size_t MAX_LINE_LEN = 64;
 static char line[MAX_LINE_LEN + 1];
@@ -48,6 +51,29 @@ static bool readReg16(uint8_t addr, uint8_t reg, uint16_t &value) {
   uint8_t lo = Wire.read();
   uint8_t hi = Wire.read();
   value = (uint16_t)lo | ((uint16_t)hi << 8);
+  return true;
+}
+
+// Writes a 16-bit register pair: port 0 first, then port 1.
+static bool writeReg16(uint8_t addr, uint8_t reg, uint16_t value) {
+  Wire.beginTransmission(addr);
+  Wire.write(reg);
+  Wire.write((uint8_t)(value & 0xFF));
+  Wire.write((uint8_t)(value >> 8));
+  return Wire.endTransmission() == 0;
+}
+
+// Parses a hex token of 1 to 4 digits that is no greater than max.
+static bool parseHex(const char *text, uint16_t max, uint16_t &value) {
+  if (text == nullptr) return false;
+  size_t len = strlen(text);
+  if (len == 0 || len > 4) return false;
+  for (size_t i = 0; i < len; i++) {
+    if (!isxdigit((unsigned char)text[i])) return false;
+  }
+  unsigned long v = strtoul(text, nullptr, 16);
+  if (v > max) return false;
+  value = (uint16_t)v;
   return true;
 }
 
@@ -95,6 +121,29 @@ static void cmdWatch(const char *arg) {
   Serial.printf("OK\n");
 }
 
+// DIR <addr> <mask> writes the configuration registers; OUT <addr> <value>
+// writes the output registers. Both take any address in range, whether or not
+// the last SCAN found a board there.
+static void cmdWrite16(const char *name, uint8_t reg) {
+  uint16_t addr, value;
+  if (!parseHex(strtok(nullptr, " "), 0xFF, addr) || addr < FIRST_ADDR ||
+      addr > LAST_ADDR) {
+    Serial.printf("ERR %d expected %s <20-27> <hex value>\n", ERR_BAD_ARGUMENT,
+                  name);
+    return;
+  }
+  if (!parseHex(strtok(nullptr, " "), 0xFFFF, value)) {
+    Serial.printf("ERR %d expected %s <20-27> <hex value>\n", ERR_BAD_ARGUMENT,
+                  name);
+    return;
+  }
+  if (!writeReg16((uint8_t)addr, reg, value)) {
+    Serial.printf("ERR %d no response from %02X\n", ERR_NO_RESPONSE, addr);
+    return;
+  }
+  Serial.printf("OK\n");
+}
+
 // Reads the inputs of each board from the last SCAN and reports any change.
 // A board that doesn't answer is skipped silently; SCAN again rebuilds the
 // list.
@@ -120,6 +169,10 @@ static void handleLine(char *text) {
     cmdScan();
   } else if (strcasecmp(cmd, "WATCH") == 0) {
     cmdWatch(strtok(nullptr, " "));
+  } else if (strcasecmp(cmd, "DIR") == 0) {
+    cmdWrite16("DIR", REG_CONFIG);
+  } else if (strcasecmp(cmd, "OUT") == 0) {
+    cmdWrite16("OUT", REG_OUTPUT);
   } else {
     Serial.printf("ERR %d unknown command\n", ERR_UNKNOWN_COMMAND);
   }
