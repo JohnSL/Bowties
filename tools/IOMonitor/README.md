@@ -64,10 +64,19 @@ the desktop app.
 
 Reading both input registers from one board takes about 50 µs at 400 kHz, so a
 full sweep of all 8 boards takes well under 1 ms. The firmware polls every
-**10 ms**. A change is reported once it has been stable for **N consecutive
-samples** (default 3, about 30 ms). That keeps end-to-end latency far below the
-100 ms target and filters glitches when the LED-sense filter crosses its
-threshold.
+**10 ms** and reports any change at once, so the worst-case latency is about
+10 ms plus the USB transfer. That is far below the 100 ms target.
+
+### Why there is no debounce
+The firmware never sees a noisy input, so it doesn't debounce:
+- **LED outputs** go through the LED-sense board. Its RC filter and comparator
+  turn the PWM into a clean logic level. On an oscilloscope, a blinking LED
+  shows up as a clean square wave.
+- **Buttons and switches** are simulated in the desktop app. No physical
+  contacts are wired to the I/O boards, so there's no contact bounce.
+
+If a noisy source is ever wired straight to a GPIO board, debounce goes back on
+the candidates list.
 
 ## Design principles
 
@@ -97,6 +106,7 @@ bit 15 = P17.
 |---|---|
 | `HELLO` | Handshake. Replies with `OK IOMonitor <fw-version> proto=1`. |
 | `SCAN` | Probe 0x20–0x27. Sends one `BOARD` line per board found, then `OK <count>`. |
+| `WATCH <0\|1>` | Start (1) or stop (0) polling for input changes. Off at boot. |
 | `DIR <addr> <mask>` | Set direction. 1 = input, 0 = output, as in the TCA9535 register. |
 | `OUT <addr> <value>` | Write all 16 output bits. The host keeps track of what it last wrote. |
 
@@ -106,7 +116,15 @@ bit 15 = P17.
 | `OK [info]` / `ERR <code> <text>` | Final reply to a command. |
 | `BOARD <addr> dir=<mask> in=<value>` | One per board, in reply to `SCAN`. This is also how the host reads the current inputs. |
 | `! READY <fw-version>` | Sent after boot or reset. |
-| `! IN <addr> <value>` | The inputs on a board changed and are stable. Always sent; there is no on/off switch. |
+| `! IN <addr> <value>` | The inputs on a board changed. Sent only while `WATCH 1` is in effect. |
+
+`SCAN` only finds boards. Polling starts with `WATCH 1` and covers the boards
+found by the most recent `SCAN`. Changes are measured against the last value
+the host was told about, either `in=` from `SCAN` or the last `! IN`. That
+means a change that happens between `SCAN` and `WATCH 1`, or while watching is
+off, is reported on the first poll after `WATCH 1`. A `SCAN` while watching is
+on swaps in the new board list and keeps watching. If a board stops answering,
+polling skips it without a message. Running `SCAN` again rebuilds the list.
 
 Event lines can appear between the lines of a reply. The host tells them apart
 by the leading `!`. Command names are not case-sensitive. A blank line gets no
@@ -117,23 +135,26 @@ reply.
 |---|---|
 | 1 | Unknown command. This includes commands from later spikes that aren't implemented yet. |
 | 2 | Line too long. The limit is 64 characters. |
+| 3 | Bad argument, for example `WATCH` without `0` or `1`. |
 
 ### Example session
 ```
 > HELLO
-< OK IOMonitor 0.1.0 proto=1
+< OK IOMonitor 0.2.0 proto=1
 > SCAN
 < BOARD 20 dir=FFFF in=0000
 < BOARD 21 dir=FFFF in=0004
 < OK 2
 > DIR 21 00FF
 < OK
+> WATCH 1
+< OK
 < ! IN 20 0001
 ```
 
 ## Spikes
 
-### Spike 1: board discovery (implemented, not yet tested on hardware)
+### Spike 1: board discovery (done)
 - Start I²C and USB CDC, and print `! READY` at boot.
 - Implement `HELLO` and `SCAN`. `SCAN` probes 0x20–0x27 with an address-only
   write and reports the boards that answer.
@@ -146,12 +167,24 @@ reply.
     responder and reports them as `dir=` and `in=`. A fresh TCA9535 shows
     `dir=FFFF`. A responder whose registers can't be read is left out of the
     list.
+- Tested: the DIP address can be changed while the board is powered. The next
+  `SCAN` finds it at the new address.
+
+### Spike 2: input polling, `WATCH`, and `! IN` events (implemented, not yet tested on hardware)
+- `WATCH 1` starts polling and `WATCH 0` stops it. It is off at boot.
+- While watching, every 10 ms, read the input registers of each board found by the last `SCAN`.
+  Send `! IN <addr> <value>` whenever the value differs from the last one
+  reported. There is no debounce (see [Why there is no debounce](#why-there-is-no-debounce)).
+- No direction setup is needed: the TCA9535 powers up with every line an input.
+- **Done when:** with an LED-sense board on a Signal LCC, after `SCAN` and
+  `WATCH 1`, each LED that turns on or off produces one `! IN` line with the
+  matching bit changed. A blinking LED produces one line per edge. After
+  `WATCH 0`, the lines stop.
 
 ### Planned spikes
-2. Input polling, debounce, and `! IN` events. Test with an LED-sense board on a Signal LCC.
 3. `DIR` and `OUT`. Test by driving a Tower LCC input from a GPIO board.
 4. Desktop-side client in the simulator: find the port with `HELLO`, `SCAN`,
-   configure, and consume `! IN` events.
+   configure, `WATCH 1`, and consume `! IN` events.
 
 ### Candidates for later spikes
 These are left out under YAGNI. Each one comes back only when a real need
@@ -160,7 +193,6 @@ shows up.
 |---|---|
 | `SET <addr> <pin> <0\|1>` (write one pin) | If tracking the full output word on the host gets awkward. |
 | `READ <addr>` (read one board's inputs) | If running `SCAN` again to resync turns out to be too heavy or too slow. |
-| `WATCH <0\|1>` (turn events on or off) | If unsolicited events get in the way, for example during manual testing. |
 | Hot-plug events (`! LOST` / `! FOUND`) and I²C bus-error recovery | If boards get unplugged or the bus hangs often enough that running `SCAN` again is a nuisance. |
 | Request IDs echoed in replies | If the host starts timing out on commands and a late reply gets mistaken for the next one. |
 | Event sequence numbers | If events actually go missing, for example when the USB transmit buffer fills up. |
