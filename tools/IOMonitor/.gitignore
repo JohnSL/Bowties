@@ -1,0 +1,7 @@
+# Arduino Maker Workshop build output
+build/
+
+# The repo root ignores .vscode/; keep this sketch's board settings.
+!.vscode/
+.vscode/*
+!.vscode/arduino.json
