@@ -54,7 +54,19 @@ Open candidates:
 - **Resolved (E3b-0, 2026-11-23)**: `AppState.offline_changes_cache` is gone. Every IPC reads and writes rows through `LayoutState` (`upsert_pending_change`, `remove_pending_changes`, `set_pending_changes`); a Sync apply or session build removes rows from `LayoutState` directly, and `sync_layout_drafts` no longer copies rows in. The concept is named Pending Change in code; the file stays `offline-changes.yaml`.
 - **Resolved (E3b-1, 2026-11-23)**: the node tree's `modified_value` layer, the draft-to-backend mirror and `write_modified_values` are gone. Save and the Sync Panel write through one writer (`bowties-core/src/sync/writer.rs`), and "still waiting" is one predicate (`is_waiting` / `isWaitingPendingChange`).
 - **Watch**: `is_waiting` counts `Skipped` rows as waiting, but no code sets `Skipped` today. If E3b-2 or the Sync Panel starts persisting it, decide whether skipped rows show in the effective tree and the waiting count.
-- **Open**: the catalog still builds its own overlay instead of reading `effective_config_tree`. Tracked in `specs/backlog.md` ("Bowtie catalog reads configuration through the effective view").
+- **Open**: the catalog still builds its own overlay instead of reading `effective_config_tree`. Tracked in `specs/backlog.md` ("Bowtie catalog reads configuration through the effective view"). Planned: Spec 022 slice S10 points the catalog at a shared event-usage helper over the effective trees.
+
+### Two effective views of configuration values (open, 2026-12-13)
+- **Area**: the frontend tree view (`nodeTreeStore` from `get_node_tree`, captured over saved, with Pending Changes and `configChangesStore` drafts laid on top in the frontend), and the backend `LayoutState::effective_config_tree` (the same layers, synced through `sync_config_drafts`).
+- **Risk**: the two layering rules can diverge, so a value the UI shows differs from what backend readers (signaling facts, channel events, Spec 022 mismatches) see. Each new layer or precedence change must be made twice.
+- **Evidence**: Spec 022 `/design` (2026-12-13). Mismatches are derived in the backend, but field display uses the frontend overlay.
+- **Suggested action**: no refactor in Spec 022, which adds no layer (its captured layer contract keeps one base). If a future change touches precedence, consider making the backend effective view the single source and having the frontend render it.
+
+### Captured layer has a mixed contract (open, 2026-12-13; planned fix in Spec 022 S3)
+- **Area**: `bowties-core/src/layout/state.rs` (`config_tree_mut`, `captured`), `commands/cdi.rs` write-backs (~L1863, ~L2688, ~L2729), `commands/sync_panel.rs` (~L611), `commands/layout_capture.rs` save snapshot building.
+- **Risk**: `config_tree_mut` falls through to the saved tree when no captured tree exists, so write-backs mutate the saved layer on some nodes and the captured layer on others. Save builds snapshots from proxy data and stamps `capturedAt` at save time. "Unsaved actual values" cannot be detected or discarded.
+- **Evidence**: Spec 022 `/design` (2026-12-13); ADR-0015 2026-12-13 extension.
+- **Suggested action**: Spec 022 slice S3 (captured layer contract: only reads create unsaved differences, confirmed writes update both layers, Save commits captured into saved, Discard drops it).
 
 ### SNIP/PIP timeout resend: a deliberate JMRI divergence (resolved 2026-11-20, #28)
 - **Area**: `lcc-rs/src/peer_session.rs` (`handle_deadline`, `issue_snip_request` / `issue_pip_request`, `cached_snip` / `cached_pip`) and `bowties-core/src/node_proxy.rs` (the SNIP/PIP cache-hit gate).

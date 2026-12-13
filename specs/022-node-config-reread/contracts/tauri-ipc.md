@@ -1,0 +1,128 @@
+# Tauri IPC Contract: Re-Read Node Configuration
+
+All payloads use camelCase over IPC. Command modules own validation and error translation. The workflow lives in `app/src-tauri/src/reread/`, and the pure logic in `bowties-core/src/reread/`. Names are placements, and `/design` confirms them.
+
+## Commands
+
+### `reread_node_config`
+
+```ts
+invoke<RereadResult>('reread_node_config', { nodeId: string, timeoutMs?: number })
+```
+
+The command reads the whole node into a buffer and reconciles it (R1, R3). After that, it does exactly one of three things:
+
+| Outcome | Action |
+|---|---|
+| `hasLayoutChanges` | Writes the fresh tree, read time and dispositions into the node's captured layer (R5); the node becomes unsaved |
+| No changes, node persisted in the layout | Writes `capturedAt` to `nodes/<key>.yaml` (R6) |
+| No changes, node not persisted | Updates captured data in memory only |
+
+The command never writes to the node (FR-023).
+
+```ts
+type RereadResult =
+  | { kind: 'complete'; outcome: RereadOutcomeDto; staged: boolean; capturedAtPersisted: boolean }
+  | { kind: 'failed'; reason: RereadFailure; message: string }
+  | { kind: 'cancelled' };
+
+type RereadFailure =
+  | 'offline' | 'timeout' | 'readError' | 'incomplete'   // failedReads > 0
+  | 'cdiNotCached' | 'notEligible' | 'busy' | 'noLayout';
+```
+
+Guarantees:
+
+- On `failed` or `cancelled`, `LayoutState`, the proxy tree, Pending Changes and the files are all unchanged (FR-008, SC-003).
+- `busy` is returned while any configuration read is running (R2).
+- `notEligible` is returned when the backend can check the condition itself: the node is a placeholder, unknown, or already has unsaved captured changes.
+
+```ts
+interface RereadOutcomeDto {
+  nodeKey: string;
+  valuesRead: number;
+  cdiChanged: boolean;
+  changes: GroupedChangeDto[];
+  addedPaths: string[];
+  removedPaths: string[];
+  dispositions: { changeId: string; status: 'alreadyApplied' | 'conflict'; reason?: string }[];
+  bowtieEffects: { eventIdHex: string; name?: string; kind: BowtieEffectKind }[];
+  bowtieRemovals: string[];          // the frontend stages these as bowtie metadata delete deltas
+  hasLayoutChanges: boolean;
+}
+
+interface GroupedChangeDto {
+  path: string; space: number; offset: string;
+  oldValue: string | null; newValue: string | null;
+  group: 'unmanaged' | 'managedCompatible' | 'mismatch';
+  hidden: boolean;
+  owner?: OwnerDto;
+  elementPath: string[];             // for configFocusStore navigation to the element card
+}
+```
+
+### `cancel_config_reading` (existing)
+
+This command is reused to cancel the running re-read. It is checked between batches. Cancelling a queued re-read is frontend-only.
+
+### `get_layout_mismatches`
+
+```ts
+invoke<MismatchDto[]>('get_layout_mismatches')
+```
+
+Derived on demand (R10). An empty list is returned when no layout is open.
+
+```ts
+interface MismatchDto {
+  nodeKey: string;
+  path: string; space: number; offset: string;
+  elementPath: string[] | null;      // null for fieldMissing
+  kind: 'valueBreaksRule' | 'fieldMissing';
+  effectiveValue: string | null;
+  rule: { kind: 'fixed'; value: string } | { kind: 'restricted'; allowed: string[] } | { kind: 'notIn'; denied: string[] };
+  owner: OwnerDto;
+  restoreValue: string | null;       // null means Restore is not offered
+  resolutions: ('restore' | 'changeSetup' | 'leave')[];
+}
+
+type OwnerDto =
+  | { kind: 'facility'; facilityId: string; name: string }
+  | { kind: 'channel'; channelId: string; name: string; style: string };
+```
+
+### `get_managed_fields`
+
+```ts
+invoke<ManagedFieldSummaryDto>('get_managed_fields', { nodeKey: string })
+```
+
+Returns the node overview's "What Bowties manages on this node" list (FR-029): `{ owners: { owner: OwnerDto; fields: { path: string; label: string }[] }[] }`.
+
+### Save and Discard (existing commands, extended behaviour)
+
+- `save_layout_with_bus_writes` and `save_layout_directory` commit the captured layer into saved for every node (R5): snapshot config and offsets, `capturedAt` (the read time), `cdiRef`, and dispositions into `pending_changes`. Snapshots are built from LayoutState, captured over saved, not from separate proxy trees. The commands take no new argument.
+- `discard_captured_changes`: **new**, `invoke<void>('discard_captured_changes')`, called from the `layoutEditParticipants` discard entry. It drops the captured tree, read time, `cdiRef` and dispositions of every saved node.
+- `list_unsaved_captured_nodes`: **new**, `invoke<string[]>('list_unsaved_captured_nodes')`. It returns the node keys for which `has_unsaved_capture` is true. The `capturedChanges` dirty bucket rehydrates from it, and otherwise follows `RereadResult.staged`.
+
+### `update_menu_state` (existing, extended)
+
+New argument `can_reread_config: bool`, which drives Tools > "Re-read Configuration for Selected Node" (`menu-reread-config`).
+
+## Events
+
+### `node-reread-progress`
+
+```ts
+{ nodeId: string; elementsRead: number; totalElements: number; percentage: number }
+```
+
+Sent per batch while a re-read runs. This event is separate from `config-read-progress`, so the first-read acquisition listener does not react to it.
+
+### `menu-reread-config`
+
+Sent from `on_menu_event` (`lib.rs`) and mapped in `menuListeners.ts` to the `rereadConfig` handler. The handler re-reads the selected node.
+
+## Frontend API module
+
+`app/src/lib/api/reread.ts` provides typed wrappers: `rereadNodeConfig`, `getLayoutMismatches`, `getManagedFields`, `discardCapturedChanges`, `listUnsavedCapturedNodes` and `listenRereadProgress`.

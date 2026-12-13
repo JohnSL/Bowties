@@ -204,6 +204,14 @@ _Avoid_: aspect (when lamps are meant), color
 A Signal LCC slot that a facility configured: a mast, Logic conditional or Track Circuit for **Automatic Block Signals**, or a Direct Lamp Control row for a **Panel**. Derived, never stored: from the ABS signals' resources and the recorded Logic placement, and from the lamp channels in a panel's `lamps` slot. Recomposition reuses the same slots; removal resets only claimed slots. A slot that is needed but already in use is a blocking issue, never silently overwritten.
 _Avoid_: allocation, reservation, owned resource
 
+**Managed field**:
+A configuration field whose value Bowties expects, because a **Facility** produced it (every produced value is fixed) or a **Channel**'s **Style Constraint Contract** fixes or restricts it. For a managed field the **Layout** is authoritative; for every other field the node is. A field the contract only hides is not managed.
+_Avoid_: owned field, locked field, protected field
+
+**Mismatch**:
+A **Managed field** whose effective value (snapshot, then **Pending Changes**, then drafts) breaks what Bowties expects, including a managed field that no longer exists in the node's CDI. Derived on demand, never stored (ADR-0004), and never a **Facility Status**. Resolved by Restore Bowties' values, by changing the setup, or left as a warning.
+_Avoid_: conflict (a **Pending Change** status), drift, violation, error
+
 **Hardware-owned Channel**:
 See **Channel Ownership**.
 
@@ -261,6 +269,10 @@ _Avoid_: sync state, sync job, sync operation
 **Pending Change**:
 A configuration or bowtie edit recorded in the layout file that the board has not confirmed. Every Save records configuration drafts as Pending Changes, whether connected or not; a connected Save writes the ones it recorded and reads them back. Each row has a status (pending, conflict, failed, skipped, ...) and, when the board did not take the value, a reason. A row is removed once the board holds the planned value. Stored in `offline-changes.yaml` (legacy file name) alongside the layout file. A Pending Change is not a draft: drafts are unsaved edits that become Pending Changes when saved.
 _Avoid_: offline change, modified value, unsaved change, draft, queued change
+
+**Re-read Configuration**:
+The user action that reads one online node's whole configuration again, compares it with the layout snapshot, accepts unmanaged changes as unsaved changes, and reports **Mismatches**. A partial read changes nothing. Distinct from View > Refresh Nodes (discovery) and from the first-time **Config Read Session**.
+_Avoid_: refresh, sync, reload, reconcile (as the action name)
 
 **Config Read Session**:
 A multi-step orchestrated process that sequentially reads CDI and PIP from each discovered node, updates the node tree, and signals completion.
@@ -326,6 +338,7 @@ _Avoid_: "node store" (overloaded), "dirty store"
 - A **Channel** is bound to at most one **Facility Slot** at a time (Spec 018; ref-counting + fan-out are Future Considerations)
 - A **Facility** has exactly one derived **Facility Status** (`Incomplete` or `Wired`) computed from its slot fullness; status is never persisted (ADR-0004)
 - A **Style** has exactly one **Style Constraint Contract** governing its claimed pins' CDI fields
+- A **Managed field** has one or more expectations, each owned by one **Facility** or one **Channel**; a **Mismatch** is one failed expectation
 
 ## Flagged Ambiguities
 

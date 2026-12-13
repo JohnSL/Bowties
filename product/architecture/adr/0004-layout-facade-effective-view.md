@@ -61,6 +61,8 @@ Structured testable rules for the `/design` audit. Each invariant resolves to OK
 - (2026-11-26) The import boundary covers all eight edit-bearing stores — the four above plus `channelsStore`, `facilitiesStore`, `connectorSelectionsStore` and `pendingChangesStore` — including type-only, dynamic and relative-path imports from production files under `app/src/routes/**` and `app/src/lib/components/**`. Audit: `app/src/lib/layout/facadeBoundary.test.ts` (test files and `*TestSupport.ts` seeding helpers are exempt).
 - (2026-11-26) Facade reads are getter-only domain projections; facade writes are named commands. `$lib/layout` never re-exports a raw edit store. Audit: grep `index.ts` for `export { …Store }` of an edit store.
 
+- (2026-12-13, Spec 022; holds once slice S6 lands) Mismatches on managed fields are derived on demand from expectations (Style Constraint Contracts, and `compile_saved_facility` output) and `LayoutState::effective_config_tree`. They are never stored. Display sites read them only through `effectiveLayoutStore` (`mismatchesForNode` / `ForFacility` / `ForChannel`). Facility Status does not read them. Audit: grep the layout documents for any persisted mismatch field; grep components for mismatch reads that bypass the facade.
+
 When extending this ADR, add or amend invariants in this section rather than scattering them across the file.
 
 ## 2026-11-26 extension: enforced boundary with read projections and named commands
@@ -71,3 +73,28 @@ Spec 021 S6 closed the F8 drift (16 route/component files imported edit stores d
 - **Enforcement.** A Vitest guard scans production source via `import.meta.glob` raw imports. Rejected: an ESLint `no-restricted-imports` rule — the app has no ESLint setup, so it would add a new lint subsystem to the validation gate.
 - **Scope.** All eight Dirty Aggregation contributors, not only the original four, so no equivalent bypass remains.
 - **Discard.** Toolbar Discard moved out of `SaveControls` into `discardLayoutEdits()` (see ADR-0012 2026-11-26 extension).
+
+## 2026-12-13 extension: mismatches are derived, never stored (Spec 022)
+
+**Context.** A **Managed field** is a field whose value Bowties expects, because a
+Facility produced it or a Channel's Style Constraint Contract fixes or restricts
+it. After a re-read, an outside tool may have left a managed field breaking that
+expectation: a **Mismatch**.
+
+**Decision.** Mismatches are derived the same way Facility Status is. A pure core
+function compares the expectations with the effective values (captured over saved,
+then Pending Changes, then config drafts). A Pending Change or draft that carries
+the expected value therefore means there is no mismatch. Facility expectations come
+from `compile_saved_facility`, which compiles from the facility record and channel
+bindings with no allocation, release or outside-owner facts, so a drifted node
+cannot erase its own expectation. The layout is authoritative for managed fields,
+and the node is authoritative for every other field.
+
+Rejected: storing each facility's produced values in `facilities.yaml`. It stores
+derived data, needs a migration for existing layouts, and goes stale when inputs
+from another node change. Also rejected: reusing the editor's
+`compose_from_layout`. It is a proposal workflow that returns no edits when any
+issue exists, so a drifted pin could hide its own mismatch.
+
+**Consequences.** Mismatches persist across reopen and clear by themselves. They
+are refreshed from one owner. Facility Status stays structural.

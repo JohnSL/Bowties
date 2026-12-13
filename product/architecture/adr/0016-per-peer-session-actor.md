@@ -295,13 +295,15 @@ slice:
 
 1. **Single owner per peer.** For every discovered NodeID at most one
    `PeerSession` task exists at a time. Audit hint: grep for
-   `PeerSessionRegistry::spawn` — sole call site is the spawn-watcher
-   task in `peer_session_registry.rs`.
+   `PeerSession::spawn_with_tasks` — the only production call sites are
+   in `peer_session_registry.rs` (spawn-watcher and alias re-spawn
+   paths).
 2. **Sole spawner.** `PeerSession` construction happens exclusively
-   inside `PeerSessionRegistry::spawn`. Audit hint: grep for
-   `PeerSession::new` and `PeerSession::spawn` across the workspace —
-   zero call sites outside `peer_session_registry.rs` and its test
-   modules (`new_for_test` on `PeerSession` is `#[cfg(test)]` only).
+   inside `PeerSessionRegistry` (via `PeerSession::spawn_with_tasks`).
+   Audit hint: grep for `PeerSession::spawn_with_tasks` and
+   `PeerSession::spawn` across the workspace — zero production call
+   sites outside `peer_session_registry.rs`; the `lcc-rs/tests/`
+   harnesses and `#[cfg(test)]` helpers are exempt.
 3. **NodeID-carrying qualification.** Session spawn is triggered
    exclusively by MTI `0x0170` (VNI), `0x0100` (InitComplete), and
    `0x0701` (AMD). Audit hint: read the spawn-watcher's match arms;
@@ -318,10 +320,11 @@ slice:
    exchange completes. Audit hint: the actor's `run()` loop never
    assigns `self.active = Some(...)` when it is already `Some`.
 6. **Single outbound sender per peer.** Every outbound frame from
-   `PeerSession` is sent via `self.outbound` (the transport mpsc).
-   Audit hint: grep inside `peer_session.rs` for `TransportHandle::send`
-   / `send_direct` — zero direct calls; every outbound path goes
-   through `self.outbound`.
+   `PeerSession` is sent via its `self.transport` handle's queued
+   `send`, never `send_direct`. Audit hint: grep inside
+   `peer_session.rs` for `send_direct` — must be zero. (2026-12-13
+   audit: two `send_direct` calls remain; retirement is tracked by
+   idea #22.)
 7. **`TerminateDueToError` exactly once (live wire).** On our-fault
    exchange termination on a live wire, the session emits
    `TerminateDueToError` addressed to the peer exactly once before

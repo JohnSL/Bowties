@@ -264,6 +264,15 @@ OK / Drift / Unknown with file:line evidence.
   (per-node config values, profile group roles, synthetic `DiscoveredNode` list)
   from `state.layout_state` directly. Audit: grep `offline_bowtie_data` /
   `OfflineBowtieData` — must return zero matches in production source.
+- (2026-12-13, Spec 022; holds once slice S3 lands) The `captured` layer holds
+  **actual values read from the bus that are not yet saved**. Only a read creates
+  a difference between captured and saved. A bus write that the writer confirmed
+  updates saved and captured together. Save commits captured into saved and builds
+  node snapshots from `LayoutState` (captured over saved), with `capturedAt` set to
+  the read time. Discard drops the unsaved captured values of saved nodes. Audit:
+  every `config_tree_mut` / `set_config_tree` / `record_captured` caller in
+  `app/src-tauri/` follows this rule. A unit test asserts that a confirmed write
+  leaves `has_unsaved_capture` false.
 
 ## 2026-07-03 extension: draft-layer activation (Spec 018 / S6 bugfix)
 
@@ -551,3 +560,37 @@ identifiable malformed Block Indicator record is reported and dropped without
 rejecting valid neighbors. Malformed supported/unknown records and malformed
 YAML documents still fail explicitly; conversion must not silently discard
 current facility intent. Typed and rejected-wire records share backlink cleanup.
+
+## 2026-12-13 extension: the captured layer is the "actual, unsaved" layer (Spec 022)
+
+**Context.** Re-read Node Configuration (Spec 022) needs a place for values read
+back from a node that have not yet been saved. A node's configuration sits in a
+two-by-two grid: actual (on the node) versus planned (to write), and saved versus
+unsaved.
+
+| | Saved | Unsaved |
+|---|---|---|
+| **Actual** | saved snapshot | `captured` |
+| **Planned** | Pending Changes | config drafts |
+
+Today the captured layer's contract is mixed. `config_tree_mut` falls through to
+the saved tree, write-backs mutate whichever tree exists, and Save stamps
+`capturedAt` at save time from proxy data.
+
+**Decision.** Give the captured layer an explicit contract (see Invariants). A
+re-read writes its fresh, annotated tree into captured, and only after a complete
+read. It also writes there the read time, a changed `cdiRef`, and the Pending
+Change dispositions that Save applies. `get_node_tree` and
+`effective_config_tree` already serve captured over saved, so no reader changes.
+
+Rejected: a backend-held `RereadDraft` layer in `DraftLayer`. It would be a second
+"actual, unsaved" layer beside captured, would need precedence changes in
+`get_node_tree`, Save and frontend loading, and would leave the captured layer's
+mixed contract in place. Also rejected: writing re-read values into the snapshot
+immediately (contradicts ADR-0012), and staging them as config drafts (the writer
+would send the node's own values back to it).
+
+**Consequences.** Dirty Aggregation gains one bucket (`capturedChanges`) that
+mirrors `has_unsaved_capture`. The `config_tree_mut` writers in `cdi.rs` and
+`sync_panel.rs` must follow the rule. Spec 022 slice S3 delivers this as a
+behaviour-preserving refactor before re-read accepts changes.

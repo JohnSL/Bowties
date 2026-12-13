@@ -77,8 +77,8 @@ Tower-LCC+Q intentionally uses segment/group-wide declarations because each targ
 
 - **Governing ADR(s)**: ADR-0011, ADR-0004
 - **Owner**: `effectiveNodeStore` ([app/src/lib/layout/effectiveNodeStore.svelte.ts](../app/src/lib/layout/effectiveNodeStore.svelte.ts))
-  - `isDirty` getter (lines 217–229)
-  - `dirtyBreakdown` getter (lines 187–212) — typed snapshot with per-bucket counts
+  - `isDirty` getter (line ~239)
+  - `dirtyBreakdown` getter (line ~199) — typed snapshot with per-bucket counts
 - **Contributors** (each feeds one bucket into `dirtyBreakdown`):
   - `configChangesStore` ([app/src/lib/stores/configChanges.svelte.ts](../app/src/lib/stores/configChanges.svelte.ts)) — `config` bucket
   - `bowtieMetadataStore` ([app/src/lib/stores/bowtieMetadata.svelte.ts](../app/src/lib/stores/bowtieMetadata.svelte.ts)) — `metadata` bucket
@@ -96,8 +96,8 @@ Tower-LCC+Q intentionally uses segment/group-wide declarations because each targ
   - [app/src/routes/+page.svelte](../app/src/routes/+page.svelte#L1000) — window-close handler reads `isDirty` + `dirtyBreakdown`
 - **Discard counterpart** (Spec 021 S6): every bucket must be served by a `layoutEditParticipants` entry, the pending-revert special phase, or a named exemption in `discardBucketExemptions` ([app/src/lib/orchestration/layoutEditParticipants.ts](../app/src/lib/orchestration/layoutEditParticipants.ts)); `layoutEditParticipants.test.ts` fails on an unclassified bucket. `unsavedNewNodes`/`unsavedRemovedNodes` are exempt pending S7.
 - **Per-slice plumbing rule**: When adding a new edit-bearing store, extend `effectiveNodeStore.dirtyBreakdown` with a new bucket AND update the `isDirty` predicate in the same slice, and register a `layoutEditParticipants` discard (or a reasoned exemption). The store must also register a reset callback in `layoutLifecycleOrchestrator.resetForNewLayout()` (Lifecycle Reset seam). Consumers read exclusively through the `$lib/layout` facade — never re-derive from raw stores; `facadeBoundary.test.ts` enforces the import boundary.
-- **Last-modified**: 2026-11-26 (Spec 021 S6: route consumers on aggregate only; Discard participant registry)
-- **Last-audited**: 2026-11-25
+- **Last-modified**: 2026-12-13 (line refs refreshed; Spec 022 plans a `capturedChanges` bucket, added when slice S3 lands)
+- **Last-audited**: 2026-12-13 (Spec 022 `/design`: all 13 `DirtyBreakdown` keys classified by `layoutEditParticipants.ts:16-37`; no bucket drift)
 
 ### Notes
 
@@ -142,6 +142,9 @@ aggregate dirty owner.
   - `cdiCacheStore` (resetForNewLayout → reset)
   - `connectorSlotFocusStore` (resetForNewLayout → reset)
   - `eventStateStore` (resetForNewLayout, resetForFreshLiveSession → clear)
+  - `blockSignalsEditorOrchestrator` (resetForNewLayout; Spec 020)
+  - `panelEditorOrchestrator` (resetForNewLayout; Spec 021)
+  - `facilityDiagramOrchestrator` (resetForNewLayout)
   - `configReadStatusParticipant` (resetForNewLayout, resetForFreshLiveSession → clearConfigReadStatus)
 - **Consumers** (callers of `resetForNewLayout()` / `resetForFreshLiveSession()`):
   - [app/src/routes/+page.svelte](../app/src/routes/+page.svelte) — layout close / new / recovery
@@ -149,8 +152,8 @@ aggregate dirty owner.
 - **Per-slice plumbing rule**: When adding a new layout-scoped store, implement `LayoutScopedParticipant` on the store class and append it to the `layoutScopedParticipants` array. The dispatch loop handles lifecycle events and save-delta collection automatically — you cannot forget one. If the store is edit-bearing, also implement `collectDeltas()` on the same interface. Add the store to this seam entry in the same slice.
 - **Spec 020 additions (2026-11-22)**: `blockSignalsEditorOrchestrator` is a registered participant (`layoutLifecycleOrchestrator.ts` registry); its reset clears editor steps, Wiring choices, issues and any in-flight preview or compose check.
 - **Spec 021 additions (2026-11-25)**: `panelEditorOrchestrator` registers in `layoutScopedParticipants`; a layout reset closes the Panel editor and invalidates in-flight wiring-facts and Done results.
-- **Last-modified**: 2026-11-25 (Spec 021 S1 additions); 2026-11-22 (Spec 020 E1a additions)
-- **Last-audited**: 2026-11-07
+- **Last-modified**: 2026-12-13 (participant list completed: editor orchestrators and `facilityDiagramOrchestrator`); 2026-11-25 (Spec 021 S1 additions)
+- **Last-audited**: 2026-12-13 (Spec 022 `/design`: list matches `layoutScopedParticipants` in `layoutLifecycleOrchestrator.ts:71-94`)
 
 ### Notes
 
