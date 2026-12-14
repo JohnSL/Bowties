@@ -1860,22 +1860,27 @@ pub async fn get_node_tree(
 
             let mut layout_guard = state.layout_state.write().await;
             if let Some(ls) = layout_guard.as_mut() {
-                if let Some(tree) = ls.config_tree_mut(&parsed_key) {
-                    if !tree.profile_applied {
-                        if let Some((cdi, profile)) = &profile_data {
-                            let shared_daughterboards = crate::profile::load_shared_daughterboards(&app_handle).await;
-                            let selections = active_node_mode_selections(&state, &node_id).await;
-                            apply_profile_metadata_to_tree(
-                                tree,
-                                &node_id,
-                                profile,
-                                shared_daughterboards.as_ref(),
-                                cdi,
-                                &selections,
-                            );
-                        }
+                if let Some(existing) = ls.config_tree(&parsed_key) {
+                    let needs_annotation = !existing.profile_applied;
+                    if let (true, Some((cdi, profile))) = (needs_annotation, &profile_data) {
+                        let shared_daughterboards = crate::profile::load_shared_daughterboards(&app_handle).await;
+                        let selections = active_node_mode_selections(&state, &node_id).await;
+                        ls.annotate_trees(&parsed_key, |tree| {
+                            if !tree.profile_applied {
+                                apply_profile_metadata_to_tree(
+                                    tree,
+                                    &node_id,
+                                    profile,
+                                    shared_daughterboards.as_ref(),
+                                    cdi,
+                                    &selections,
+                                );
+                            }
+                        });
                     }
-                    return Ok(tree.clone());
+                    if let Some(tree) = ls.config_tree(&parsed_key) {
+                        return Ok(tree.clone());
+                    }
                 }
             }
         }
@@ -2610,13 +2615,13 @@ pub async fn read_all_config_values(
         let node_key_parsed = crate::node_key::NodeKey::from_node_id(parsed_node_id);
         let mut layout_guard = state.layout_state.write().await;
         if let Some(ls) = layout_guard.as_mut() {
-            let needs_new_tree = ls.config_tree(&node_key_parsed).is_none();
-            if needs_new_tree {
-                let tree = crate::node_tree::build_node_config_tree(&node_id, &cdi);
-                ls.set_config_tree(node_key_parsed, tree);
-            }
-            if let Some(tree) = ls.config_tree_mut(&node_key_parsed) {
-                crate::node_tree::merge_config_values_by_space(tree, &raw_data_by_space_address);
+            ls.merge_read_values(
+                &node_key_parsed,
+                || crate::node_tree::build_node_config_tree(&node_id, &cdi),
+                &raw_data_by_space_address,
+                &chrono::Utc::now().to_rfc3339(),
+            );
+            if let Some(tree) = ls.config_tree(&node_key_parsed) {
                 let leaf_count = crate::node_tree::count_leaves(tree);
                 eprintln!("[node_tree] node {} — tree updated with {} values ({} leaves total)",
                     node_id, raw_data_by_space_address.len(), leaf_count);
@@ -2685,7 +2690,7 @@ pub async fn read_all_config_values(
             if let Some(ls) = layout_guard.as_mut() {
                 for key in ls.all_tree_keys() {
                     let nid = key.to_string();
-                    if let Some(tree) = ls.config_tree_mut(&key) {
+                    ls.annotate_trees(&key, |tree| {
                         let path_roles = crate::node_tree::classify_leaf_roles_from_protocol(
                             tree,
                             &event_roles,
@@ -2694,7 +2699,7 @@ pub async fn read_all_config_values(
                             crate::node_tree::merge_event_roles(tree, &path_roles);
                             eprintln!("[node_tree] node {} — {} event roles merged", nid, path_roles.len());
                         }
-                    }
+                    });
                 }
             }
         }
@@ -2726,17 +2731,19 @@ pub async fn read_all_config_values(
                         ).await {
                             let mut layout_guard = state.layout_state.write().await;
                             if let Some(ls) = layout_guard.as_mut() {
-                                if let Some(tree) = ls.config_tree_mut(key) {
+                                if ls.config_tree(key).is_some() {
                                     let selections = active_node_mode_selections(&state, &nid).await;
-                                    let report = crate::profile::annotate_tree(tree, &profile, &selections, &cdi);
-                                    tree.unknown_variants = report.unknown_variants.clone();
-                                    eprintln!(
-                                        "[profile] {} — {} event roles, {} rules applied, {} warnings",
-                                        nid,
-                                        report.event_roles_applied,
-                                        report.rules_applied,
-                                        report.warnings.len()
-                                    );
+                                    ls.annotate_trees(key, |tree| {
+                                        let report = crate::profile::annotate_tree(tree, &profile, &selections, &cdi);
+                                        tree.unknown_variants = report.unknown_variants.clone();
+                                        eprintln!(
+                                            "[profile] {} — {} event roles, {} rules applied, {} warnings",
+                                            nid,
+                                            report.event_roles_applied,
+                                            report.rules_applied,
+                                            report.warnings.len()
+                                        );
+                                    });
                                     annotated_node_ids.push(nid.clone());
                                 }
                             }

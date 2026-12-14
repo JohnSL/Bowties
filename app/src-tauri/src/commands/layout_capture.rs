@@ -247,6 +247,17 @@ pub async fn capture_layout_snapshot(
     })
 }
 
+/// The `captured_at` a saved node snapshot carries: when the node's values were
+/// last read this session, else what the previous snapshot recorded, else the
+/// save time (a node with no read time and no history has only just been seen).
+fn resolve_node_captured_at(
+    read_at: Option<&str>,
+    previous: Option<&str>,
+    save_time: &str,
+) -> String {
+    read_at.or(previous).unwrap_or(save_time).to_string()
+}
+
 #[tauri::command]
 pub async fn save_layout_directory(
     path: String,
@@ -352,9 +363,16 @@ pub async fn save_layout_directory(
                 .get(&node_key)
                 .cloned()
                 .unwrap_or_default();
+            let node_captured_at = resolve_node_captured_at(
+                crate::node_key::NodeKey::parse(&node_key)
+                    .ok()
+                    .and_then(|k| layout_state_snapshot.as_ref()?.captured_node(&k)?.captured_at.as_deref()),
+                previous_snap_by_key.get(&node_key).map(|p| p.captured_at.as_str()),
+                &captured_at,
+            );
             let fresh = build_node_snapshot(
                 handle,
-                &captured_at,
+                &node_captured_at,
                 producer_events,
                 state.inner(),
                 layout_state_snapshot.as_ref(),
@@ -582,6 +600,7 @@ pub async fn save_layout_directory(
             layout_state.clear_drafts();
             layout_state.acknowledge_panel_migration();
             layout_state.clear_discovered_roles();
+            layout_state.commit_saved_nodes(&write_data.node_snapshots);
         }
     }
 
@@ -622,6 +641,23 @@ mod tests {
     // `layout::types::tests::s3_*`.
 
     use super::*;
+
+    #[test]
+    fn saved_node_captured_at_is_read_time_then_previous_then_save_time() {
+        let save = "2026-12-13T12:00:00Z";
+        // Read this session: the read time wins.
+        assert_eq!(
+            resolve_node_captured_at(Some("2026-12-13T10:00:00Z"), Some("2026-06-01T00:00:00Z"), save),
+            "2026-12-13T10:00:00Z"
+        );
+        // Not read this session: keep what was saved before.
+        assert_eq!(
+            resolve_node_captured_at(None, Some("2026-06-01T00:00:00Z"), save),
+            "2026-06-01T00:00:00Z"
+        );
+        // Never saved and never read: the save time.
+        assert_eq!(resolve_node_captured_at(None, None, save), save);
+    }
 
     /// Regression: a delta-deleted bowtie must not be resurrected.
     /// After the catalog merge elimination, the save flow only reads

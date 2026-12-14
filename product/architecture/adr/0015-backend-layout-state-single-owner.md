@@ -270,9 +270,18 @@ OK / Drift / Unknown with file:line evidence.
   updates saved and captured together. Save commits captured into saved and builds
   node snapshots from `LayoutState` (captured over saved), with `capturedAt` set to
   the read time. Discard drops the unsaved captured values of saved nodes. Audit:
-  every `config_tree_mut` / `set_config_tree` / `record_captured` caller in
-  `app/src-tauri/` follows this rule. A unit test asserts that a confirmed write
-  leaves `has_unsaved_capture` false.
+  `LayoutState` exposes no mutable tree handle that could belong to either layer
+  (`config_tree_mut` was removed in S3). Tree mutations go through intent-named
+  methods:
+  - `merge_read_values` writes captured only.
+  - `apply_confirmed_write` and `mark_leaf_read_only` write every tree layer and
+    the saved baseline.
+  - `annotate_trees` writes every tree layer.
+  - `discard_unsaved_captures` and `commit_saved_nodes` handle Discard and Save.
+
+  `set_config_tree` and `record_captured` stay for trees and captures of nodes
+  with no saved tree. Unit tests in `state.rs` assert that a confirmed write leaves
+  `has_unsaved_capture` false.
 
 ## 2026-07-03 extension: draft-layer activation (Spec 018 / S6 bugfix)
 
@@ -594,3 +603,29 @@ would send the node's own values back to it).
 mirrors `has_unsaved_capture`. The `config_tree_mut` writers in `cdi.rs` and
 `sync_panel.rs` must follow the rule. Spec 022 slice S3 delivers this as a
 behaviour-preserving refactor before re-read accepts changes.
+
+### 2026-12-13 amendment: how S3 delivered the contract
+
+Three decisions were approved in the S3 review:
+
+- **Intent-named mutators replace `config_tree_mut`.** A confirmed write updates
+  the saved tree, the saved snapshot baseline and any captured tree in one call.
+  Annotations (profile metadata, protocol event roles) run on every tree layer
+  present, because roles depend on each layer's own event-ID values and can be
+  neither copied between layers nor replayed on Discard.
+- **The first read writes captured only.** The captured tree is seeded from a
+  clone of the saved tree, or from a fresh build, and the read time is recorded.
+  `has_unsaved_capture` stays derived: it is true when the captured leaf values
+  differ from the saved tree by space and address, and it ignores annotations.
+  No first read runs for saved nodes on open or connect: opening a layout marks
+  every snapshot read, and connecting keeps that status. So connecting creates
+  no unsaved changes.
+- **S3 delivers only the backend half.** The `capturedChanges` bucket, its Discard
+  participant (which calls `discard_unsaved_captures`) and its Lifecycle Reset
+  registration move to S4, where re-read first produces unsaved captures. The
+  bucket is then fed by the re-read result. This replaces the Consequences
+  sentence above that assigned the bucket to S3.
+
+Save commits what it wrote back into `LayoutState.saved` (`commit_saved_nodes`).
+It stamps each node's `capturedAt` with the captured read time, falls back to the
+previous snapshot's `capturedAt`, and uses the save time only when neither exists.

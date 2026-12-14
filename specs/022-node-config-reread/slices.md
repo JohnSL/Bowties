@@ -2,7 +2,7 @@
 
 Branch: 022-node-config-reread
 Generated: 2026-12-13
-Status: 1/11 slices complete
+Status: 2/11 slices complete
 
 Slice IDs match the Architecture Assessment in [plan.md](plan.md). The roadmap lists them in build order: S3 comes before S2, so the captured layer contract and the meaning of `capturedAt` are settled before the read stage is split.
 
@@ -100,7 +100,7 @@ flowchart LR
 | # | Slice title | Label | Blocked by | Status |
 |---|---|---|---|---|
 | S1 | Select a node and see its overview | AFK | None | done |
-| S3 | Captured layer contract | REFACTOR | None | sketched |
+| S3 | Captured layer contract | REFACTOR | None | done |
 | S2 | Re-read an unchanged node, with cancel and failure | HITL | S1, S3 | sketched |
 | S4 | Accept outside changes | AFK | S2, S3 | sketched |
 | S5 | Queue and every entry point | AFK | S4 | sketched |
@@ -154,16 +154,39 @@ flowchart LR
 **Intent**: Invariant preserved: Save, Discard and Sync behave exactly as before. The captured layer now means "values actually on the node, not yet saved", and `capturedAt` records when the node was read.
 **Boundary**: Backend domain → Backend command → Store (Dirty Aggregation)
 **Blocked by**: None
-**Status**: sketched
+**Status**: done
+**Complexity**: M · **User stories**: FR-030 (read time), R5, R6 groundwork
 
-**Acceptance criteria**:
-- [ ] Save, Discard, Sync Apply and offline Pending Change save behave exactly as before. The existing suites are green.
-- [ ] A confirmed write to a node never marks the layout unsaved.
-- [ ] Opening a saved layout and connecting to its nodes creates no unsaved changes.
-- [ ] The Save toolbar, the unsaved-changes dialog, the close-layout prompt and the window-close prompt show the same counts as before. The new `capturedChanges` bucket is zero, has a Discard participant, and resets with the layout.
-- [ ] After Save, `capturedAt` in `nodes/<key>.yaml` is the time the node was read, not the time of the Save.
+**Acceptance criteria** *(amended 2026-12-13 by D3: the frontend bucket moves to S4)*:
+- [x] Save, Discard, Sync Apply and offline Pending Change save behave exactly as before. The existing suites are green.
+- [x] A confirmed write to a node never marks the layout unsaved: `has_unsaved_capture` stays false, with or without a captured tree.
+- [x] Opening a saved layout and connecting to its nodes creates no unsaved changes. A first read into a node with no saved tree leaves `has_unsaved_capture` false.
+- [x] `has_unsaved_capture` is false after Save. `LayoutState::discard_unsaved_captures` drops only unsaved captured trees and their read time, so those nodes fall back to the saved values.
+- [x] After Save, `capturedAt` in `nodes/<key>.yaml` is the time the node was read, not the time of the Save. A node not read this session keeps its previous `capturedAt`.
+
+**HITL decisions (approved 2026-12-13)**:
+- **D1 (A)**: `config_tree_mut` is removed. `LayoutState` offers intent-named mutators. `merge_read_values` writes only the captured layer. `apply_confirmed_write` and the read-only mark update the saved tree, the saved snapshot baseline and any captured tree together, which folds in `update_snapshot_config`. `annotate_trees` runs an annotation on every tree layer present.
+- **D2 (A)**: the first read writes only the captured layer. It seeds the captured tree from a clone of the saved tree, or builds a fresh one, and records `captured_at`. `has_unsaved_capture` stays derived: the captured tree's leaf values differ by path from the saved tree. Evidence: the first read never runs for saved nodes on open or connect (`offlineLayoutOrchestrator.ts` ~L127-167, `lifecycleTransitionMatrix.ts` ~L81-83, `page.route.test.ts` ~L878).
+- **D3 (B)**: S3 delivers only the backend half: the predicate, `discard_unsaved_captures`, the commit on Save, and `capturedAt` as the read time. The frontend `capturedChanges` bucket, the Discard IPC and participant, and the Lifecycle Reset registration land in S4 with their first producer. ADR-0015's Consequences get a dated amendment.
+
+**Tasks**:
+- [x] T1 Integration test (core): one table test of the contract over `LayoutState`. It covers a first read into a node with no saved tree and into a saved node, a confirmed write with and without a captured tree (saved tree, baseline and captured tree all updated, and `has_unsaved_capture` false), annotation reaching both layers, Discard dropping only unsaved captures, and the commit on Save clearing the predicate. (`bowties-core/src/layout/state.rs` tests)
+- [x] T2 Core: `CapturedNode.captured_at`, `merge_read_values(key, build_tree, values, read_at)`, and `has_unsaved_capture(key)` (compares leaf values only). (`state.rs`)
+- [x] T3 Core: `apply_confirmed_write` / `mark_leaf_read_only` over every tree layer present plus the saved baseline, and `annotate_trees(key, f)`. Remove `config_tree_mut` and its fall-through test. (`state.rs`)
+- [x] T4 Core: `discard_unsaved_captures()` and `commit_saved_nodes(snapshots)`. The latter replaces saved snapshots and trees with what was written and clears the committed captured trees and read times. (`state.rs`)
+- [x] T5 Backend: the read completion calls `merge_read_values`. The `get_node_tree` profile pass and the last-node role and profile passes call `annotate_trees`. `apply_write_effects` calls `apply_confirmed_write` and the read-only mark, and the separate baseline loop goes away. (`app/src-tauri/src/commands/cdi.rs`, `sync_panel.rs`)
+- [x] T6 Backend: Save stamps each node's `capturedAt` with the captured read time, falling back to the previous snapshot's `capturedAt`, then to the save time. After the write it calls `commit_saved_nodes`. Assert the read time on `SaveLayoutResult.nodeSnapshots`. (`app/src-tauri/src/commands/layout_capture.rs` + tests)
+- [x] T7 Validation: the bowties-core and app Rust suites, the frontend Vitest suite (unchanged surface), and a check that the changed-file set matches the slice.
+  - [x] Complete runner (`app/run-all-tests.ps1`), 2026-12-13: 3226 passed, 0 failed (Vitest 1949, bowties-core 667, tauri-backend 149, lcc-rs 461). Both Rust suites were re-run after the comment-only refactor pass and passed.
+  - [x] Changed-file set: `bowties-core/src/layout/state.rs`, `app/src-tauri/src/commands/{cdi,sync_panel,layout_capture}.rs`, plus docs (ADR-0015, `aiwiki/seams.md`, this file). No frontend change (D3).
+  - [x] No visual check: this REFACTOR slice has no user-visible surface.
 
 **Architecture note** *(REFACTOR with HITL review of the contract)*: This makes the captured layer's contract explicit (ADR-0015 extension). Confirmed writes update saved and captured together. Save builds snapshots from LayoutState, captured over saved. Discard drops unsaved captured values. It also adds a Dirty Aggregation contributor (`capturedChanges`), which needs a Discard participant and a Lifecycle Reset registration in the same slice. Review the contract before build: every later slice depends on it.
+
+**Implementation notes (S3)**:
+- `LayoutState` has no `config_tree_mut`. Tree writers are `merge_read_values` (captured only, records `captured_at`), `apply_confirmed_write` / `mark_leaf_read_only` (every layer plus the saved baseline), `annotate_trees` (every layer), `discard_unsaved_captures`, and `commit_saved_nodes`. `set_config_tree` remains for the `get_node_tree` slow path on nodes with no tree.
+- `sync_panel.rs` `fold_leaf_and_baseline_updates` pairs each `BaselineUpdate` with its `Commit` by node, space and offset. An unpaired baseline still goes through `update_snapshot_config`.
+- Save uses `resolve_node_captured_at(read_at, previous, save_time)`. The `commit_saved_nodes` call and the `merge_read_values` call in `cdi.rs` sit behind `AppHandle` and are covered through the core tests plus the full suites.
 
 **Re-cut note (after S1, 2026-12-13)**: the overview's "last read" time comes from `layoutNodeSnapshotsStore`, which the save workflow fills from `SaveLayoutResult.nodeSnapshots`. Once Save stamps `capturedAt` at the read time, the overview shows it without a frontend change. Cover this with an assertion on the save-result snapshots, not a UI change.
 
@@ -186,6 +209,11 @@ flowchart LR
 
 **Architecture note** *(HITL: new seam)*: This splits `read_all_config_values` into a read stage with no side effects and a commit stage, and one function builds, merges and annotates the tree for both the first read and re-read (F11). It replaces the shared cancel flag with a single-flight config-read guard (F6, ADR-0016), and adds `reread_node_config`, the `node-reread-progress` event and the single-node journaled `capturedAt` write. Every later slice reuses these shapes.
 
+**Re-cut note (after S3, 2026-12-13)**:
+- The first read already writes through `LayoutState::merge_read_values`, which writes captured only and records `captured_at`. When S2 splits the read into a read stage and a commit stage, the read stage builds the annotated tree and returns it with no `LayoutState` write. The first-read commit stays `merge_read_values`. The re-read "no changes" commit updates only the saved snapshot's `captured_at` and writes that node file. It must not leave a captured tree behind.
+- The re-read IPC result returns the persisted `capturedAt`, so `layoutNodeSnapshotsStore` is replaced from a backend value (S1 D1 follow-up).
+- The `capturedChanges` bucket, its Discard participant and its Lifecycle Reset registration are S4's (D3). S2 adds no dirty bucket.
+
 ### S4: Accept outside changes [AFK]
 
 **Intent**: Values changed in another tool are taken into the layout as unsaved changes. Save keeps them and Discard restores the old ones.
@@ -202,6 +230,7 @@ flowchart LR
 - [ ] A saved Pending Change that the node already matches counts as applied.
 - [ ] A saved Pending Change whose field the node changed to a third value shows as a conflict in the Sync Panel.
 - [ ] After a re-read with changes, the overview's Re-read button is disabled until Save or Discard, with a tooltip saying why.
+- [ ] *(moved from S3 by D3)* The new `capturedChanges` Dirty Aggregation bucket is fed from the re-read result. It has a Discard participant that calls the backend `discard_unsaved_captures`, and a Lifecycle Reset registration (`layoutEditParticipants.test.ts` and the registry test cover it).
 
 ### S5: Queue and every entry point [AFK]
 
