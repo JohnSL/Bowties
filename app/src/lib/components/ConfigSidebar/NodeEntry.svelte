@@ -33,11 +33,47 @@
   export let isSelected: boolean = false;
 
   const dispatch = createEventDispatcher<{
+    /** Row activated: select this node (parent also expands a collapsed node). */
+    select: { nodeId: string };
+    /** Chevron activated: toggle expansion only. */
     toggle: { nodeId: string };
+    collapse: { nodeId: string };
+    expand: { nodeId: string };
+    /** Double-click: set expansion to the opposite of its state before the gesture. */
+    setExpanded: { nodeId: string; expanded: boolean };
     readConfig: { nodeId: string };
   }>();
 
-  function handleClick() {
+  /** Expansion state captured at the first click of a click gesture. */
+  let expandedAtGestureStart: boolean | null = null;
+
+  function handleRowClick(event: MouseEvent) {
+    if (event.detail <= 1) expandedAtGestureStart = isExpanded;
+    dispatch('select', { nodeId });
+  }
+
+  function handleRowDoubleClick() {
+    const was = expandedAtGestureStart ?? isExpanded;
+    expandedAtGestureStart = null;
+    dispatch('setExpanded', { nodeId, expanded: !was });
+  }
+
+  function handleRowKeydown(event: KeyboardEvent) {
+    if (event.target !== event.currentTarget) return;
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      dispatch('select', { nodeId });
+    } else if (event.key === 'ArrowLeft') {
+      event.preventDefault();
+      dispatch('collapse', { nodeId });
+    } else if (event.key === 'ArrowRight') {
+      event.preventDefault();
+      dispatch('expand', { nodeId });
+    }
+  }
+
+  function handleChevronClick(event: Event) {
+    event.stopPropagation();
     dispatch('toggle', { nodeId });
   }
 
@@ -47,16 +83,29 @@
   }
 </script>
 
-<button
+<div
   class="node-entry"
   class:expanded={isExpanded}
   class:offline={isOffline}
   class:selected={isSelected}
-  on:click={handleClick}
+  role="treeitem"
+  tabindex="0"
+  aria-selected={isSelected}
   aria-expanded={isExpanded}
+  on:click={handleRowClick}
+  on:dblclick={handleRowDoubleClick}
+  on:keydown={handleRowKeydown}
   title={nodeTooltip ?? undefined}
 >
-  <span class="expand-icon" aria-hidden="true">{isExpanded ? '▾' : '▸'}</span>
+  <button
+    type="button"
+    class="expand-icon"
+    tabindex="-1"
+    aria-label={isExpanded ? 'Collapse' : 'Expand'}
+    aria-expanded={isExpanded}
+    on:click={handleChevronClick}
+    on:dblclick|stopPropagation
+  >{isExpanded ? '▾' : '▸'}</button>
 
   <span class="node-info">
     <NodeLabel parts={nodeParts} orientation="compact" />
@@ -117,12 +166,13 @@
       <span class="not-read-dot" aria-hidden="true"></span>
     </span>
   {/if}
-</button>
+</div>
 
 <style>
   .node-entry {
     display: flex;
     align-items: center;
+    box-sizing: border-box;
     width: 100%;
     padding: 8px 12px;
     background: none;
@@ -151,6 +201,11 @@
   }
 
   .expand-icon {
+    padding: 0;
+    background: none;
+    border: none;
+    cursor: pointer;
+    text-align: left;
     flex-shrink: 0;
     width: 18px;
     font-size: 22px;

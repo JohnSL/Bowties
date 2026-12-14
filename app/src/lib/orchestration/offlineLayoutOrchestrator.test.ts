@@ -82,6 +82,38 @@ function makeLayout(overrides: Partial<LayoutFile> = {}): LayoutFile {
 }
 
 describe('openOfflineLayoutWithReplay', () => {
+  it('holds the opened layout node snapshots in layoutNodeSnapshotsStore', async () => {
+    const { layoutNodeSnapshotsStore } = await import('$lib/stores/layoutNodeSnapshots.svelte');
+    layoutNodeSnapshotsStore.clear();
+    const snapshots = [{
+      nodeKey: '020157000001',
+      nodeId: '02.01.57.00.00.01',
+      capturedAt: '2026-06-06T00:00:00Z',
+    }] as unknown as OfflineNodeSnapshot[];
+    const result = {
+      layoutId: 'yard-layout',
+      capturedAt: '2026-04-25T00:00:00.000Z',
+      layout: makeLayout(),
+      offlineMode: true,
+      nodeCount: 1,
+      pendingChangeCount: 0,
+      partialNodes: [],
+      nodeSnapshots: snapshots,
+      recoveryOccurred: false,
+      loadWarnings: [],
+    };
+
+    await openOfflineLayoutWithReplay({
+      path: 'D:/Layouts/yard.layout.yaml',
+      openLayout: vi.fn(async () => result),
+      hydrateOfflineSnapshots: vi.fn(async () => {}),
+      resetSidebar: vi.fn(),
+    });
+
+    expect(layoutNodeSnapshotsStore.snapshots).toEqual(snapshots);
+    layoutNodeSnapshotsStore.clear();
+  });
+
   it('calls onOpened after a successful offline layout replay', async () => {
     const onOpened = vi.fn();
     const hydrateOfflineSnapshots = vi.fn(async () => {});

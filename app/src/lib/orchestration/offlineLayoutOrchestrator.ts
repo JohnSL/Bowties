@@ -9,6 +9,7 @@ import { bowtieCatalogStore } from '$lib/stores/bowties.svelte';
 import { layoutStore } from '$lib/stores/layout.svelte';
 import { pendingChangesStore } from '$lib/stores/pendingChanges.svelte';
 import { facilitiesStore } from '$lib/stores/facilities.svelte';
+import { layoutNodeSnapshotsStore } from '$lib/stores/layoutNodeSnapshots.svelte';
 import {
   failLayoutOpen,
   finishLayoutHydration,
@@ -21,14 +22,14 @@ import {
 interface OpenOfflineLayoutWithReplayArgs {
   path: string;
   openLayout: (path: string) => Promise<OpenLayoutResult>;
-  hydrateOfflineSnapshots: (snapshots: OfflineNodeSnapshot[]) => Promise<void>;
+  hydrateOfflineSnapshots: (snapshots: readonly OfflineNodeSnapshot[]) => Promise<void>;
   resetSidebar: () => void;
   hydrateConnectorSelections?: (layout: LayoutFile) => void;
   onOpened?: () => void;
 }
 
 interface BuildOfflineTreesFromSnapshotsArgs {
-  snapshots: OfflineNodeSnapshot[];
+  snapshots: readonly OfflineNodeSnapshot[];
   buildOfflineNodeTree: (nodeId: string) => Promise<NodeConfigTree>;
   onTreeBuildWarning?: (message: string) => void;
 }
@@ -78,7 +79,7 @@ interface RestoreRecentOfflineLayoutArgs {
 }
 
 export function buildOfflineDiscoveryNodes(
-  snapshots: OfflineNodeSnapshot[],
+  snapshots: readonly OfflineNodeSnapshot[],
   nodeIdStringToBytes: (nodeId: string) => number[],
 ): DiscoveredNode[] {
   return snapshots
@@ -409,6 +410,7 @@ export async function openOfflineLayoutWithReplay({
     } as const;
 
     layoutStore.hydrateOfflineLayout(result.layout, context);
+    layoutNodeSnapshotsStore.replace(result.nodeSnapshots);
   hydrateConnectorSelections?.(result.layout);
 
     startOfflineReplay();

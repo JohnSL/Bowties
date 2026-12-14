@@ -287,6 +287,14 @@ The `configReadStatusParticipant` wraps the standalone `clearConfigReadStatus()`
 
 **Invariant:** Every layout-scoped store or orchestrator that holds state which must not survive a layout close MUST implement `LayoutScopedParticipant` and be appended to the `layoutScopedParticipants` array. The registry-based dispatch tests in `layoutLifecycleOrchestrator.test.ts` spy on every registered participant and assert each is called.
 
+## 2026-12-13 extension: saved node snapshots and `savedReadAt` (Spec 022 / S1)
+
+**Problem:** The node overview needs the node's saved "last read" time (`capturedAt` in `nodes/<key>.yaml`). That value reached the frontend only in the open and save results, and the route kept them in a local `currentLayoutSnapshots` `$state`. Three open callbacks wrote it, and two `afterReset` hooks cleared it outside the participant registry, so it was per-node layout data that sat outside both this facade and the registry.
+
+**Decision:** Promote the snapshots to `layoutNodeSnapshotsStore`, following the same precedent as `partialCaptureNodesStore`. The open workflow (`openOfflineLayoutWithReplay`) and the save workflow (`saveLayoutOrchestrated`) write it with whole copies the backend returned (ADR-0002); it has no setter that takes a locally made value. Views read the time only through `effectiveNodeStore.savedReadAt(key)`, which returns null for nodes not in the saved layout. The store is a `LayoutScopedParticipant` that clears on `resetForNewLayout`. It deliberately has no `resetForFreshLiveSession`, because disconnect rehydrates the offline view from it.
+
+**Scope:** The store holds the saved cell only. An unsaved re-read time stays in the re-read session state (Spec 022 S2/S4) until Save. If the overview must later show the unsaved read time with captured-over-saved precedence, serve that from backend `LayoutState` (ADR-0015) rather than re-implementing the precedence in the frontend.
+
 ## Invariants
 
 Structured testable rules for the `/design` audit. Each invariant resolves to OK / Drift / Unknown with file:line evidence.

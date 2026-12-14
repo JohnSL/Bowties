@@ -43,6 +43,7 @@ const { nodeInfoStore } = await import('$lib/stores/nodeInfo');
 const { configReadNodesStore, markNodeConfigRead, clearConfigReadStatus } =
   await import('$lib/stores/configReadStatus');
 const { partialCaptureNodesStore } = await import('$lib/stores/partialCaptureNodes.svelte');
+const { layoutNodeSnapshotsStore } = await import('$lib/stores/layoutNodeSnapshots.svelte');
 const { layoutStore } = await import('$lib/stores/layout.svelte');
 const { configChangesStore } = await import('$lib/stores/configChanges.svelte');
 const { bowtieMetadataStore } = await import('$lib/stores/bowtieMetadata.svelte');
@@ -193,6 +194,27 @@ describe('effectiveNodeStore.isConfigRead', () => {
 });
 
 // ── 4. isPersistableInLayout — R5 regression contract ────────────────────────
+
+describe('effectiveNodeStore.savedReadAt', () => {
+  beforeEach(() => {
+    layoutNodeSnapshotsStore.clear();
+  });
+
+  it('returns the saved snapshot capturedAt for dotted and canonical keys', () => {
+    layoutNodeSnapshotsStore.replace([{ nodeKey: LIVE_A, capturedAt: '2026-01-02T03:04:05Z' } as never]);
+    expect(effectiveNodeStore.savedReadAt(LIVE_A)).toBe('2026-01-02T03:04:05Z');
+    expect(effectiveNodeStore.savedReadAt(LIVE_A_DOTTED)).toBe('2026-01-02T03:04:05Z');
+  });
+
+  it('returns capturedAt for placeholder keys', () => {
+    layoutNodeSnapshotsStore.replace([{ nodeKey: PLACEHOLDER, capturedAt: 'tp' } as never]);
+    expect(effectiveNodeStore.savedReadAt(PLACEHOLDER)).toBe('tp');
+  });
+
+  it('returns null for a node not in the saved layout', () => {
+    expect(effectiveNodeStore.savedReadAt(LIVE_B)).toBeNull();
+  });
+});
 
 describe('effectiveNodeStore.isPersistableInLayout', () => {
   it('is false for a live node that has a tree but has not been config-read (R5)', () => {

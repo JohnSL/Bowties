@@ -346,7 +346,7 @@ The full tables were produced in `/design` on 2026-12-13. Summary rows:
 **S2: Re-read an unchanged node, with cancel and failure**
 - Type: HITL. It splits the read stage, adds the single-flight guard (F6) and one annotated tree build (F11), and adds new IPC and a progress event.
 - Layers: Component → Orchestrator → Store → API → Backend command → Backend domain
-- Blocked by: S1
+- Blocked by: S1, S3 (S3 settles the meaning of `capturedAt` and the `config_tree_mut` writers before the read is split)
 - Test:
   - The first read behaves as before.
   - A failed, cancelled or incomplete read changes nothing (SC-003).
@@ -358,7 +358,7 @@ The full tables were produced in `/design` on 2026-12-13. Summary rows:
 **S3: [REFACTOR] Captured layer contract**
 - Type: REFACTOR (HITL review of the contract)
 - Layers: Backend domain → Backend command → Store (Dirty Aggregation)
-- Blocked by: None (can run in parallel with S1 and S2)
+- Blocked by: None. Built before S2.
 - Test:
   - A confirmed write never marks the layout unsaved.
   - Save builds snapshots from LayoutState, captured over saved.
@@ -379,7 +379,7 @@ The full tables were produced in `/design` on 2026-12-13. Summary rows:
 **S5: Queue and every entry point**
 - Type: AFK
 - Layers: Component → Orchestrator → Store → Util → Backend command (menu)
-- Blocked by: S2
+- Blocked by: S4 (the unsaved-edits rule must cover unsaved re-read changes)
 - Test: eligibility table, queue order and cancelling a queued re-read, `menuEnableState`, `menuListeners`, the shared `ContextMenu` (extracted from `NodeList`), and the SyncPanel tooltip.
 - Acceptance: the right-click and Tools items work. Queued rows show "Waiting…" and can be cancelled. Disabled entry points give reasons (FR-004, FR-005a). Sync Panel Apply is disabled with a tooltip while a re-read runs or is queued (FR-004a).
 

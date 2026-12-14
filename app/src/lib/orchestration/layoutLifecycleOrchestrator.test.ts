@@ -28,6 +28,7 @@ const { nodeTreeStore } = await import('$lib/stores/nodeTree.svelte');
 const { configReadNodesStore, markNodeConfigRead } = await import('$lib/stores/configReadStatus');
 const { nodeRoster } = await import('$lib/stores/nodeRoster.svelte');
 const { partialCaptureNodesStore } = await import('$lib/stores/partialCaptureNodes.svelte');
+const { layoutNodeSnapshotsStore } = await import('$lib/stores/layoutNodeSnapshots.svelte');
 const { layoutStore } = await import('$lib/stores/layout.svelte');
 const { channelsStore } = await import('$lib/stores/channels.svelte');
 const { facilitiesStore } = await import('$lib/stores/facilities.svelte');
@@ -102,10 +103,19 @@ beforeEach(() => {
   nodeTreeStore.reset();
   nodeRoster.clearLayoutScope();
   partialCaptureNodesStore.clear();
+  layoutNodeSnapshotsStore.clear();
   layoutStore.reset();
 });
 
 describe('layoutLifecycleOrchestrator.resetForNewLayout', () => {
+  it('clears the saved node snapshots of the closed layout', async () => {
+    layoutNodeSnapshotsStore.replace([{ nodeKey: LIVE_KEY, capturedAt: 't1' } as never]);
+
+    await layoutLifecycleOrchestrator.resetForNewLayout({ connected: false });
+
+    expect(layoutNodeSnapshotsStore.hasAny).toBe(false);
+  });
+
   it('clears placeholders so they do not leak into the new layout (R7)', async () => {
     seedPlaceholder();
     expect(nodeRoster.placeholderEntries.length).toBe(1);
@@ -207,6 +217,14 @@ describe('layoutLifecycleOrchestrator.resetForNewLayout', () => {
 });
 
 describe('layoutLifecycleOrchestrator.resetForFreshLiveSession', () => {
+  it('keeps the saved node snapshots (disconnect rehydrates from them)', () => {
+    layoutNodeSnapshotsStore.replace([{ nodeKey: LIVE_KEY, capturedAt: 't1' } as never]);
+
+    layoutLifecycleOrchestrator.resetForFreshLiveSession();
+
+    expect(layoutNodeSnapshotsStore.hasAny).toBe(true);
+  });
+
   it('preserves placeholders (they are layout-scoped, not bus-scoped)', () => {
     seedPlaceholder();
     seedLive();

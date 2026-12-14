@@ -29,6 +29,7 @@ import { nodeRoster } from '$lib/stores/nodeRoster.svelte';
 import { nodeTreeStore } from '$lib/stores/nodeTree.svelte';
 import { clearConfigReadStatus } from '$lib/stores/configReadStatus';
 import { partialCaptureNodesStore } from '$lib/stores/partialCaptureNodes.svelte';
+import { layoutNodeSnapshotsStore } from '$lib/stores/layoutNodeSnapshots.svelte';
 import { layoutStore, type ActiveLayoutMode } from '$lib/stores/layout.svelte';
 import { configChangesStore } from '$lib/stores/configChanges.svelte';
 import { bowtieMetadataStore } from '$lib/stores/bowtieMetadata.svelte';
@@ -70,6 +71,7 @@ const configReadStatusParticipant: LayoutScopedParticipant = {
  */
 export const layoutScopedParticipants: LayoutScopedParticipant[] = [
   partialCaptureNodesStore,
+  layoutNodeSnapshotsStore,
   nodeRoster,
   bowtieMetadataStore,
   pendingChangesStore,

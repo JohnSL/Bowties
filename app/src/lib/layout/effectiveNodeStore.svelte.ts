@@ -13,6 +13,7 @@
  *   - `nodeOrigin(key)`             → 'live-only' | 'layout-only' | 'both' | 'placeholder'
  *   - `isFullyCaptured(key)`        → tree present AND not partial-capture (ADR-0007)
  *   - `isConfigRead(key)`           → configReadNodesStore membership
+ *   - `savedReadAt(key)`            → saved snapshot `capturedAt`, or null when not in the saved layout
  *   - `isPersistableInLayout(key)`  → fullyCaptured ∧ (configRead ∨ placeholder)
  *   - `unsavedInMemoryNodeIds`      → live persistable additions absent from
  *                                       `layoutStore.activeContext.layoutNodeIds`
@@ -31,6 +32,7 @@ import { nodeTreeStore } from '$lib/stores/nodeTree.svelte';
 import { nodeInfoStore } from '$lib/stores/nodeInfo';
 import { configReadNodesStore } from '$lib/stores/configReadStatus';
 import { partialCaptureNodesStore } from '$lib/stores/partialCaptureNodes.svelte';
+import { layoutNodeSnapshotsStore } from '$lib/stores/layoutNodeSnapshots.svelte';
 import { layoutStore } from '$lib/stores/layout.svelte';
 import { configChangesStore } from '$lib/stores/configChanges.svelte';
 import { bowtieMetadataStore } from '$lib/stores/bowtieMetadata.svelte';
@@ -137,6 +139,11 @@ class EffectiveNodeStore {
 
   isConfigRead(key: NodeKeyInput): boolean {
     return this._read.has(toCanonicalNodeKey(key));
+  }
+
+  /** When the saved layout last captured this node's config; null if not saved. */
+  savedReadAt(key: NodeKeyInput): string | null {
+    return layoutNodeSnapshotsStore.get(key)?.capturedAt ?? null;
   }
 
   // ── Persistability ───────────────────────────────────────────────────────

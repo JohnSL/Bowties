@@ -132,6 +132,7 @@ describe('S8.11 — placeholder lifecycle (Scenario B: save)', () => {
         warnings: [],
         layout: EMPTY_LAYOUT,
         persistedNodeIds: [nodeKey],
+        nodeSnapshots: [],
         capturedDeltas: deltas,
       }));
       const rebuildCatalog = vi.fn(async () => ({

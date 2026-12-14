@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LayoutFile, LayoutEditDelta } from '$lib/types/bowtie';
 import type { BowtieCatalog } from '$lib/api/tauri';
 import type { SaveLayoutResult, SaveWithBusWriteResult } from '$lib/api/layout';
+import { layoutNodeSnapshotsStore } from '$lib/stores/layoutNodeSnapshots.svelte';
 import { saveLayoutOrchestrated, type SaveLayoutOrchestratedArgs } from './saveLayoutOrchestrator';
 
 function makeLayout(): LayoutFile {
@@ -135,6 +136,17 @@ describe('saveLayoutOrchestrated', () => {
     const result = await saveLayoutOrchestrated(baseArgs());
 
     expect(result.nodeSnapshots).toEqual(snapshots);
+  });
+
+  it('holds the saved snapshots in layoutNodeSnapshotsStore (offline save)', async () => {
+    layoutNodeSnapshotsStore.clear();
+    const snapshots = [{ nodeKey: '020157000001', capturedAt: '2026-06-06T00:00:00Z' }] as any;
+    saveFile.mockResolvedValue(makeSaveResult({ nodeSnapshots: snapshots }));
+
+    await saveLayoutOrchestrated(baseArgs());
+
+    expect(layoutNodeSnapshotsStore.snapshots).toEqual(snapshots);
+    layoutNodeSnapshotsStore.clear();
   });
 
   it('does not clear metadata or mark clean if saveFile throws', async () => {
@@ -297,6 +309,17 @@ describe('saveLayoutOrchestrated — saveWithBusWrites path', () => {
     await saveLayoutOrchestrated(busWriteArgs());
 
     expect(hydrateLayout).toHaveBeenCalledWith(persistedLayout);
+  });
+
+  it('holds the saved snapshots in layoutNodeSnapshotsStore (bus-write save)', async () => {
+    layoutNodeSnapshotsStore.clear();
+    const snapshots = [{ nodeKey: '020157000001', capturedAt: '2026-06-06T00:00:00Z' }] as any;
+    saveWithBusWrites.mockResolvedValue(makeBusWriteResult({ nodeSnapshots: snapshots }));
+
+    await saveLayoutOrchestrated(busWriteArgs());
+
+    expect(layoutNodeSnapshotsStore.snapshots).toEqual(snapshots);
+    layoutNodeSnapshotsStore.clear();
   });
 
   it('passes nodeSnapshots through from saveWithBusWrites result (Bug 2b regression)', async () => {

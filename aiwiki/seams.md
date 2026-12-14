@@ -125,6 +125,7 @@ aggregate dirty owner.
 - **Dispatch mechanism**: Registry-driven. Every layout-scoped store or orchestrator implements `LayoutScopedParticipant` (optional `resetForNewLayout()` and `resetForFreshLiveSession()` methods) and is registered in the exported `layoutScopedParticipants` array. The orchestrator loops over the array for each lifecycle event.
 - **Participants** (registered in `layoutScopedParticipants`):
   - `partialCaptureNodesStore` (resetForNewLayout)
+  - `layoutNodeSnapshotsStore` (resetForNewLayout → clear; no resetForFreshLiveSession, because disconnect rehydrates from it; Spec 022 S1)
   - `nodeRoster` (resetForNewLayout → clearLayoutScope, resetForFreshLiveSession → replaceLiveRoster)
   - `bowtieMetadataStore` (resetForNewLayout → clearAll)
   - `pendingChangesStore` (resetForNewLayout → clear)
@@ -152,7 +153,7 @@ aggregate dirty owner.
 - **Per-slice plumbing rule**: When adding a new layout-scoped store, implement `LayoutScopedParticipant` on the store class and append it to the `layoutScopedParticipants` array. The dispatch loop handles lifecycle events and save-delta collection automatically — you cannot forget one. If the store is edit-bearing, also implement `collectDeltas()` on the same interface. Add the store to this seam entry in the same slice.
 - **Spec 020 additions (2026-11-22)**: `blockSignalsEditorOrchestrator` is a registered participant (`layoutLifecycleOrchestrator.ts` registry); its reset clears editor steps, Wiring choices, issues and any in-flight preview or compose check.
 - **Spec 021 additions (2026-11-25)**: `panelEditorOrchestrator` registers in `layoutScopedParticipants`; a layout reset closes the Panel editor and invalidates in-flight wiring-facts and Done results.
-- **Last-modified**: 2026-12-13 (participant list completed: editor orchestrators and `facilityDiagramOrchestrator`); 2026-11-25 (Spec 021 S1 additions)
+- **Last-modified**: 2026-12-13 (Spec 022 S1: `layoutNodeSnapshotsStore` added); 2026-12-13 (participant list completed: editor orchestrators and `facilityDiagramOrchestrator`); 2026-11-25 (Spec 021 S1 additions)
 - **Last-audited**: 2026-12-13 (Spec 022 `/design`: list matches `layoutScopedParticipants` in `layoutLifecycleOrchestrator.ts:71-94`)
 
 ### Notes

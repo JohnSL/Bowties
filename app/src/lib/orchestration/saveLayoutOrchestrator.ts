@@ -21,6 +21,7 @@ import type { SaveLayoutResult, SaveWithBusWriteResult, SaveWriteCounts, Offline
 import type { ActiveLayoutContext } from '$lib/stores/layout.svelte';
 import { normalizeLayoutTitle } from '$lib/utils/layoutPath';
 import { facilitiesStore } from '$lib/stores/facilities.svelte';
+import { layoutNodeSnapshotsStore } from '$lib/stores/layoutNodeSnapshots.svelte';
 
 export interface SaveLayoutOrchestratedArgs {
   // ── Online path ─────────────────────────────────────────────────────────
@@ -210,6 +211,10 @@ export async function saveLayoutOrchestrated({
     const catalog = await rebuildCatalog(persistedLayout);
     setCatalog(catalog);
   }
+
+  // 1b. The backend returned the authoritative saved snapshots. Hold them so
+  //     the saved "last read" time and the disconnect rehydration see them.
+  layoutNodeSnapshotsStore.replace(nodeSnapshots);
 
   // 2. ADR-0002: hydrate layout store from backend's authoritative copy.
   hydrateLayout(persistedLayout);

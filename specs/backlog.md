@@ -141,3 +141,7 @@
   * `startRemoval` / `confirmRemoval` (Spec 021 S4) sequence preview → dialog → `removeFacility` → re-preview on `planChanged` inside the component. Move that sequencing behind one `facilityOrchestrator` (or a small removal-dialog store) action so the component only renders the dialog state and emits confirm/cancel.
 * Removing an Automatic Block Signals facility with board Logic placement has no backend test
   * `compose_facility_removal` (Spec 021 S4) carries over the Logic-placement filter of the old ABS removal verbatim, but no Rust test removes a facility whose groups appear in `logicPlacement`. Add one in `app/src-tauri/src/signaling/compose.rs`.
+* Config sidebar tree semantics (accessibility)
+  * Since Spec 022 S1, `NodeEntry` rows are `role="treeitem"` (with `aria-expanded` and `aria-selected`), but their container is `<nav aria-label="Discovered nodes">` in `ConfigSidebar.svelte`, the segment lists use `role="list"`, and `SegmentEntry` rows are not treeitems. Screen readers therefore see treeitems with no tree.
+  * Approach: keep the nav landmark and put `role="tree"` on an inner list. Make each node's segment list a `role="group"`, make the segment rows treeitems with `aria-level`, and move focus with Up/Down across nodes and segments. Left and Right already collapse and expand node rows.
+  * Prerequisite: none.

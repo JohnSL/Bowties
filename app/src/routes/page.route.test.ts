@@ -5,6 +5,7 @@ import type { CloseLayoutResult, OpenLayoutResult } from '$lib/api/layout';
 import { clearConfigReadStatus, configReadNodesStore, markNodeConfigRead } from '$lib/stores/configReadStatus';
 import { configSidebarStore } from '$lib/stores/configSidebar';
 import { nodeInfoStore } from '$lib/stores/nodeInfo';
+import { layoutNodeSnapshotsStore } from '$lib/stores/layoutNodeSnapshots.svelte';
 import { nodeTreeStore } from '$lib/stores/nodeTree.svelte';
 import { layoutStore } from '$lib/stores/layout.svelte';
 import { bowtieMetadataStore } from '$lib/stores/bowtieMetadata.svelte';
@@ -176,7 +177,6 @@ vi.mock('$lib/stores/bowties.svelte', async () => {
   };
 });
 
-vi.mock('$lib/components/SegmentView.svelte', async () => await import('$lib/test/StubComponent.svelte'));
 
 vi.mock('$lib/components/CdiXmlViewer.svelte', async () => await import('$lib/test/StubComponent.svelte'));
 
@@ -876,5 +876,44 @@ describe('+page channel resolution timing (Spec 017 / S1)', () => {
     // And no CDI read should be needed to make that happen.
     const calls = invokeRef.mock.calls.map((c) => c[0]);
     expect(calls).not.toContain('read_all_config_values');
+  });
+});
+describe('+page node overview (Spec 022 / S1)', () => {
+  const nodeId = '02.01.57.00.00.01';
+
+  async function discoverReadNodeWithSnapshot() {
+    layoutNodeSnapshotsStore.replace([
+      { nodeKey: '020157000001', capturedAt: '2026-04-25T12:00:00.000Z' } as any,
+    ]);
+    render(Page);
+    await waitFor(() => expect(probeNodesRef).toHaveBeenCalledTimes(1));
+
+    const discovered = eventHandlers.get('lcc-node-discovered');
+    await discovered?.({
+      payload: { nodeId, alias: 0x123, timestamp: '2026-04-25T12:00:00.000Z' },
+    });
+    await waitFor(() => expect(screen.getByText('East Panel')).toBeInTheDocument());
+    markNodeConfigRead(nodeId);
+  }
+
+  it('shows the node overview when a node row is clicked, and not once a segment is selected', async () => {
+    await discoverReadNodeWithSnapshot();
+
+    await fireEvent.click(screen.getByRole('treeitem', { name: /East Panel/ }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('region', { name: 'Node overview' })).toBeInTheDocument();
+    });
+    expect(screen.getByRole('heading', { name: 'East Panel' })).toBeInTheDocument();
+    expect(
+      screen.getByText(new Date('2026-04-25T12:00:00.000Z').toLocaleString()),
+    ).toBeInTheDocument();
+    expect(get(configSidebarStore).expandedNodeIds).toContain(get(configSidebarStore).selectedNodeId);
+
+    configSidebarStore.selectSegment(nodeId, 'seg:0', 'Segment A');
+
+    await waitFor(() => {
+      expect(screen.queryByRole('region', { name: 'Node overview' })).not.toBeInTheDocument();
+    });
   });
 });

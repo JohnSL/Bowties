@@ -165,23 +165,50 @@ function createConfigSidebarStore() {
     subscribe,
 
     /**
-     * Toggle expansion of a node entry in the sidebar.
+     * Toggle expansion of a node entry in the sidebar (chevron).
      * FR-015: Expanding does NOT collapse previously expanded nodes.
-     * Clicking a node header selects that node and clears any active segment.
+     * Expansion only; selection is unchanged.
      */
     toggleNodeExpanded(nodeId: string): void {
       update(state => {
         const isExpanded = state.expandedNodeIds.includes(nodeId);
         return {
           ...state,
-          selectedNodeId: nodeId,
-          selectedSegment: null,
-          cardDeck: null,
           expandedNodeIds: isExpanded
             ? state.expandedNodeIds.filter(id => id !== nodeId)
             : [...state.expandedNodeIds, nodeId],
         };
       });
+    },
+
+    /** Set a node's expansion explicitly (idempotent). Selection is unchanged. */
+    setNodeExpanded(nodeId: string, expanded: boolean): void {
+      update(state => {
+        const isExpanded = state.expandedNodeIds.includes(nodeId);
+        if (isExpanded === expanded) return state;
+        return {
+          ...state,
+          expandedNodeIds: expanded
+            ? [...state.expandedNodeIds, nodeId]
+            : state.expandedNodeIds.filter(id => id !== nodeId),
+        };
+      });
+    },
+
+    /**
+     * Select a node row: clears any active segment/card deck and expands the
+     * node if collapsed. Never collapses an expanded node (FR-030).
+     */
+    selectNode(nodeId: string): void {
+      update(state => ({
+        ...state,
+        selectedNodeId: nodeId,
+        selectedSegment: null,
+        cardDeck: null,
+        expandedNodeIds: state.expandedNodeIds.includes(nodeId)
+          ? state.expandedNodeIds
+          : [...state.expandedNodeIds, nodeId],
+      }));
     },
 
     /** Track which node the user most recently interacted with. */

@@ -13,6 +13,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/svelte';
+import { get } from 'svelte/store';
 import { nodeInfoStore } from '$lib/stores/nodeInfo';
 import { toCanonicalNodeKey } from '$lib/utils/nodeKey';
 import { configSidebarStore } from '$lib/stores/configSidebar';
@@ -276,16 +277,59 @@ describe('ConfigSidebar.svelte', () => {
     expect(state.selectedSegment?.segmentId).toBe('seg:0');
   });
 
-  it('collapses a node when clicked a second time (FR-002)', () => {
+  it('row click on an expanded node keeps it expanded and selected (FR-030)', async () => {
     setNodeInfo([['02.01.57.00.00.01', MOCK_NODE as any]]);
+    nodeTreeStore.setTree('02.01.57.00.00.01', { nodeId: '02.01.57.00.00.01', identity: null, segments: [] } as any);
     render(ConfigSidebar);
 
-    configSidebarStore.toggleNodeExpanded('02.01.57.00.00.01');
-    configSidebarStore.toggleNodeExpanded('02.01.57.00.00.01');
+    await fireEvent.click(screen.getByText('Test Node'), { detail: 1 });
+    await fireEvent.click(screen.getByText('Test Node'), { detail: 1 });
 
-    let state: any;
-    configSidebarStore.subscribe(s => (state = s))();
-    expect(state.expandedNodeIds).not.toContain('02.01.57.00.00.01');
+    const state = get(configSidebarStore);
+    expect(state.expandedNodeIds).toEqual(['020157000001']);
+    expect(state.selectedNodeId).toBe('020157000001');
+  });
+
+  it('chevron collapses an expanded node without changing selection (FR-030)', async () => {
+    setNodeInfo([['02.01.57.00.00.01', MOCK_NODE as any]]);
+    nodeTreeStore.setTree('02.01.57.00.00.01', { nodeId: '02.01.57.00.00.01', identity: null, segments: [] } as any);
+    render(ConfigSidebar);
+    await fireEvent.click(screen.getByText('Test Node'), { detail: 1 });
+
+    await fireEvent.click(screen.getByRole('button', { name: /collapse/i }));
+
+    const state = get(configSidebarStore);
+    expect(state.expandedNodeIds).toEqual([]);
+    expect(state.selectedNodeId).toBe('020157000001');
+  });
+
+  it('ArrowLeft collapses and ArrowRight expands the focused node row', async () => {
+    setNodeInfo([['02.01.57.00.00.01', MOCK_NODE as any]]);
+    nodeTreeStore.setTree('02.01.57.00.00.01', { nodeId: '02.01.57.00.00.01', identity: null, segments: [] } as any);
+    render(ConfigSidebar);
+    const row = screen.getByRole('treeitem');
+
+    await fireEvent.keyDown(row, { key: 'ArrowRight' });
+    expect(get(configSidebarStore).expandedNodeIds).toEqual(['020157000001']);
+    await fireEvent.keyDown(row, { key: 'ArrowLeft' });
+    expect(get(configSidebarStore).expandedNodeIds).toEqual([]);
+  });
+
+  it('double-click on an expanded row nets to collapsed, on a collapsed row to expanded', async () => {
+    setNodeInfo([['02.01.57.00.00.01', MOCK_NODE as any]]);
+    nodeTreeStore.setTree('02.01.57.00.00.01', { nodeId: '02.01.57.00.00.01', identity: null, segments: [] } as any);
+    render(ConfigSidebar);
+    const row = () => screen.getByRole('treeitem');
+    const dbl = async () => {
+      await fireEvent.click(row(), { detail: 1 });
+      await fireEvent.click(row(), { detail: 2 });
+      await fireEvent.dblClick(row());
+    };
+
+    await dbl();
+    expect(get(configSidebarStore).expandedNodeIds).toEqual(['020157000001']);
+    await dbl();
+    expect(get(configSidebarStore).expandedNodeIds).toEqual([]);
   });
 
   it('shows segments on remount without requiring the user to re-expand the node (route change)', async () => {

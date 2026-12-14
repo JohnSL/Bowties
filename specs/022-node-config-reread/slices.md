@@ -1,0 +1,322 @@
+# Slices: Re-Read Node Configuration
+
+Branch: 022-node-config-reread
+Generated: 2026-12-13
+Status: 1/11 slices complete
+
+Slice IDs match the Architecture Assessment in [plan.md](plan.md). The roadmap lists them in build order: S3 comes before S2, so the captured layer contract and the meaning of `capturedAt` are settled before the read stage is split.
+
+## Architecture
+
+### Before
+
+```mermaid
+flowchart LR
+    Sidebar[NodeEntry row<br/>click toggles expansion] --> Route[Config route<br/>SegmentView only]
+    FirstRead[First-read acquisition] --> ReadAll[read_all_config_values<br/>reads + mutates proxy/state]
+    ReadAll --> Captured[LayoutState captured layer<br/>mixed contract:<br/>config_tree_mut falls through to saved]
+    Captured --> Effective[effective_config_tree<br/>captured over saved + Pending Changes]
+    Save[Save] -->|capturedAt = save time<br/>from proxy data| Disk[(nodes/key.yaml)]
+    Editors[ABS / Panel editor startEdit<br/>record to compile input<br/>frontend only] --> Compose[compose_from_layout<br/>proposal workflow]
+    Catalog[Bowtie catalog] --> Overlay[private Pending Change overlay]
+```
+
+### After
+
+```mermaid
+flowchart LR
+    Entry[Overview button / row menu / Tools menu] --> Elig[rereadEligibility util]
+    Elig --> Orch[nodeRereadOrchestrator<br/>queue, cancel, Retry]
+    Orch --> Store[nodeRereadStore<br/>session state]
+    Orch --> IPC[reread_node_config]
+    IPC --> Guard[single-flight config-read guard]
+    Guard --> ReadStage[read stage<br/>no state change]
+    ReadStage --> Reconcile[reconcile_reread<br/>pure, core]
+    Expect[managed_field_expectations<br/>style contracts + compile_saved_facility] --> Reconcile
+    Usage[event usage over effective trees] --> Reconcile
+    Usage --> Catalog[Bowtie catalog]
+    Reconcile -->|changes| Captured[captured layer<br/>actual, unsaved]
+    Reconcile -->|no changes| NodeFile[single-node journaled write<br/>capturedAt]
+    Captured --> Effective[effective_config_tree]
+    Effective --> Mismatch[derive_mismatches<br/>derived, never stored]
+    Expect --> Mismatch
+    Mismatch --> Facade[effectiveLayoutStore.mismatchesFor*]
+    Facade --> Views[NodeOverview / NodeEntry marker /<br/>FacilityCard / ChannelRow]
+    Views --> Resolve[mismatchResolutionOrchestrator<br/>Restore = config drafts]
+    Save[Save] -->|commit captured,<br/>capturedAt = read time| Disk[(nodes/key.yaml)]
+    Discard[Discard] -->|drop captured| Captured
+```
+
+### Patterns
+
+- **Captured layer contract**: a node's values form a two-by-two grid of actual or planned, saved or unsaved. The captured layer is the "actual, unsaved" cell. A confirmed write updates saved and captured together, Save commits captured, and Discard drops it. There is no new layer.
+- **Read stage and commit stage**: the read collects the whole tree with no side effects. Nothing is applied unless every element read succeeded.
+- **Pure reconciler**: `reconcile_reread` takes the previous snapshot, the fresh leaves, the expectations, the waiting Pending Changes and the event usage. It returns the classified changes, the Pending Change dispositions and the bowtie effects. It is table-tested.
+- **Derived mismatches (ADR-0004)**: expectations are compared with `effective_config_tree` on demand. Nothing is stored. Views read them only through the `$lib/layout` facade.
+- **One compile owner per saved facility**: `compile_saved_facility` maps a facility record and its bindings to the values it produces. The editors and the expectations both use it.
+- **One eligibility rule**: a pure util with reason codes drives all three entry points and the menu state.
+
+### Module Changes
+
+| Module | Today | After |
+|---|---|---|
+| `LayoutState` captured layer | Mixed contract; `config_tree_mut` falls through to saved | Actual, unsaved values; commit on Save, drop on Discard |
+| Save snapshot building (`layout_capture.rs`) | Built from proxy data; `capturedAt` = save time | Built from LayoutState, captured over saved; `capturedAt` = read time |
+| `read_all_config_values` | Reads and mutates in one pass; unannotated trees | Read stage + commit stage; one annotated tree build |
+| `AppState` config read | Shared cancel flag | Single-flight guard |
+| `bowties-core` `reread/` | — | Pure `reconcile_reread` |
+| `managed_fields` (core) | — | Expectations, `derive_mismatches`, managed-field summary |
+| `compile_saved_facility` (core) | Mapping exists only in the frontend editors | Core owner; editors' `startEdit` uses it |
+| Event usage helper (core) | Catalog's private overlay | Shared helper over effective trees |
+| Single-node journaled write | — | Writes `capturedAt` for a re-read with no changes |
+| `nodeRereadOrchestrator` / `mismatchResolutionOrchestrator` | — | Queue, cancel, Retry / Restore and change-the-setup |
+| `nodeReread`, `mismatches`, `configWriteActivity` stores | — | Session state, derived cache, write activity |
+| `effectiveLayoutStore` / `effectiveNodeStore` | — | `mismatchesFor*`, `hasUnsavedEditsForNode`, `capturedChanges` bucket |
+| `configSidebarStore` / `NodeEntry` | Row click toggles expansion | Row click selects (expands, never collapses); chevron toggles |
+| Config route | Always SegmentView | NodeOverview when a node is selected with no segment |
+| `ContextMenu` | Inline in `NodeList.svelte` | Shared component |
+| `menu.rs`, `menuListeners.ts`, `menuEnableState` | — | Tools > Re-read Configuration for Selected Node |
+
+### Behavior Summary
+
+| Slice | User-visible change | Demoable? |
+|---|---|---|
+| S1: Select a node and see its overview | Row click selects without collapsing; overview shows identity and last-read time | Yes |
+| S3: Captured layer contract | Invariant preserved: Save, Discard, Sync behave as before; `capturedAt` is the read time | No (REFACTOR) |
+| S2: Re-read an unchanged node, with cancel and failure | Re-read button, row progress, "No changes", cancel/failure with Retry | Yes |
+| S4: Accept outside changes | Outside changes listed and taken in as unsaved; Save keeps, Discard restores | Yes |
+| S5: Queue and every entry point | Right-click and Tools entries, "Waiting…" queue, disabled reasons, Sync Apply tooltip | Yes |
+| S6: Channel mismatches | "Doesn't match the board" on overview, row, ChannelRow; survives reopen | Yes |
+| S7: Resolve channel mismatches and document the rule | Restore, unbind, leave; user docs | Yes |
+| S8: Facility mismatches | Drifted facility fields shown on FacilityCard; Restore or Edit facility | Yes |
+| S9: CDI change | Firmware change reported; added/removed fields; conflicts | Yes |
+| S10: Catalog reads event usage from effective trees | Invariant preserved: catalog identical | No (REFACTOR) |
+| S11: Bowtie effects and orphan names | Summary reports bowtie effects; orphaned names removed with the re-read | Yes |
+
+---
+
+## Roadmap
+
+| # | Slice title | Label | Blocked by | Status |
+|---|---|---|---|---|
+| S1 | Select a node and see its overview | AFK | None | done |
+| S3 | Captured layer contract | REFACTOR | None | sketched |
+| S2 | Re-read an unchanged node, with cancel and failure | HITL | S1, S3 | sketched |
+| S4 | Accept outside changes | AFK | S2, S3 | sketched |
+| S5 | Queue and every entry point | AFK | S4 | sketched |
+| S6 | Channel mismatches | HITL | S4 | sketched |
+| S7 | Resolve channel mismatches and document the rule | AFK | S6 | sketched |
+| S8 | Facility mismatches | HITL | S6 | sketched |
+| S9 | CDI change | AFK | S4, S6 | sketched |
+| S10 | Catalog reads event usage from the effective trees | REFACTOR | None | sketched |
+| S11 | Bowtie effects and orphan names | AFK | S4, S10 | sketched |
+
+### S1: Select a node and see its overview [AFK]
+
+**Intent**: Clicking a node row selects it without collapsing it, and the editor area shows that node's overview.
+**Boundary**: Route → Component → Store (+ Orchestrator writers for the saved-snapshot store)
+**Blocked by**: None
+**Status**: done
+**Complexity**: M · **User stories**: US5, FR-029 (identity part), FR-030
+
+**Acceptance criteria**:
+- [x] Clicking an expanded node row selects it and it stays expanded.
+- [x] Clicking a collapsed node row selects it and expands it.
+- [x] Clicking the chevron toggles expansion. Left and Right arrows collapse and expand, and double-click toggles (net change relative to the state before the gesture).
+- [x] With a node selected and no segment selected, the editor area shows the node overview: name, manufacturer, model, hardware and software versions, Node ID, and the saved "last read" time (`capturedAt`).
+- [x] Selecting a segment still shows the element cards exactly as before.
+
+**Re-cut notes (2026-12-13)**:
+- The live configuration screen is `app/src/routes/+page.svelte`. Nothing navigates to `routes/config/+page.svelte`, so the plan's route target is corrected. The overview goes in the root route's selection-aware else-chain, beside the unread-node CTA and the placeholder pane. The unread-node CTA keeps precedence for unread nodes.
+- **D1 (approved: B)**: the saved "last read" time comes from a new `layoutNodeSnapshotsStore` (a registered `LayoutScopedParticipant`), read through `effectiveNodeStore.savedReadAt(key)` in `$lib/layout`. It is filled only with whole copies the backend returned: the open workflow (`offlineLayoutOrchestrator`) and the save workflow (`saveLayoutOrchestrator`). It replaces the route-local `currentLayoutSnapshots` and its `afterReset` clears. `resetForNewLayout` clears it, and `resetForFreshLiveSession` keeps it, because disconnect rehydrates from it. It holds only the saved time; until Save, an unsaved re-read time belongs to the re-read summary (S2/S4). S2's IPC result should return the persisted `capturedAt` so the store is replaced from a backend value.
+- The managed-fields list (the rest of FR-029) lands with S6/S8.
+
+**Tasks**:
+- [x] T1 Integration test (route): with a layout open, clicking an expanded node row keeps it expanded and the editor area shows NodeOverview with identity and the saved "last read" time. Selecting a segment shows SegmentView. (`app/src/routes/page.route.test.ts`)
+- [x] T2 Store: `configSidebarStore.selectNode(nodeId)` selects, expands if collapsed, never collapses, and clears segment and card deck. `toggleNodeExpanded` changes expansion only. Add `setNodeExpanded(nodeId, expanded)` for the arrow keys. (`app/src/lib/stores/configSidebar.ts` + test)
+- [x] T3 Component: the `NodeEntry` row emits `select` on click. A separate chevron control emits `toggle`. ArrowLeft/ArrowRight emit collapse/expand, and double-click toggles relative to the state before the gesture. `ConfigSidebar` wires them to the store and loads segments on first expansion. (`NodeEntry.svelte`, `ConfigSidebar.svelte` + tests)
+- [x] T4 Store + facade: new `layoutNodeSnapshotsStore` (whole-copy replace, per-key lookup, lifecycle participant) registered in `layoutScopedParticipants`, plus `effectiveNodeStore.savedReadAt(key)`. (`app/src/lib/stores/layoutNodeSnapshots.svelte.ts`, `layoutLifecycleOrchestrator.ts`, `effectiveNodeStore.svelte.ts` + tests)
+- [x] T5 Orchestrators + route: the open and save workflows write the store. The route drops `currentLayoutSnapshots`, and `hasSnapshots` / rehydrate read the store. (`offlineLayoutOrchestrator.ts`, `saveLayoutOrchestrator.ts`, `+page.svelte` + tests)
+- [x] T6 Component + route: `NodeOverview` renders identity through the `$lib/layout` facade (name, manufacturer, model, HW/SW version, Node ID) and "last read" from `savedReadAt` ("Not saved in this layout" when null). The root route shows it when a node is selected with no segment. (`app/src/lib/components/NodeOverview/NodeOverview.svelte` + test, `+page.svelte`)
+- [x] T7 Validation: frontend Vitest suite (PowerShell), `svelte-check`, the changed-file set matches the slice, and a visual check in the running app.
+  - [x] Full frontend Vitest: 157 files and 1949 tests passed (2026-12-13).
+  - [x] `svelte-check`: 112 errors, all already present. None fall on lines this slice added or in its new files.
+  - [x] The changed-file set matches the slice: the stores, sidebar components, facade, open/save/lifecycle orchestrators, NodeOverview, the root route and their tests, plus one test fixture line in `placeholderLifecycle.integration.test.ts`.
+  - [x] Visual check in the running app: the user confirmed it on 2026-12-13. The agent session cannot drive the Tauri window. There is no approved mockup; the reference is the prose in proposal.md "Node overview in the editor area" (identity and last-read part only). Check row select and expand, the chevron, arrows, double-click, and the overview layout and styling beside the editor pane.
+
+**Implementation notes (S1)**:
+- Sidebar intents: `select` (row click, Enter or Space), `toggle` (chevron button), `collapse`/`expand` (ArrowLeft/Right) and `setExpanded` (double-click relative to the state before the gesture). `ConfigSidebar` shares `ensureSegmentsLoaded` and `toSegmentInfos`.
+- Saved node snapshots now live in `layoutNodeSnapshotsStore`. The route's `currentLayoutSnapshots`, its three open writes, its save write and its two `afterReset` clears are gone. `openOfflineLayoutWithReplay` covers all three open paths.
+- For S2: the re-read IPC result should return the persisted `capturedAt`, or the node snapshot, so this store can be replaced from a backend value (D1 follow-up).
+
+### S3: Captured layer contract [REFACTOR]
+
+**Intent**: Invariant preserved: Save, Discard and Sync behave exactly as before. The captured layer now means "values actually on the node, not yet saved", and `capturedAt` records when the node was read.
+**Boundary**: Backend domain → Backend command → Store (Dirty Aggregation)
+**Blocked by**: None
+**Status**: sketched
+
+**Acceptance criteria**:
+- [ ] Save, Discard, Sync Apply and offline Pending Change save behave exactly as before. The existing suites are green.
+- [ ] A confirmed write to a node never marks the layout unsaved.
+- [ ] Opening a saved layout and connecting to its nodes creates no unsaved changes.
+- [ ] The Save toolbar, the unsaved-changes dialog, the close-layout prompt and the window-close prompt show the same counts as before. The new `capturedChanges` bucket is zero, has a Discard participant, and resets with the layout.
+- [ ] After Save, `capturedAt` in `nodes/<key>.yaml` is the time the node was read, not the time of the Save.
+
+**Architecture note** *(REFACTOR with HITL review of the contract)*: This makes the captured layer's contract explicit (ADR-0015 extension). Confirmed writes update saved and captured together. Save builds snapshots from LayoutState, captured over saved. Discard drops unsaved captured values. It also adds a Dirty Aggregation contributor (`capturedChanges`), which needs a Discard participant and a Lifecycle Reset registration in the same slice. Review the contract before build: every later slice depends on it.
+
+**Re-cut note (after S1, 2026-12-13)**: the overview's "last read" time comes from `layoutNodeSnapshotsStore`, which the save workflow fills from `SaveLayoutResult.nodeSnapshots`. Once Save stamps `capturedAt` at the read time, the overview shows it without a frontend change. Cover this with an assertion on the save-result snapshots, not a UI change.
+
+### S2: Re-read an unchanged node, with cancel and failure [HITL]
+
+**Intent**: The overview's Re-read Configuration button reads the whole node, shows progress and the result on the sidebar row, and leaves everything unchanged when the read fails or is cancelled.
+**Boundary**: Component → Orchestrator → Store → API → Backend command → Backend domain
+**Blocked by**: S1, S3
+**Status**: sketched
+
+**Acceptance criteria**:
+- [ ] Pressing Re-read Configuration on the overview of an online node shows a progress bar on the row's second line within about 1 second. The node name stays visible and the row height does not change.
+- [ ] For a node nobody changed, the row briefly shows "No changes" and then returns to the model text. The layout stays saved, and only that node's file gets the new "last read" time. The overview shows the new time.
+- [ ] Cancel from the overview stops the read. The row and overview show "cancelled" with Retry, the node file is byte-for-byte unchanged, and the layout stays saved.
+- [ ] If the node goes offline or the read times out, the row and overview show the reason with Retry, and the node file is byte-for-byte unchanged.
+- [ ] Retry starts a fresh full read.
+- [ ] A node changed in another tool reports "N changed". Nothing is applied yet: the file is unchanged and "last read" does not move.
+- [ ] The first read after connecting to a node behaves exactly as before.
+- [ ] After reopening the layout, the overview shows the saved "last read" time and no summary.
+
+**Architecture note** *(HITL: new seam)*: This splits `read_all_config_values` into a read stage with no side effects and a commit stage, and one function builds, merges and annotates the tree for both the first read and re-read (F11). It replaces the shared cancel flag with a single-flight config-read guard (F6, ADR-0016), and adds `reread_node_config`, the `node-reread-progress` event and the single-node journaled `capturedAt` write. Every later slice reuses these shapes.
+
+### S4: Accept outside changes [AFK]
+
+**Intent**: Values changed in another tool are taken into the layout as unsaved changes. Save keeps them and Discard restores the old ones.
+**Boundary**: Component → Orchestrator → Store → API → Backend command → Backend domain
+**Blocked by**: S2, S3
+**Status**: sketched
+
+**Acceptance criteria**:
+- [ ] After a re-read of a node changed in another tool, the row briefly shows "N changed". The overview summary shows how many values were read and lists each changed field with its old and new value and a link to its element card.
+- [ ] The element cards show the node's new values.
+- [ ] The Save toolbar becomes enabled and counts the change. The unsaved-changes dialog lists it. Closing the layout and closing the window both prompt about it.
+- [ ] Save keeps the new values and the new "last read" time. A second Save keeps them too, and reopening the layout shows them.
+- [ ] Discard restores the previous values and the previous "last read" time, and the layout is saved again.
+- [ ] A saved Pending Change that the node already matches counts as applied.
+- [ ] A saved Pending Change whose field the node changed to a third value shows as a conflict in the Sync Panel.
+- [ ] After a re-read with changes, the overview's Re-read button is disabled until Save or Discard, with a tooltip saying why.
+
+### S5: Queue and every entry point [AFK]
+
+**Intent**: Re-read can be started from the row's right-click menu and from Tools. Further requests wait in a queue, and conflicting actions are disabled with reasons.
+**Boundary**: Component → Orchestrator → Store → Util → Backend command (menu)
+**Blocked by**: S4
+**Status**: sketched
+
+**Acceptance criteria**:
+- [ ] The overview button, the row's right-click "Re-read Configuration" item and Tools > "Re-read Configuration for Selected Node" all start the same re-read with the same progress and result.
+- [ ] Re-reads requested while another runs show "Waiting…" on their row, run in the order requested, and can be cancelled without changing anything.
+- [ ] Every entry point is disabled, with a tooltip saying why, for a node that is:
+  - offline,
+  - a placeholder,
+  - already reading or queued,
+  - being written,
+  - carrying unsaved edits: its field edits, unsaved re-read changes, or unsaved Pending Changes from facility or channel edits.
+- [ ] The Tools item is disabled when no node is selected.
+- [ ] Saved Pending Changes, including offline changes, do not block a re-read, and neither do unsaved edits to other nodes.
+- [ ] While a re-read is running or queued, Sync Panel Apply is disabled with the tooltip "Configuration re-read in progress".
+- [ ] A queued node that goes offline before its turn fails with the offline reason and Retry.
+
+### S6: Channel mismatches [HITL]
+
+**Intent**: A channel field changed to a value its style does not allow shows as a mismatch everywhere it matters, and is still shown after the layout is reopened.
+**Boundary**: Component → Store (facade) → API → Backend command → Backend domain (core)
+**Blocked by**: S4
+**Status**: sketched
+
+**Acceptance criteria**:
+- [ ] A restricted channel field changed to another allowed value is accepted and listed in the summary as a managed field, with no mismatch.
+- [ ] A channel field changed to a value that breaks its style rule shows in four places:
+  - in the overview's mismatch list,
+  - as a marker on the sidebar row that stays after the brief result,
+  - as "Doesn't match the board" on the ChannelRow in the Railroad panel,
+  - in the row's brief result ("1 mismatch").
+- [ ] Any value the element card's restricted picker offers for a channel field is never a mismatch (the backend expectations and the frontend evaluator agree).
+- [ ] A hidden field with no expected value that changed is listed as "hidden field changed" and is not a mismatch.
+- [ ] A managed field whose Pending Change or draft carries the expected value is not a mismatch.
+- [ ] The mismatch is still shown after closing and reopening the layout.
+- [ ] The overview's "Managed by Bowties" list names the owning channels for this node's managed fields.
+- [ ] Facility Status does not change.
+
+**Architecture note** *(HITL: new seam)*: This creates the managed-field expectations seam. Expectations are derived in core from the Style Constraint Contract (Fixed, Restricted or NotIn; hides have no expectation) and compared with `effective_config_tree`. They are never stored (ADR-0004 extension). Views read mismatches only through `effectiveLayoutStore.mismatchesFor*`, and one owner refreshes them, hung off the draft-sync point plus the lifecycle and `node-tree-updated` events (F9). This adds a backend consumer of the Style Constraint Contract projection beside the frontend evaluator.
+
+### S7: Resolve channel mismatches and document the rule [AFK]
+
+**Intent**: A channel mismatch can be fixed with Restore, fixed by unbinding the channel, or left in place. The user docs explain the rule.
+**Boundary**: Component → Orchestrator → Store
+**Blocked by**: S6
+**Status**: sketched
+
+**Acceptance criteria**:
+- [ ] Restore Bowties' values turns the mismatch into a Pending Change in the Sync Panel. After Apply writes it, nothing remains and no clean-up step is needed.
+- [ ] Unbinding the channel so Bowties now expects the node's value clears the mismatch.
+- [ ] Leaving a mismatch unresolved keeps the warning.
+- [ ] Restore is disabled with the tooltip "Configuration re-read in progress" while a re-read is running or queued.
+- [ ] The user docs state the governing rule (the layout is authoritative for managed fields, the node for everything else) and explain the overview, the three entry points and how to resolve a mismatch.
+
+### S8: Facility mismatches [HITL]
+
+**Intent**: A facility field drifted on the node shows on the facility card, the overview and the row, and can be restored or the facility edited.
+**Boundary**: Orchestrator (editor `startEdit`) → API → Backend command → Backend domain (core)
+**Blocked by**: S6
+**Status**: sketched
+
+**Acceptance criteria**:
+- [ ] A drifted ABS or Panel field shows on the FacilityCard, in the overview's mismatch list and as the row marker.
+- [ ] Restore stages Pending Changes tied to the facility. "Edit facility" opens the facility editor.
+- [ ] No "accept the node's value" choice is offered for a facility field.
+- [ ] A drifted claimed row or mast still produces the original expectation, so the mismatch does not disappear.
+- [ ] A facility that cannot be compiled shows a "can't check" notice on the overview instead of silently showing no mismatches.
+- [ ] Opening the ABS and Panel editors shows exactly what it showed before.
+- [ ] The overview's "Managed by Bowties" list names the owning facilities.
+- [ ] Facility Status does not change.
+
+**Architecture note** *(HITL: new owner)*: This adds `compile_saved_facility` in core as the single owner of the mapping from a facility record and its bindings to the values it produces. It does no allocation or release and detects no outside owners, so drift cannot erase the expectations (F1, F2). The ABS and Panel editors' `startEdit` moves onto it. Storing the produced values was rejected (ADR-0004 extension).
+
+### S9: CDI change [AFK]
+
+**Intent**: A node whose firmware changed is still re-read, and the summary explains what moved.
+**Boundary**: Backend domain → Backend command → Component
+**Blocked by**: S4, S6
+**Status**: sketched
+
+**Acceptance criteria**:
+- [ ] Re-reading a node whose CDI changed is not blocked. The summary states that the node's firmware/CDI changed.
+- [ ] Fields only in the new CDI are listed as added (unmanaged), and fields only in the old snapshot are listed as removed.
+- [ ] A managed field that no longer exists is a mismatch with no Restore. It explains that the firmware no longer has the field and offers only changing the setup or leaving it.
+- [ ] Every waiting Pending Change for that node becomes a Sync Panel conflict, giving the firmware/CDI change as the reason.
+- [ ] Save moves the snapshot to the new CDI and offsets. Discard keeps the old ones.
+- [ ] The bench check with a firmware change passes ([quickstart.md](quickstart.md)).
+
+### S10: Catalog reads event usage from the effective trees [REFACTOR]
+
+**Intent**: Invariant preserved: the Bowties catalog is identical. It now reads event usage from the effective trees instead of its private Pending Change overlay.
+**Boundary**: Backend domain → Backend command
+**Blocked by**: None
+**Status**: sketched
+
+**Acceptance criteria**:
+- [ ] The Bowties catalog is identical for online layouts, offline layouts, and layouts with waiting Pending Changes.
+- [ ] Facility bowtie cards on the catalog panel are unchanged.
+- [ ] The backlog item "Bowtie catalog reads configuration through the effective view" is resolved and removed from `specs/backlog.md`.
+
+### S11: Bowtie effects and orphan names [AFK]
+
+**Intent**: The re-read summary reports bowtie effects, and a stored bowtie name orphaned by the re-read is removed along with the re-read's other changes.
+**Boundary**: Component → Orchestrator → Store → Backend domain
+**Blocked by**: S4, S10
+**Status**: sketched
+
+**Acceptance criteria**:
+- [ ] The summary reports bowties that gained or lost a producer or consumer, appeared, or disappeared.
+- [ ] A named bowtie whose event ID the re-read node used before, and that no node uses afterward (including offline and placeholder nodes), is removed. The summary says so, and no empty Planning card remains.
+- [ ] The Save toolbar counts the removal. Save persists it, and Discard keeps the bowtie entry.
+- [ ] Planning bowties the user created and bowties created by a facility are never removed by a re-read.
+- [ ] An event ID set up by a facility that changed on the node goes through the mismatch path, never the bowtie clean-up path.
