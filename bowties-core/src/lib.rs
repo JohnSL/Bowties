@@ -15,5 +15,6 @@ pub mod node_proxy;
 pub mod node_registry;
 pub mod placeholder;
 pub mod profile;
+pub mod reread;
 pub mod signaling;
 pub mod sync;

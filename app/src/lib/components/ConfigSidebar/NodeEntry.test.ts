@@ -112,3 +112,52 @@ describe('NodeEntry.svelte – emitted intent (spec 022 S1)', () => {
     expect(events.readConfig).toEqual([{ nodeId: props.nodeId }]);
   });
 });
+
+describe('NodeEntry.svelte – re-read status line (spec 022 S2)', () => {
+  const props = {
+    nodeId: '05.01.01.01.03.00',
+    nodeName: 'Test Node',
+    nodeParts: { name: 'Test Node', model: 'Node-8', manufacturer: 'ACME', isUserNamed: true },
+  };
+
+  it('replaces the model text with a progress bar while reading, keeping the name', () => {
+    render(NodeEntry, { props: { ...props, rereadSession: { status: 'reading', percentage: 40, readId: 'r1' } } });
+    expect(screen.getByText('Test Node')).toBeInTheDocument();
+    expect(screen.queryByText(/Node-8/)).not.toBeInTheDocument();
+    const bar = screen.getByRole('progressbar');
+    expect(bar).toHaveAttribute('aria-valuenow', '40');
+  });
+
+  it('shows "No changes" while the success flash is active', () => {
+    render(NodeEntry, {
+      props: { ...props, rereadSession: { status: 'succeeded', percentage: 100, readId: 'r1', result: { kind: 'noChanges', valuesRead: 4 }, flashUntil: 9 } },
+    });
+    expect(screen.getByText('No changes')).toBeInTheDocument();
+    expect(screen.queryByText(/Node-8/)).not.toBeInTheDocument();
+  });
+
+  it('shows the change count while the flash is active', () => {
+    render(NodeEntry, {
+      props: { ...props, rereadSession: { status: 'succeeded', percentage: 100, readId: 'r1', result: { kind: 'changed', count: 3, valuesRead: 4 }, flashUntil: 9 } },
+    });
+    expect(screen.getByText('3 changed')).toBeInTheDocument();
+  });
+
+  it('returns to the model text once the flash has ended', () => {
+    render(NodeEntry, {
+      props: { ...props, rereadSession: { status: 'succeeded', percentage: 100, readId: 'r1', result: { kind: 'noChanges', valuesRead: 4 } } },
+    });
+    expect(screen.getByText(/Node-8/)).toBeInTheDocument();
+    expect(screen.queryByText('No changes')).not.toBeInTheDocument();
+  });
+
+  it('shows "Read failed" and "Cancelled" for unsuccessful sessions', () => {
+    const { unmount } = render(NodeEntry, {
+      props: { ...props, rereadSession: { status: 'failed', percentage: 10, readId: 'r1', reason: 'timeout', message: 'm' } },
+    });
+    expect(screen.getByText('Read failed')).toBeInTheDocument();
+    unmount();
+    render(NodeEntry, { props: { ...props, rereadSession: { status: 'cancelled', percentage: 10, readId: 'r1' } } });
+    expect(screen.getByText('Cancelled')).toBeInTheDocument();
+  });
+});

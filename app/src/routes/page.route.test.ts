@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { get } from 'svelte/store';
 import type { CloseLayoutResult, OpenLayoutResult } from '$lib/api/layout';
 import { clearConfigReadStatus, configReadNodesStore, markNodeConfigRead } from '$lib/stores/configReadStatus';
@@ -14,6 +14,7 @@ import { pendingChangesStore } from '$lib/stores/pendingChanges.svelte';
 import { channelsStore } from '$lib/stores/channels.svelte';
 import { eventStateStore } from '$lib/stores/eventState.svelte';
 import { resetLayoutOpenPhase } from '$lib/stores/layoutOpenLifecycle';
+import { nodeRereadStore } from '$lib/stores/nodeReread.svelte';
 
 const {
   eventHandlers,
@@ -915,5 +916,135 @@ describe('+page node overview (Spec 022 / S1)', () => {
     await waitFor(() => {
       expect(screen.queryByRole('region', { name: 'Node overview' })).not.toBeInTheDocument();
     });
+  });
+});
+
+describe('+page re-read node configuration (Spec 022 / S2)', () => {
+  const nodeId = '02.01.57.00.00.01';
+  const OLD = '2026-04-25T12:00:00.000Z';
+  const NEW = '2026-05-01T08:30:00.000Z';
+
+  function outcome(overrides: Record<string, unknown> = {}) {
+    return {
+      nodeKey: '020157000001', valuesRead: 12, cdiChanged: false, changes: [], addedPaths: [],
+      removedPaths: [], dispositions: [], bowtieEffects: [], bowtieRemovals: [],
+      hasLayoutChanges: false, ...overrides,
+    };
+  }
+
+  function complete(extra: Record<string, unknown> = {}, o: Record<string, unknown> = {}) {
+    return { kind: 'complete', outcome: outcome(o), staged: false, capturedAtPersisted: false, ...extra };
+  }
+
+  /** Make `reread_node_config` wait until the test resolves it. */
+  function holdReread() {
+    let resolve!: (r: unknown) => void;
+    const pending = new Promise((r) => { resolve = r; });
+    const calls: { nodeId: string; readId: string }[] = [];
+    invokeRef.mockImplementation(async (command: string, args?: any) => {
+      if (command === 'get_connection_status') return { connected: true, config: { name: 'Bench Bus' } };
+      if (command === 'list_pending_changes') return [];
+      if (command === 'reread_node_config') { calls.push(args); return await pending; }
+      return null;
+    });
+    return { resolve, calls };
+  }
+
+  async function openOverview() {
+    nodeRereadStore.resetForNewLayout();
+    layoutNodeSnapshotsStore.replace([{ nodeKey: '020157000001', capturedAt: OLD } as any]);
+    render(Page);
+    await waitFor(() => expect(probeNodesRef).toHaveBeenCalledTimes(1));
+    await eventHandlers.get('lcc-node-discovered')?.({
+      payload: { nodeId, alias: 0x123, timestamp: OLD },
+    });
+    await waitFor(() => expect(screen.getByText('East Panel')).toBeInTheDocument());
+    markNodeConfigRead(nodeId);
+    await fireEvent.click(screen.getByRole('treeitem', { name: /East Panel/ }));
+    await waitFor(() => expect(screen.getByRole('region', { name: 'Node overview' })).toBeInTheDocument());
+  }
+
+  const rereadButton = () => screen.getByRole('button', { name: 'Re-read Configuration' });
+  const overview = () => within(screen.getByRole('region', { name: 'Node overview' }));
+  const row = () => within(screen.getByRole('treeitem', { name: /East Panel/ }));
+
+  it('shows progress on the row and overview, then "No changes" and the new last-read time', async () => {
+    const held = holdReread();
+    await openOverview();
+
+    await fireEvent.click(rereadButton());
+    await waitFor(() => expect(held.calls).toHaveLength(1));
+    expect(held.calls[0].nodeId).toBe('020157000001');
+
+    await eventHandlers.get('node-reread-progress')?.({
+      payload: { nodeId: '020157000001', elementsRead: 5, totalElements: 10, percentage: 50 },
+    });
+    await waitFor(() => expect(row().getByRole('progressbar')).toHaveAttribute('aria-valuenow', '50'));
+    expect(row().getByText('East Panel')).toBeInTheDocument();
+    expect(overview().getByRole('progressbar')).toHaveAttribute('aria-valuenow', '50');
+    expect(rereadButton()).toBeDisabled();
+
+    held.resolve(complete({ capturedAtPersisted: true, nodeSnapshot: { nodeKey: '020157000001', capturedAt: NEW } }));
+
+    await waitFor(() => expect(row().getByText('No changes')).toBeInTheDocument());
+    expect(overview().getByText('Read 12 values · No changes')).toBeInTheDocument();
+    expect(overview().getByText(new Date(NEW).toLocaleString())).toBeInTheDocument();
+  });
+
+  it('shows cancelled on the row and overview, and Retry starts a new read id', async () => {
+    const held = holdReread();
+    await openOverview();
+    await fireEvent.click(rereadButton());
+    await waitFor(() => expect(held.calls).toHaveLength(1));
+
+    held.resolve({ kind: 'cancelled' });
+
+    await waitFor(() => expect(row().getByText('Cancelled')).toBeInTheDocument());
+    expect(overview().getByText('Re-read cancelled')).toBeInTheDocument();
+
+    const second = holdReread();
+    await fireEvent.click(overview().getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(second.calls).toHaveLength(1));
+    expect(second.calls[0].readId).not.toBe(held.calls[0].readId);
+  });
+
+  it('shows the failure reason and Retry for an offline result', async () => {
+    const held = holdReread();
+    await openOverview();
+    await fireEvent.click(rereadButton());
+    await waitFor(() => expect(held.calls).toHaveLength(1));
+
+    held.resolve({ kind: 'failed', reason: 'offline', message: 'gone' });
+
+    await waitFor(() => expect(overview().getByRole('alert')).toHaveTextContent('Node is offline'));
+    expect(row().getByText('Read failed')).toBeInTheDocument();
+    expect(overview().getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+  });
+
+  it('reports changes without moving the last-read time', async () => {
+    const held = holdReread();
+    await openOverview();
+    await fireEvent.click(rereadButton());
+    await waitFor(() => expect(held.calls).toHaveLength(1));
+
+    held.resolve(complete({}, { hasLayoutChanges: true, changes: [{ path: 'a' }] }));
+
+    await waitFor(() => expect(row().getByText('1 changed')).toBeInTheDocument());
+    expect(overview().getByText('1 changed on the node')).toBeInTheDocument();
+    expect(overview().getByText(new Date(OLD).toLocaleString())).toBeInTheDocument();
+  });
+
+  it('disables Re-read with a reason for an offline node', async () => {
+    await openOverview();
+    expect(rereadButton()).not.toBeDisabled();
+
+    nodeInfoStore.update((m) => {
+      const next = new Map(m);
+      for (const [k, v] of next) next.set(k, { ...v, connection_status: 'NotResponding' } as any);
+      return next;
+    });
+
+    await waitFor(() => expect(rereadButton()).toBeDisabled());
+    expect(rereadButton()).toHaveAttribute('title', expect.stringMatching(/offline/i));
   });
 });

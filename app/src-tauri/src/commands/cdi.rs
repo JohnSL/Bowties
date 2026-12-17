@@ -216,7 +216,7 @@ async fn write_cdi_to_cache(cache_path: &PathBuf, xml_content: &str) -> Result<(
 /// Checks in order of priority:
 /// 1. Memory cache (node.cdi) - fastest
 /// 2. File cache (cdi_cache/{manufacturer}_{model}_{version}.cdi.xml)
-async fn has_cdi_available(
+pub(crate) async fn has_cdi_available(
     node: &lcc_rs::DiscoveredNode,
     app_handle: &tauri::AppHandle,
 ) -> bool {
@@ -1413,10 +1413,8 @@ fn get_element_size(element: &lcc_rs::cdi::DataElement) -> Result<u32, String> {
 
 /// Check if config reading operation has been cancelled (T013)
 /// Returns error if cancellation requested
-fn check_cancellation(state: &AppState) -> Result<(), String> {
-    use std::sync::atomic::Ordering;
-    
-    if state.config_read_cancel.load(Ordering::Relaxed) {
+fn check_cancellation(token: &crate::config_read_guard::ConfigReadToken) -> Result<(), String> {
+    if token.is_cancelled() {
         Err("Operation cancelled by user".to_string())
     } else {
         Ok(())
@@ -1498,7 +1496,7 @@ fn parse_config_value(element: &lcc_rs::cdi::DataElement, data: &[u8]) -> Result
 }
 
 /// Get the parsed CDI from cache or parse it
-async fn get_cdi_from_cache(
+pub(crate) async fn get_cdi_from_cache(
     node_id: &str,
     app_handle: &tauri::AppHandle,
     state: &tauri::State<'_, AppState>,
@@ -1534,7 +1532,7 @@ async fn get_cdi_from_cache(
 
 /// Get human-readable display name for a node (T049)
 /// Priority: user_name > user_description > model > node_id
-fn get_node_display_name(node: &lcc_rs::DiscoveredNode) -> String {
+pub(crate) fn get_node_display_name(node: &lcc_rs::DiscoveredNode) -> String {
     if let Some(snip) = &node.snip_data {
         if !snip.user_name.is_empty() {
             return snip.user_name.clone();
@@ -1553,7 +1551,7 @@ fn get_node_display_name(node: &lcc_rs::DiscoveredNode) -> String {
 
 /// A configurable CDI element together with its resolved absolute memory location.
 /// Produced by [`extract_all_elements_with_addresses`].
-struct ElementWithAddress<'a> {
+pub(crate) struct ElementWithAddress<'a> {
     /// Navigation path used as the cache key (e.g. `["seg:0", "elem:0#1", "elem:2"]`).
     path: Vec<String>,
     /// Byte address at which the owning segment begins (from `<segment origin=…>`).
@@ -1711,7 +1709,7 @@ fn process_elements<'a>(
 
 /// Recursively extract all configurable elements from CDI with their absolute
 /// memory addresses (T050).
-fn extract_all_elements_with_addresses<'a>(
+pub(crate) fn extract_all_elements_with_addresses<'a>(
     cdi: &'a lcc_rs::cdi::Cdi,
 ) -> Vec<ElementWithAddress<'a>> {
     let mut results = Vec::new();
@@ -2049,7 +2047,7 @@ struct ReadItem {
 }
 
 /// Output of [`build_read_plan`].
-struct ReadPlan {
+pub(crate) struct ReadPlan {
     /// Flat list of read-ready items (large elements split into 64-byte chunks).
     items: Vec<ReadItem>,
     /// Groups of `items` indices to read in a single session `read_memory` call.
@@ -2067,7 +2065,7 @@ struct ReadPlan {
 /// planner (`bowties_core::sync::read_plan`): items in one address space with a
 /// gap of 8 bytes or less, whose combined span fits within 64 bytes, share a
 /// batch read (gap bytes are read and discarded).
-fn build_read_plan(all_elements: &[ElementWithAddress<'_>]) -> ReadPlan {
+pub(crate) fn build_read_plan(all_elements: &[ElementWithAddress<'_>]) -> ReadPlan {
     let mut multi_chunk_indices = std::collections::BTreeSet::new();
     let mut items: Vec<ReadItem> = Vec::new();
     let mut invalid_element_count = 0;
@@ -2204,6 +2202,349 @@ async fn read_memory_with_retry(
     (result, retry_count)
 }
 
+/// READ STAGE of a configuration read: issues the planned batch reads and
+/// collects raw bytes and typed values. Writes no layout state and emits no
+/// tree events; progress goes through `on_progress(read, failed, percentage,
+/// status)` so the first read and a re-read can emit different events.
+///
+/// Complete means every planned element's bytes arrived: no failed batch, no
+/// short reply and no missing chunk. A parse failure does not make the read
+/// incomplete because the tree is built from the raw bytes.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn read_config_stage(
+    state: &AppState,
+    session_handle: &lcc_rs::PeerSessionHandle,
+    token: &crate::config_read_guard::ConfigReadToken,
+    node_name: &str,
+    node_id: &str,
+    all_elements: &[ElementWithAddress<'_>],
+    plan: ReadPlan,
+    timeout: u64,
+    on_progress: impl Fn(usize, usize, u8, ProgressStatus),
+) -> crate::config_read::ReadBuffer {
+    use std::time::Instant;
+    let total_count = all_elements.len();
+    let mut values = HashMap::new();
+    let mut success_count = 0;
+    let mut error_count = 0;
+    let mut flags = crate::config_read::ReadFlags::default();
+    let mut incomplete_orig_indices: std::collections::HashSet<usize> = Default::default();
+
+    // Spec 007: collect raw bytes keyed by (space, absolute address) for tree building.
+    // Address-only keys can collide across spaces (e.g. LT-50 status vs macro offsets).
+    let mut raw_data_by_space_address: HashMap<(u8, u32), Vec<u8>> = HashMap::new();
+
+    // --- Group elements into batches (large ones split) ---
+    let sized_items = plan.items;
+    let batches = plan.batches;
+    let multi_chunk_elements = plan.multi_chunk_indices;
+    error_count += plan.invalid_element_count;
+
+    let total_batches = batches.len();
+    let total_chunks = sized_items.len();
+    let logical_elements = all_elements.len();
+    eprintln!(
+        "[CDI] {} elements ({} chunks) grouped into {} read batches",
+        logical_elements, total_chunks, total_batches
+    );
+
+    // --- Issue one read_memory per batch, slice individual element values from reply ---
+    let mut elements_processed: usize = 0;
+    // Tracks orig_index of any element whose chunk batch failed; used in
+    // the multi-chunk assembly pass to skip partially-failed elements.
+    let mut failed_orig_indices: std::collections::HashSet<usize> = Default::default();
+    // Per-batch diagnostic timing records (Phase 4c instrumentation).
+    let mut batch_stats: Vec<crate::diagnostics::BatchReadStat> = Vec::with_capacity(total_batches);
+
+    // --- Pipelined batch read: subscribe once, pipeline ACK+requests tightly ---
+    // Build one descriptor per batch, then execute all reads in a single call
+    // that holds the broadcast subscription and sends ACK+next request back-to-back.
+    let batch_descriptors: Vec<lcc_rs::BatchReadDescriptor> = batches.iter().map(|batch| {
+        let first = &sized_items[batch[0]];
+        let batch_start_addr = first.absolute_address;
+        let batch_end_addr: u32 = batch.iter()
+            .map(|&i| sized_items[i].absolute_address + sized_items[i].size)
+            .max()
+            .unwrap_or(batch_start_addr);
+        lcc_rs::BatchReadDescriptor {
+            address_space: first.space,
+            address: batch_start_addr,
+            count: (batch_end_addr - batch_start_addr) as u8,
+        }
+    }).collect();
+
+    let reads_start = Instant::now();
+
+    for (batch_idx, batch) in batches.iter().enumerate() {
+        // T054: Check for cancellation between batches
+        if check_cancellation(token).is_err() {
+            on_progress(
+                success_count,
+                error_count,
+                (elements_processed as f32 / total_count as f32 * 100.0) as u8,
+                ProgressStatus::Cancelled,
+            );
+            flags.cancelled = true;
+            break;
+        }
+
+        let first = &sized_items[batch[0]];
+        let batch_space = first.space;
+        let batch_start_addr = first.absolute_address;
+        // Span from the first element's start to the last element's end.
+        // This covers any gap bytes between elements (which are read and discarded).
+        let batch_end_addr: u32 = batch.iter()
+            .map(|&i| sized_items[i].absolute_address + sized_items[i].size)
+            .max()
+            .unwrap_or(batch_start_addr);
+        let batch_total_size: u32 = batch_end_addr - batch_start_addr;
+
+        elements_processed += batch.len();
+
+        // Emit incremental progress so the bar moves during a long read
+        on_progress(
+            success_count,
+            error_count,
+            (elements_processed as f32 / total_count as f32 * 100.0) as u8,
+            ProgressStatus::ReadingNode { node_name: node_name.to_string() },
+        );
+
+        // Perform the read, then emit updated progress.
+        let read_t_ms = reads_start.elapsed().as_millis() as u64;
+        let batch_result = session_handle
+            .read_memory(batch_space, batch_start_addr, batch_descriptors[batch_idx].count, timeout)
+            .await;
+        let response_data = match &batch_result {
+            Ok((initial_data, timing)) => {
+                let mut data = initial_data.clone();
+
+                crate::bwlog!(state,
+                    "[config-read] t={}ms {} @{:#010x}+{} space={:#04x}: ok latency={}ms frames={} total={}ms",
+                    read_t_ms,
+                    node_name, batch_start_addr, batch_total_size, batch_space,
+                    timing.first_frame_latency_ms, timing.frame_count, timing.total_duration_ms);
+
+                // LCC spec allows nodes to return fewer bytes than requested.
+                // Embedded nodes (e.g. RR-Cirkits TowerLCC) commonly have limited
+                // response buffers.  Issue continuation reads for any remaining
+                // bytes, advancing by actual bytes received each time — matching
+                // the pattern in OpenLCB_Java MemorySpaceCache.handleReadData().
+                if (data.len() as u32) < batch_total_size {
+                    let cont_node_name = node_name.to_string();
+                    let cont_state = state.clone();
+                    let continuations = fill_short_reply(
+                        &mut data,
+                        batch_start_addr,
+                        batch_total_size,
+                        |cont_addr, cont_size| {
+                            let session = session_handle.clone();
+                            let node_name = cont_node_name.to_string();
+                            let state_ref = cont_state.clone();
+                            async move {
+                                let (cont_result, _) = read_memory_with_retry(
+                                    &session,
+                                    batch_space,
+                                    cont_addr,
+                                    cont_size,
+                                    timeout,
+                                ).await;
+                                match cont_result {
+                                    Ok((cont_data, _timing)) => {
+                                        if !cont_data.is_empty() {
+                                            crate::bwlog!(state_ref,
+                                                "[config-read] {} @{:#010x}+{} space={:#04x}: \
+                                                 continuation got {} bytes",
+                                                node_name, cont_addr, cont_size, batch_space,
+                                                cont_data.len());
+                                        } else {
+                                            eprintln!(
+                                                "[config-read] {} @{:#010x}: continuation returned \
+                                                 0 bytes, stopping",
+                                                node_name, cont_addr);
+                                        }
+                                        Ok(cont_data)
+                                    }
+                                    Err(e) => {
+                                        eprintln!(
+                                            "[config-read] {} @{:#010x}: continuation failed: {}",
+                                            node_name, cont_addr, e);
+                                        Err(e.to_string())
+                                    }
+                                }
+                            }
+                        },
+                    ).await;
+                    if continuations > 0 {
+                        crate::bwlog!(state,
+                            "[config-read] {} @{:#010x}+{}: short reply filled with {} \
+                             continuation read(s), final size {} bytes",
+                            node_name, batch_start_addr, batch_total_size,
+                            continuations, data.len());
+                    }
+                }
+
+                batch_stats.push(crate::diagnostics::BatchReadStat {
+                    address_space: batch_space,
+                    address: batch_start_addr,
+                    byte_count: batch_total_size as u8,
+                    success: true,
+                    error: None,
+                    first_frame_latency_ms: Some(timing.first_frame_latency_ms),
+                    frame_gaps_ms: timing.frame_gaps_ms.clone(),
+                    frame_count: Some(timing.frame_count),
+                    total_duration_ms: timing.total_duration_ms,
+                });
+                data
+            }
+            Err(e) => {
+                let err_str = e.to_string();
+                crate::bwlog!(state,
+                    "[config-read] {} @{:#010x}+{} space={:#04x}: FAILED {}",
+                    node_name, batch_start_addr, batch_total_size, batch_space, err_str);
+                batch_stats.push(crate::diagnostics::BatchReadStat {
+                    address_space: batch_space,
+                    address: batch_start_addr,
+                    byte_count: batch_total_size as u8,
+                    success: false,
+                    error: Some(err_str.clone()),
+                    first_frame_latency_ms: None,
+                    frame_gaps_ms: vec![],
+                    frame_count: None,
+                    total_duration_ms: 0,
+                });
+                // Count every chunk in the batch as failed and record orig_index
+                // so the assembly pass can skip partially-failed large elements.
+                error_count += batch.len();
+                for &i in batch {
+                    failed_orig_indices.insert(sized_items[i].orig_index);
+                    let ewa = &all_elements[sized_items[i].orig_index];
+                    eprintln!("Failed to read element {} (batch read @{:#010x}+{}): {}",
+                        ewa.name, batch_start_addr, batch_total_size, err_str);
+                }
+                // Abort on first unrecoverable failure — continuing would waste
+                // time and produce incomplete data the UI cannot usefully display.
+                flags.batch_error = Some(err_str);
+                break;
+            }
+        };
+
+        // Slice and parse each element's bytes from the batch reply
+        for &i in batch {
+            let item = &sized_items[i];
+            let ewa = &all_elements[item.orig_index];
+
+            let offset_in_batch = (item.absolute_address - batch_start_addr) as usize;
+            let end = offset_in_batch + item.size as usize;
+
+            if end > response_data.len() {
+                error_count += 1;
+                incomplete_orig_indices.insert(item.orig_index);
+                eprintln!(
+                    "Batch reply too short for element {}: need bytes [{}..{}] but reply is {} bytes",
+                    ewa.name, offset_in_batch, end, response_data.len()
+                );
+                continue;
+            }
+
+            let item_data = &response_data[offset_in_batch..end];
+
+            // Spec 007: record raw bytes for tree merging (also used by assembly pass).
+            raw_data_by_space_address.insert((item.space, item.absolute_address), item_data.to_vec());
+
+            // Multi-chunk elements are assembled and parsed in the pass below;
+            // only parse immediately for elements that fit in a single read.
+            if item.element_total_size <= 64 {
+                let typed_value = match parse_config_value(ewa.element, item_data) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        error_count += 1;
+                        eprintln!("Failed to parse element {}: {}", ewa.name, e);
+                        continue;
+                    }
+                };
+
+                let cache_key = format!("{}:{}", node_id, ewa.path.join("/"));
+                values.insert(cache_key, ConfigValueWithMetadata {
+                    value: typed_value,
+                    memory_address: item.absolute_address,
+                    address_space: item.space,
+                    element_path: ewa.path.clone(),
+                    timestamp: chrono::Utc::now().to_rfc3339(),
+                });
+                success_count += 1;
+            }
+        }
+    }
+
+    // --- Assemble and parse multi-chunk elements ---
+    // Each large element was split into 64-byte chunks above.  Now that all
+    // chunks have been read into raw_data_by_space_address, concatenate them and
+    // parse the complete value.
+    for orig_idx in &multi_chunk_elements {
+        if flags.cancelled {
+            break;
+        }
+        if failed_orig_indices.contains(orig_idx) {
+            // One or more chunks failed; the error was already counted in the
+            // batch error handler.  Do not attempt a partial parse.
+            continue;
+        }
+        let ewa = &all_elements[*orig_idx];
+        let base_addr = ewa.absolute_address();
+        let total_size = match get_element_size(ewa.element) {
+            Ok(s) => s,
+            Err(_) => { error_count += 1; continue; }
+        };
+        let mut assembled: Vec<u8> = Vec::with_capacity(total_size as usize);
+        let mut ok = true;
+        let mut offset = 0u32;
+        while offset < total_size {
+            let chunk_size = std::cmp::min(64, total_size - offset);
+            let chunk_addr = base_addr + offset;
+            if let Some(chunk_bytes) = raw_data_by_space_address.get(&(ewa.space, chunk_addr)) {
+                assembled.extend_from_slice(chunk_bytes);
+            } else {
+                eprintln!("Missing chunk @{:#010x} for element {}", chunk_addr, ewa.name);
+                ok = false;
+                error_count += 1;
+                incomplete_orig_indices.insert(*orig_idx);
+                break;
+            }
+            offset += chunk_size;
+        }
+        if ok {
+            match parse_config_value(ewa.element, &assembled) {
+                Ok(typed_value) => {
+                    let cache_key = format!("{}:{}", node_id, ewa.path.join("/"));
+                    values.insert(cache_key, ConfigValueWithMetadata {
+                        value: typed_value,
+                        memory_address: base_addr,
+                        address_space: ewa.space,
+                        element_path: ewa.path.clone(),
+                        timestamp: chrono::Utc::now().to_rfc3339(),
+                    });
+                    success_count += 1;
+                }
+                Err(e) => {
+                    error_count += 1;
+                    eprintln!("Failed to parse multi-chunk element {}: {}", ewa.name, e);
+                }
+            }
+        }
+    }
+
+    flags.incomplete_elements = incomplete_orig_indices.len();
+    crate::config_read::ReadBuffer {
+        raw: raw_data_by_space_address,
+        values,
+        total_elements: total_count,
+        successful_elements: success_count,
+        failed_elements: error_count,
+        batch_stats,
+        outcome: crate::config_read::classify_outcome(&flags),
+    }
+}
+
 /// Read all configuration values from a node with progress tracking (T051)
 #[tauri::command]
 pub async fn read_all_config_values(
@@ -2213,8 +2554,8 @@ pub async fn read_all_config_values(
     timeout_ms: Option<u64>,
     node_index: Option<usize>,
     total_nodes: Option<usize>,
+    read_id: String,
 ) -> Result<ReadAllConfigValuesResponse, String> {
-    use std::sync::atomic::Ordering;
     use std::time::Instant;
     
     let start_time = Instant::now();
@@ -2222,8 +2563,11 @@ pub async fn read_all_config_values(
     let node_idx = node_index.unwrap_or(0);
     let total_node_count = total_nodes.unwrap_or(1);
     
-    // Reset cancellation flag
-    state.config_read_cancel.store(false, Ordering::Relaxed);
+    // Single-flight: held until this function returns (RAII).
+    let read_guard = state
+        .config_read_guard
+        .try_acquire(read_id)
+        .map_err(|e| e.to_string())?;
     
     // Parse node ID
     let parsed_node_id = lcc_rs::NodeID::from_hex_string(&node_id)
@@ -2273,325 +2617,46 @@ pub async fn read_all_config_values(
     // Resolve the per-peer session handle (S4: batch reads dispatch through
     // the peer session; batch planning stays app-side).
     let session_handle = state.peer_session(parsed_node_id).await?;
-    
-    let alias = node.alias.value();
-    let _ = alias; // retained for diagnostic parity; reads route via session
-    let mut values = HashMap::new();
-    let mut success_count = 0;
-    let mut error_count = 0;
-    let mut abort_error: Option<String> = None;
 
-    // Spec 007: collect raw bytes keyed by (space, absolute address) for tree merging.
-    // Address-only keys can collide across spaces (e.g. LT-50 status vs macro offsets).
-    let mut raw_data_by_space_address: HashMap<(u8, u32), Vec<u8>> = HashMap::new();
-
-    // --- Build the read plan: size every element, split large ones, group into batches ---
+    // READ STAGE: no layout writes, no tree events.
     let plan = build_read_plan(&all_elements);
-    let sized_items = plan.items;
-    let batches = plan.batches;
-    let multi_chunk_elements = plan.multi_chunk_indices;
-    error_count += plan.invalid_element_count;
-
-    let total_batches = batches.len();
-    let total_chunks = sized_items.len();
-    let logical_elements = all_elements.len();
-    eprintln!(
-        "[CDI] {} elements ({} chunks) grouped into {} read batches",
-        logical_elements, total_chunks, total_batches
-    );
-
-    // --- Issue one read_memory per batch, slice individual element values from reply ---
-    let mut elements_processed: usize = 0;
-    // Tracks orig_index of any element whose chunk batch failed; used in
-    // the multi-chunk assembly pass to skip partially-failed elements.
-    let mut failed_orig_indices: std::collections::HashSet<usize> = Default::default();
-    // Per-batch diagnostic timing records (Phase 4c instrumentation).
-    let mut batch_stats: Vec<crate::diagnostics::BatchReadStat> = Vec::with_capacity(total_batches);
-
-    // --- Pipelined batch read: subscribe once, pipeline ACK+requests tightly ---
-    // Build one descriptor per batch, then execute all reads in a single call
-    // that holds the broadcast subscription and sends ACK+next request back-to-back.
-    let batch_descriptors: Vec<lcc_rs::BatchReadDescriptor> = batches.iter().map(|batch| {
-        let first = &sized_items[batch[0]];
-        let batch_start_addr = first.absolute_address;
-        let batch_end_addr: u32 = batch.iter()
-            .map(|&i| sized_items[i].absolute_address + sized_items[i].size)
-            .max()
-            .unwrap_or(batch_start_addr);
-        lcc_rs::BatchReadDescriptor {
-            address_space: first.space,
-            address: batch_start_addr,
-            count: (batch_end_addr - batch_start_addr) as u8,
-        }
-    }).collect();
-
-    let reads_start = Instant::now();
-
-    for (batch_idx, batch) in batches.iter().enumerate() {
-        // T054: Check for cancellation between batches
-        if let Err(_) = check_cancellation(&state) {
+    let mut buffer = read_config_stage(
+        state.inner(),
+        &session_handle,
+        &read_guard,
+        &node_name,
+        &node_id,
+        &all_elements,
+        plan,
+        timeout,
+        |elements_read, elements_failed, percentage, status| {
             let _ = app_handle.emit("config-read-progress", ReadProgressUpdate {
                 total_nodes: total_node_count,
                 current_node_index: node_idx,
                 current_node_name: node_name.clone(),
                 current_node_id: node_id.clone(),
                 total_elements: total_count,
-                elements_read: success_count,
-                elements_failed: error_count,
-                percentage: (elements_processed as f32 / total_count as f32 * 100.0) as u8,
-                status: ProgressStatus::Cancelled,
+                elements_read,
+                elements_failed,
+                percentage,
+                status,
             });
-            return Err("Operation cancelled by user".to_string());
-        }
+        },
+    ).await;
 
-        let first = &sized_items[batch[0]];
-        let batch_space = first.space;
-        let batch_start_addr = first.absolute_address;
-        // Span from the first element's start to the last element's end.
-        // This covers any gap bytes between elements (which are read and discarded).
-        let batch_end_addr: u32 = batch.iter()
-            .map(|&i| sized_items[i].absolute_address + sized_items[i].size)
-            .max()
-            .unwrap_or(batch_start_addr);
-        let batch_total_size: u32 = batch_end_addr - batch_start_addr;
-
-        elements_processed += batch.len();
-
-        // Emit incremental progress so the bar moves during a long read
-        let _ = app_handle.emit("config-read-progress", ReadProgressUpdate {
-            total_nodes: total_node_count,
-            current_node_index: node_idx,
-            current_node_name: node_name.clone(),
-            current_node_id: node_id.clone(),
-            total_elements: total_count,
-            elements_read: success_count,
-            elements_failed: error_count,
-            percentage: (elements_processed as f32 / total_count as f32 * 100.0) as u8,
-            status: ProgressStatus::ReadingNode { node_name: node_name.clone() },
-        });
-
-        // Perform the read, then emit updated progress.
-        let read_t_ms = reads_start.elapsed().as_millis() as u64;
-        let batch_result = session_handle
-            .read_memory(batch_space, batch_start_addr, batch_descriptors[batch_idx].count, timeout)
-            .await;
-        let response_data = match &batch_result {
-            Ok((initial_data, timing)) => {
-                let mut data = initial_data.clone();
-
-                crate::bwlog!(state.inner(),
-                    "[config-read] t={}ms {} @{:#010x}+{} space={:#04x}: ok latency={}ms frames={} total={}ms",
-                    read_t_ms,
-                    node_name, batch_start_addr, batch_total_size, batch_space,
-                    timing.first_frame_latency_ms, timing.frame_count, timing.total_duration_ms);
-
-                // LCC spec allows nodes to return fewer bytes than requested.
-                // Embedded nodes (e.g. RR-Cirkits TowerLCC) commonly have limited
-                // response buffers.  Issue continuation reads for any remaining
-                // bytes, advancing by actual bytes received each time — matching
-                // the pattern in OpenLCB_Java MemorySpaceCache.handleReadData().
-                if (data.len() as u32) < batch_total_size {
-                    let cont_node_name = node_name.clone();
-                    let cont_state = state.inner().clone();
-                    let continuations = fill_short_reply(
-                        &mut data,
-                        batch_start_addr,
-                        batch_total_size,
-                        |cont_addr, cont_size| {
-                            let session = session_handle.clone();
-                            let node_name = cont_node_name.clone();
-                            let state_ref = cont_state.clone();
-                            async move {
-                                let (cont_result, _) = read_memory_with_retry(
-                                    &session,
-                                    batch_space,
-                                    cont_addr,
-                                    cont_size,
-                                    timeout,
-                                ).await;
-                                match cont_result {
-                                    Ok((cont_data, _timing)) => {
-                                        if !cont_data.is_empty() {
-                                            crate::bwlog!(state_ref,
-                                                "[config-read] {} @{:#010x}+{} space={:#04x}: \
-                                                 continuation got {} bytes",
-                                                node_name, cont_addr, cont_size, batch_space,
-                                                cont_data.len());
-                                        } else {
-                                            eprintln!(
-                                                "[config-read] {} @{:#010x}: continuation returned \
-                                                 0 bytes, stopping",
-                                                node_name, cont_addr);
-                                        }
-                                        Ok(cont_data)
-                                    }
-                                    Err(e) => {
-                                        eprintln!(
-                                            "[config-read] {} @{:#010x}: continuation failed: {}",
-                                            node_name, cont_addr, e);
-                                        Err(e.to_string())
-                                    }
-                                }
-                            }
-                        },
-                    ).await;
-                    if continuations > 0 {
-                        crate::bwlog!(state.inner(),
-                            "[config-read] {} @{:#010x}+{}: short reply filled with {} \
-                             continuation read(s), final size {} bytes",
-                            node_name, batch_start_addr, batch_total_size,
-                            continuations, data.len());
-                    }
-                }
-
-                batch_stats.push(crate::diagnostics::BatchReadStat {
-                    address_space: batch_space,
-                    address: batch_start_addr,
-                    byte_count: batch_total_size as u8,
-                    success: true,
-                    error: None,
-                    first_frame_latency_ms: Some(timing.first_frame_latency_ms),
-                    frame_gaps_ms: timing.frame_gaps_ms.clone(),
-                    frame_count: Some(timing.frame_count),
-                    total_duration_ms: timing.total_duration_ms,
-                });
-                data
-            }
-            Err(e) => {
-                let err_str = e.to_string();
-                crate::bwlog!(state.inner(),
-                    "[config-read] {} @{:#010x}+{} space={:#04x}: FAILED {}",
-                    node_name, batch_start_addr, batch_total_size, batch_space, err_str);
-                batch_stats.push(crate::diagnostics::BatchReadStat {
-                    address_space: batch_space,
-                    address: batch_start_addr,
-                    byte_count: batch_total_size as u8,
-                    success: false,
-                    error: Some(err_str.clone()),
-                    first_frame_latency_ms: None,
-                    frame_gaps_ms: vec![],
-                    frame_count: None,
-                    total_duration_ms: 0,
-                });
-                // Count every chunk in the batch as failed and record orig_index
-                // so the assembly pass can skip partially-failed large elements.
-                error_count += batch.len();
-                for &i in batch {
-                    failed_orig_indices.insert(sized_items[i].orig_index);
-                    let ewa = &all_elements[sized_items[i].orig_index];
-                    eprintln!("Failed to read element {} (batch read @{:#010x}+{}): {}",
-                        ewa.name, batch_start_addr, batch_total_size, err_str);
-                }
-                // Abort on first unrecoverable failure — continuing would waste
-                // time and produce incomplete data the UI cannot usefully display.
-                abort_error = Some(format!(
-                    "Configuration read failed: {err_str}. \
-                     Check your connection and try again."
-                ));
-                break;
-            }
-        };
-
-        // Slice and parse each element's bytes from the batch reply
-        for &i in batch {
-            let item = &sized_items[i];
-            let ewa = &all_elements[item.orig_index];
-
-            let offset_in_batch = (item.absolute_address - batch_start_addr) as usize;
-            let end = offset_in_batch + item.size as usize;
-
-            if end > response_data.len() {
-                error_count += 1;
-                eprintln!(
-                    "Batch reply too short for element {}: need bytes [{}..{}] but reply is {} bytes",
-                    ewa.name, offset_in_batch, end, response_data.len()
-                );
-                continue;
-            }
-
-            let item_data = &response_data[offset_in_batch..end];
-
-            // Spec 007: record raw bytes for tree merging (also used by assembly pass).
-            raw_data_by_space_address.insert((item.space, item.absolute_address), item_data.to_vec());
-
-            // Multi-chunk elements are assembled and parsed in the pass below;
-            // only parse immediately for elements that fit in a single read.
-            if item.element_total_size <= 64 {
-                let typed_value = match parse_config_value(ewa.element, item_data) {
-                    Ok(v) => v,
-                    Err(e) => {
-                        error_count += 1;
-                        eprintln!("Failed to parse element {}: {}", ewa.name, e);
-                        continue;
-                    }
-                };
-
-                let cache_key = format!("{}:{}", node_id, ewa.path.join("/"));
-                values.insert(cache_key, ConfigValueWithMetadata {
-                    value: typed_value,
-                    memory_address: item.absolute_address,
-                    address_space: item.space,
-                    element_path: ewa.path.clone(),
-                    timestamp: chrono::Utc::now().to_rfc3339(),
-                });
-                success_count += 1;
-            }
-        }
+    if buffer.outcome == crate::config_read::ReadOutcome::Cancelled {
+        return Err("Operation cancelled by user".to_string());
     }
 
-    // --- Assemble and parse multi-chunk elements ---
-    // Each large element was split into 64-byte chunks above.  Now that all
-    // chunks have been read into raw_data_by_space_address, concatenate them and
-    // parse the complete value.
-    for orig_idx in &multi_chunk_elements {
-        if failed_orig_indices.contains(orig_idx) {
-            // One or more chunks failed; the error was already counted in the
-            // batch error handler.  Do not attempt a partial parse.
-            continue;
-        }
-        let ewa = &all_elements[*orig_idx];
-        let base_addr = ewa.absolute_address();
-        let total_size = match get_element_size(ewa.element) {
-            Ok(s) => s,
-            Err(_) => { error_count += 1; continue; }
-        };
-        let mut assembled: Vec<u8> = Vec::with_capacity(total_size as usize);
-        let mut ok = true;
-        let mut offset = 0u32;
-        while offset < total_size {
-            let chunk_size = std::cmp::min(64, total_size - offset);
-            let chunk_addr = base_addr + offset;
-            if let Some(chunk_bytes) = raw_data_by_space_address.get(&(ewa.space, chunk_addr)) {
-                assembled.extend_from_slice(chunk_bytes);
-            } else {
-                eprintln!("Missing chunk @{:#010x} for element {}", chunk_addr, ewa.name);
-                ok = false;
-                error_count += 1;
-                break;
-            }
-            offset += chunk_size;
-        }
-        if ok {
-            match parse_config_value(ewa.element, &assembled) {
-                Ok(typed_value) => {
-                    let cache_key = format!("{}:{}", node_id, ewa.path.join("/"));
-                    values.insert(cache_key, ConfigValueWithMetadata {
-                        value: typed_value,
-                        memory_address: base_addr,
-                        address_space: ewa.space,
-                        element_path: ewa.path.clone(),
-                        timestamp: chrono::Utc::now().to_rfc3339(),
-                    });
-                    success_count += 1;
-                }
-                Err(e) => {
-                    error_count += 1;
-                    eprintln!("Failed to parse multi-chunk element {}: {}", ewa.name, e);
-                }
-            }
-        }
-    }
-    
+    let success_count = buffer.successful_elements;
+    let error_count = buffer.failed_elements;
+    let batch_stats = std::mem::take(&mut buffer.batch_stats);
+    let values = std::mem::take(&mut buffer.values);
+    let abort_error = match &buffer.outcome {
+        crate::config_read::ReadOutcome::Failed { message, .. } => Some(message.clone()),
+        _ => None,
+    };
+
     // Emit completion event
     let _ = app_handle.emit("config-read-progress", ReadProgressUpdate {
         total_nodes: total_node_count,
@@ -2602,32 +2667,65 @@ pub async fn read_all_config_values(
         elements_read: success_count,
         elements_failed: error_count,
         percentage: 100,
-        status: ProgressStatus::NodeComplete { 
-            node_name: node_name.clone(), 
-            success: error_count == 0 
+        status: ProgressStatus::NodeComplete {
+            node_name: node_name.clone(),
+            success: error_count == 0,
         },
     });
-    
+
     let duration = start_time.elapsed().as_millis() as u64;
 
-    // Spec 007: build (or update) the unified node tree with config values.
-    {
+    // FIRST-READ COMMIT: only a complete read changes layout state.
+    if buffer.outcome == crate::config_read::ReadOutcome::Complete {
         let node_key_parsed = crate::node_key::NodeKey::from_node_id(parsed_node_id);
+        // Profile inputs are resolved before taking the layout write lock
+        // (get_node_tree does the same; load_profile may touch disk).
+        let loaded_profile = match &cdi.identification {
+            Some(identity) => {
+                let manufacturer = identity.manufacturer.as_deref().unwrap_or("");
+                let model = identity.model.as_deref().unwrap_or("");
+                if manufacturer.is_empty() && model.is_empty() {
+                    None
+                } else {
+                    crate::profile::load_profile(
+                        manufacturer, model, &cdi, &app_handle, &state.profiles,
+                    ).await
+                }
+            }
+            None => None,
+        };
+        let profile_inputs = match loaded_profile {
+            Some(profile) => {
+                let selections = active_node_mode_selections(&state, &node_id).await;
+                let shared = crate::profile::load_shared_daughterboards(&app_handle).await;
+                Some((profile, selections, shared))
+            }
+            None => None,
+        };
+
         let mut layout_guard = state.layout_state.write().await;
         if let Some(ls) = layout_guard.as_mut() {
-            ls.merge_read_values(
+            let ctx = profile_inputs
+                .as_ref()
+                .map(|(profile, selections, shared)| (profile, selections, shared.as_ref()));
+            let committed = crate::config_read::commit_first_read(
+                ls,
                 &node_key_parsed,
-                || crate::node_tree::build_node_config_tree(&node_id, &cdi),
-                &raw_data_by_space_address,
+                &node_id,
+                &cdi,
+                &buffer,
+                ctx,
                 &chrono::Utc::now().to_rfc3339(),
             );
-            if let Some(tree) = ls.config_tree(&node_key_parsed) {
-                let leaf_count = crate::node_tree::count_leaves(tree);
-                eprintln!("[node_tree] node {} — tree updated with {} values ({} leaves total)",
-                    node_id, raw_data_by_space_address.len(), leaf_count);
+            if committed {
+                if let Some(tree) = ls.config_tree(&node_key_parsed) {
+                    let leaf_count = crate::node_tree::count_leaves(tree);
+                    eprintln!("[node_tree] node {} — tree installed from {} values ({} leaves total)",
+                        node_id, buffer.raw.len(), leaf_count);
 
-                // Emit node-tree-updated event so the frontend can refresh.
-                emit_node_tree_updated(&app_handle, &node_id, leaf_count);
+                    // Emit node-tree-updated event so the frontend can refresh.
+                    emit_node_tree_updated(&app_handle, &node_id, leaf_count);
+                }
             }
         }
     }
@@ -2894,9 +2992,11 @@ pub async fn read_all_config_values(
 
 /// Cancel ongoing configuration reading operation
 #[tauri::command]
-pub async fn cancel_config_reading(state: tauri::State<'_, AppState>) -> Result<(), String> {
-    use std::sync::atomic::Ordering;
-    state.config_read_cancel.store(true, Ordering::Relaxed);
+pub async fn cancel_config_reading(
+    state: tauri::State<'_, AppState>,
+    read_id: String,
+) -> Result<(), String> {
+    state.config_read_guard.cancel(&read_id);
     Ok(())
 }
 

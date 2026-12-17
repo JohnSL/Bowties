@@ -768,6 +768,19 @@ pub fn merge_config_values(tree: &mut NodeConfigTree, values: &HashMap<u32, Vec<
     }
 }
 
+/// Build a node's configuration tree from CDI plus raw `(space, address)`
+/// values: build, then merge values. Profile annotation is a separate step
+/// owned by the app (`apply_profile_metadata_to_tree`).
+pub fn build_tree_from_values(
+    node_id: &str,
+    cdi: &Cdi,
+    values: &HashMap<(u8, u32), Vec<u8>>,
+) -> NodeConfigTree {
+    let mut tree = build_node_config_tree(node_id, cdi);
+    merge_config_values_by_space(&mut tree, values);
+    tree
+}
+
 /// Merge configuration values into a tree using `(space, address)` keys.
 ///
 /// This avoids collisions when different CDI segments share the same absolute
@@ -3355,5 +3368,78 @@ mod tests {
             instances.iter().all(|g| g.instance != 0),
             "wrapper (instance=0) must not appear among returned instances"
         );
+    }
+
+    // ── build_tree_from_values / flatten_tree_leaves ───────────────────────
+
+    const ANNOTATED_CDI: &str = r#"<cdi>
+        <segment space="253" origin="0">
+            <name>Config</name>
+            <group>
+                <name>Line</name>
+                <eventid><name>Event</name></eventid>
+            </group>
+            <int size="1"><name>Mode</name></int>
+        </segment>
+    </cdi>"#;
+
+    fn annotated_values() -> HashMap<(u8, u32), Vec<u8>> {
+        let mut v = HashMap::new();
+        v.insert((253u8, 0u32), vec![1, 2, 3, 4, 5, 6, 7, 8]);
+        v.insert((253u8, 8u32), vec![7u8]);
+        v
+    }
+
+    fn first_event_leaf(tree: &NodeConfigTree) -> &LeafNode {
+        match &tree.segments[0].children[0] {
+            ConfigNode::Group(g) => match &g.children[0] {
+                ConfigNode::Leaf(l) => l,
+                _ => panic!("expected leaf"),
+            },
+            _ => panic!("expected group"),
+        }
+    }
+
+    #[test]
+    fn build_tree_from_values_merges_values_without_annotation() {
+        let cdi = parse_cdi(ANNOTATED_CDI).unwrap();
+        let tree = build_tree_from_values("05.02.01.02.03.00", &cdi, &annotated_values());
+        let leaf = first_event_leaf(&tree);
+        assert!(leaf.value.is_some(), "values merged");
+        assert_eq!(leaf.event_role, None, "no annotation");
+    }
+
+    #[test]
+    fn flatten_tree_leaves_matches_snapshot_built_from_same_tree() {
+        use crate::layout::capture::{build_node_snapshot, flatten_tree_leaves, ProxySnapshotData};
+        let cdi = parse_cdi(ANNOTATED_CDI).unwrap();
+        let tree = build_tree_from_values("05.02.01.02.03.00", &cdi, &annotated_values());
+
+        let (snapshot, _) = build_node_snapshot(
+            &ProxySnapshotData {
+                is_synthesized: false,
+                synthesized_node_key: None,
+                profile_stem: None,
+                node_id: Some(lcc_rs::NodeID::new([5, 2, 1, 2, 3, 0])),
+                snip_data: None,
+                cdi_xml_len: Some(10),
+                pip_status: lcc_rs::PIPStatus::Complete,
+                pip_cdi_flag: true,
+                config_tree: Some(tree.clone()),
+            },
+            "2026-12-13T10:00:00Z",
+            Vec::new(),
+        )
+        .unwrap();
+
+        let key = |e: &crate::layout::node_snapshot::SnapshotValueEntry| {
+            (e.path.join("/"), e.leaf.value.clone(), e.leaf.space, e.leaf.offset.clone())
+        };
+        let mut from_snapshot: Vec<_> = snapshot.flattened_config_entries().iter().map(key).collect();
+        let mut from_tree: Vec<_> = flatten_tree_leaves(&tree).iter().map(key).collect();
+        from_snapshot.sort();
+        from_tree.sort();
+        assert_eq!(from_tree.len(), 2);
+        assert_eq!(from_tree, from_snapshot);
     }
 }

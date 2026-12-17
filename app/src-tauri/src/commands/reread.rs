@@ -1,0 +1,24 @@
+//! IPC boundary for the node re-read workflow (Spec 022). Validation and
+//! error translation only; sequencing lives in `crate::reread`.
+
+use crate::reread::{RereadFailure, RereadResult};
+use crate::state::AppState;
+
+/// Re-read one node's configuration and compare it with the saved values.
+/// Failures are returned as `RereadResult::Failed`, never as an IPC error.
+#[tauri::command]
+pub async fn reread_node_config(
+    state: tauri::State<'_, AppState>,
+    app_handle: tauri::AppHandle,
+    node_id: String,
+    read_id: String,
+    timeout_ms: Option<u64>,
+) -> Result<RereadResult, String> {
+    if node_id.trim().is_empty() || read_id.trim().is_empty() {
+        return Ok(RereadResult::Failed {
+            reason: RereadFailure::NotEligible,
+            message: "A node id and a read id are required.".to_string(),
+        });
+    }
+    Ok(crate::reread::run_reread(&state, &app_handle, node_id.trim(), read_id, timeout_ms).await)
+}

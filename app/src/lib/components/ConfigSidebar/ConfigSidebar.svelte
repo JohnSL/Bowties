@@ -17,6 +17,7 @@
   import { layoutOpenInProgress } from '$lib/stores/layoutOpenLifecycle';
   import NodeEntry from './NodeEntry.svelte';
   import SegmentEntry from './SegmentEntry.svelte';
+  import { nodeRereadStore } from '$lib/stores/nodeReread.svelte';
   import { nodeTreeStore } from '$lib/stores/nodeTree.svelte';
   import type { SegmentInfo } from '$lib/stores/configSidebar';
   import type { NodeConfigTree } from '$lib/types/nodeTree';
@@ -185,6 +186,7 @@
             {isLoading}
             configNotRead={isConfigNotRead && !entry.isUnsavedNew}
             isSelected={isNodeSelected}
+            rereadSession={nodeRereadStore.get(nodeId)}
             hasPendingEdits={nodePending.hasPendingEdits || isFullyCapturedUnsavedAddition}
             hasPendingApply={nodePending.hasPendingApply}
             isUnsavedNew={entry.isUnsavedNew}

@@ -11,9 +11,9 @@ use std::collections::BTreeMap;
 
 use crate::layout::node_snapshot::{
     capture_status_from_missing, missing_detail, CaptureStatus, CdiReference, NodeSnapshot,
-    NodeSnapshotLifecycle, SnapshotLeafValue, SnipSnapshot,
+    NodeSnapshotLifecycle, SnapshotLeafValue, SnapshotValueEntry, SnipSnapshot,
 };
-use crate::node_tree::{ConfigNode, ConfigValue, GroupNode};
+use crate::node_tree::{ConfigNode, ConfigValue, GroupNode, LeafNode, NodeConfigTree};
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Pre-fetched input types
@@ -67,6 +67,60 @@ pub fn group_key(group: &GroupNode) -> Option<String> {
     Some(group.name.clone())
 }
 
+/// Visit every leaf under `nodes`, passing its snapshot named path (segment
+/// name seeded by the caller in `hierarchy`, group keys, then leaf name).
+///
+/// This is the single owner of the tree→snapshot path form; both snapshot
+/// capture and re-read comparison derive paths through it.
+fn walk_leaf_paths(
+    nodes: &[ConfigNode],
+    hierarchy: &mut Vec<String>,
+    visit: &mut dyn FnMut(&[String], &LeafNode),
+) {
+    for node in nodes {
+        match node {
+            ConfigNode::Leaf(leaf) => {
+                hierarchy.push(leaf.name.clone());
+                visit(hierarchy, leaf);
+                let _ = hierarchy.pop();
+            }
+            ConfigNode::Group(group) => {
+                let mut pushed = false;
+                if let Some(gk) = group_key(group) {
+                    hierarchy.push(gk);
+                    pushed = true;
+                }
+                walk_leaf_paths(&group.children, hierarchy, visit);
+                if pushed {
+                    let _ = hierarchy.pop();
+                }
+            }
+        }
+    }
+}
+
+/// Flatten a tree into snapshot-form path/value entries (only leaves that
+/// have a value), in the same path form as `NodeSnapshot::flattened_config_entries`.
+pub fn flatten_tree_leaves(tree: &NodeConfigTree) -> Vec<SnapshotValueEntry> {
+    let mut out = Vec::new();
+    for segment in &tree.segments {
+        let mut hierarchy = vec![segment.name.clone()];
+        walk_leaf_paths(&segment.children, &mut hierarchy, &mut |path, leaf| {
+            if let Some(v) = &leaf.value {
+                out.push(SnapshotValueEntry {
+                    path: path.to_vec(),
+                    leaf: SnapshotLeafValue {
+                        value: config_value_to_string(v),
+                        space: Some(leaf.space),
+                        offset: Some(format!("0x{:08X}", leaf.address)),
+                    },
+                });
+            }
+        });
+    }
+    out
+}
+
 /// Recursively walk config tree nodes, collecting leaf values into the snapshot
 /// and recording missing values.
 ///
@@ -80,56 +134,31 @@ pub fn collect_leaf_values(
     node_id_for_log: &str,
 ) -> Vec<String> {
     let mut log_messages = Vec::new();
-    for node in nodes {
-        match node {
-            ConfigNode::Leaf(leaf) => {
-                let offset_key = format!("0x{:08X}", leaf.address);
-                if let Some(v) = &leaf.value {
-                    let value = config_value_to_string(v);
-                    let mut named_path = hierarchy.clone();
-                    named_path.push(leaf.name.clone());
-                    snapshot.add_config_leaf(
-                        &named_path,
-                        SnapshotLeafValue {
-                            value,
-                            space: Some(leaf.space),
-                            offset: Some(offset_key),
-                        },
-                    );
-                } else {
-                    log_messages.push(format!(
-                        "[layout capture] missing value: node={} leaf={} hierarchy={} cdi_path={} space={} offset={} type={:?}",
-                        node_id_for_log,
-                        leaf.name,
-                        hierarchy.join(" / "),
-                        leaf.path.join("/"),
-                        leaf.space,
-                        offset_key,
-                        leaf.element_type,
-                    ));
-                    missing.push(missing_detail(leaf.space, &offset_key, &leaf.path));
-                }
-            }
-            ConfigNode::Group(group) => {
-                let mut pushed = false;
-                if let Some(gk) = group_key(group) {
-                    hierarchy.push(gk);
-                    pushed = true;
-                }
-                let child_logs = collect_leaf_values(
-                    &group.children,
-                    hierarchy,
-                    snapshot,
-                    missing,
-                    node_id_for_log,
-                );
-                log_messages.extend(child_logs);
-                if pushed {
-                    let _ = hierarchy.pop();
-                }
-            }
+    walk_leaf_paths(nodes, hierarchy, &mut |named_path, leaf| {
+        let offset_key = format!("0x{:08X}", leaf.address);
+        if let Some(v) = &leaf.value {
+            snapshot.add_config_leaf(
+                named_path,
+                SnapshotLeafValue {
+                    value: config_value_to_string(v),
+                    space: Some(leaf.space),
+                    offset: Some(offset_key),
+                },
+            );
+        } else {
+            log_messages.push(format!(
+                "[layout capture] missing value: node={} leaf={} hierarchy={} cdi_path={} space={} offset={} type={:?}",
+                node_id_for_log,
+                leaf.name,
+                named_path[..named_path.len() - 1].join(" / "),
+                leaf.path.join("/"),
+                leaf.space,
+                offset_key,
+                leaf.element_type,
+            ));
+            missing.push(missing_detail(leaf.space, &offset_key, &leaf.path));
         }
-    }
+    });
     log_messages
 }
 

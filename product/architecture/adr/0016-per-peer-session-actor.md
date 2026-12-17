@@ -702,3 +702,32 @@ it.
 
 These run in real time: the mock transport rules out paused tokio time.
 An exhaustion test takes about 6 s.
+
+## 2026-12-13 extension: single-flight configuration reads with cancel by read id (Spec 022 S2)
+
+Configuration reads (the first-read acquisition and Re-read Configuration)
+run one at a time across the app. `app/src-tauri/src/config_read_guard.rs`
+owns one slot on `AppState.config_read_guard`:
+
+- `try_acquire(read_id, …)` returns an RAII token or `Busy`. The token
+  carries its own cancel flag and frees the slot when dropped, so an early
+  return cannot leave the slot taken.
+- `cancel_config_reading(readId)` cancels only the read with that id. A cancel
+  for an id that does not hold the slot yet is remembered once (last id only),
+  so a cancel sent just before its read starts is not lost.
+- The frontend orchestrators create the read id (`configAcquisitionOrchestrator`
+  per node read, `nodeRereadOrchestrator` per re-read).
+
+This replaced the shared `config_read_cancel` flag, which every read reset at
+start: a cancel aimed at one read could be cleared by, or land on, another.
+Per-peer serialisation (invariant 5) is unchanged; the guard adds an app-wide
+rule above it, required because the re-read contract returns `busy` while any
+configuration read runs.
+
+JMRI reference: JMRI's "Refresh All" (`OpenLCB_Java` `CdiPanel.java` ~L247)
+calls `ConfigRepresentation.reloadAll()` for that one node's panel, with no
+app-wide single-flight rule and no cancel. This guard is a Bowties workflow
+rule, not on-wire behaviour: it emits nothing on the wire.
+
+Invariant: every configuration read acquires `ConfigReadGuard` for its whole
+duration and checks only its own token for cancellation.

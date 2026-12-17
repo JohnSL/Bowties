@@ -198,6 +198,20 @@ pub fn update_node_snapshots(
     })
 }
 
+/// Set only `captured_at` on one node's snapshot file and return the
+/// persisted snapshot. Errors (writing nothing) when the node file is missing.
+/// Written through [`update_node_snapshots`], so it is journaled.
+pub fn update_node_captured_at(
+    layout_dir: &Path,
+    canonical_node_id: &str,
+    captured_at: &str,
+) -> Result<NodeSnapshot, String> {
+    let mut snapshot = read_node_snapshot(layout_dir, canonical_node_id)?;
+    snapshot.captured_at = captured_at.to_string();
+    update_node_snapshots(layout_dir, std::slice::from_ref(&snapshot))?;
+    Ok(snapshot)
+}
+
 /// Resolve CDI XML for a node snapshot, checking the global app-data cache
 /// first, then falling back to the layout directory.
 pub fn resolve_cdi_xml_for_snapshot(
@@ -405,6 +419,50 @@ mod tests {
         let reloaded = read_capture(&layout_dir).unwrap();
         assert_eq!(reloaded.pending_changes.len(), 2);
         assert!(reloaded.pending_changes.iter().all(|c| c.origin.is_none()));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn update_node_captured_at_changes_only_captured_at_on_disk() {
+        let root = fresh_dir("bowties_s2_captured_at_only");
+        let layout_dir = root.join("my-layout");
+        let other = make_snapshot("050101011403");
+        seed_layout(&layout_dir, vec![make_snapshot("050101011402"), other.clone()]);
+        let path = io::derive_node_file_path(&layout_dir.join(io::NODES_DIR), "050101011402");
+        let before = std::fs::read_to_string(&path).unwrap();
+
+        let returned =
+            update_node_captured_at(&layout_dir, "050101011402", "2026-12-13T10:00:00Z").unwrap();
+        assert_eq!(returned.captured_at, "2026-12-13T10:00:00Z");
+
+        let after = std::fs::read_to_string(&path).unwrap();
+        let strip = |t: &str| {
+            t.lines().filter(|l| !l.contains("capturedAt")).collect::<Vec<_>>().join("
+")
+        };
+        assert_ne!(before, after);
+        assert_eq!(strip(&before), strip(&after), "only the capturedAt line changes");
+        let reread = read_node_snapshot(&layout_dir, "050101011402").unwrap();
+        assert_eq!(reread.captured_at, "2026-12-13T10:00:00Z");
+        assert_eq!(
+            read_node_snapshot(&layout_dir, "050101011403").unwrap().captured_at,
+            other.captured_at
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn update_node_captured_at_for_missing_node_errs_and_writes_nothing() {
+        let root = fresh_dir("bowties_s2_captured_at_missing");
+        let layout_dir = root.join("my-layout");
+        seed_layout(&layout_dir, vec![make_snapshot("050101011402")]);
+
+        let err = update_node_captured_at(&layout_dir, "050101011499", "2026-12-13T10:00:00Z");
+        assert!(err.is_err());
+        let path = io::derive_node_file_path(&layout_dir.join(io::NODES_DIR), "050101011499");
+        assert!(!path.exists());
 
         let _ = std::fs::remove_dir_all(&root);
     }

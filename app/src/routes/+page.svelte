@@ -132,6 +132,8 @@
 import { layoutNodeSnapshotsStore } from '$lib/stores/layoutNodeSnapshots.svelte';
   import { deletePlaceholderBoard } from '$lib/orchestration/placeholderBoardOrchestrator';
   import { isPlaceholderInput } from '$lib/utils/nodeKey';
+  import { nodeRereadStore } from '$lib/stores/nodeReread.svelte';
+  import { nodeRereadOrchestrator } from '$lib/orchestration/nodeRereadOrchestrator';
   import RailroadPanel from '$lib/components/Railroad/RailroadPanel.svelte';
   import { startEventStateListening, resolveChannelEventIds } from '$lib/orchestration/eventStateOrchestrator';
   import { eventStateStore } from '$lib/stores/eventState.svelte';
@@ -862,6 +864,16 @@ import { layoutNodeSnapshotsStore } from '$lib/stores/layoutNodeSnapshots.svelte
     $configSidebarStore.selectedSegment ? null : $configSidebarStore.selectedNodeId
   );
 
+  // Why Re-read Configuration is unavailable for the overview node (null when it is available).
+  let rereadDisabledReason = $derived.by(() => {
+    if (!overviewNodeId) return null;
+    if (isPlaceholderInput(overviewNodeId)) return 'Placeholder boards have no node to read';
+    if (nodeRoster.isOffline(overviewNodeId)) return 'Node is offline';
+    if (nodeRereadStore.isReading(overviewNodeId)) return 'A re-read is already in progress';
+    if (configAcquisition.readingRemaining) return 'Configuration is being read for the first time';
+    return null;
+  });
+
   // Config-acquisition workflow owner (preflight → missing-CDI download →
   // reads → progress → cancel). Route delegates intent and subscribes to its
   // reactive getters; the shared cached-CDI set lives in `cdiCacheStore` (S6).
@@ -870,8 +882,8 @@ import { layoutNodeSnapshotsStore } from '$lib/stores/layoutNodeSnapshots.svelte
     getReadNodeIds: () => get(configReadNodesStore),
     getCdiXml,
     downloadCdi,
-    readAllConfigValues: (nodeId, nodeIndex, totalNodes) => (
-      readAllConfigValues(nodeId, undefined, nodeIndex, totalNodes)
+    readAllConfigValues: (nodeId, readId, nodeIndex, totalNodes) => (
+      readAllConfigValues(nodeId, readId, undefined, nodeIndex, totalNodes)
     ),
     cancelConfigReading,
     markNodeConfigRead,
@@ -1736,7 +1748,14 @@ import { layoutNodeSnapshotsStore } from '$lib/stores/layoutNodeSnapshots.svelte
               </div>
             {/if}
             {#if overviewNodeId}
-              <NodeOverview nodeId={overviewNodeId} />
+              <NodeOverview
+                nodeId={overviewNodeId}
+                rereadSession={nodeRereadStore.get(overviewNodeId)}
+                {rereadDisabledReason}
+                onReread={() => void nodeRereadOrchestrator.startReread(overviewNodeId)}
+                onCancel={() => void nodeRereadOrchestrator.cancelReread(overviewNodeId)}
+                onRetry={() => void nodeRereadOrchestrator.retry(overviewNodeId)}
+              />
             {:else}
               <SegmentView on:changeConnectorSelection={(e) => handleConnectorSelectionChange(e.detail)} />
             {/if}

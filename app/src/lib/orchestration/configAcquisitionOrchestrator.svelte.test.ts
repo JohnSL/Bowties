@@ -186,7 +186,7 @@ describe('ConfigAcquisitionOrchestrator', () => {
     const deps = makeDeps();
     const orch = new ConfigAcquisitionOrchestrator(deps);
     await orch.readRemaining();
-    expect(deps.readAllConfigValues).toHaveBeenCalledWith(NODE_ID, 0, 1);
+    expect(deps.readAllConfigValues).toHaveBeenCalledWith(NODE_ID, expect.any(String), 0, 1);
     expect(deps.markNodeConfigRead).toHaveBeenCalledWith(NODE_ID);
     expect(deps.refreshTree).toHaveBeenCalledWith(NODE_ID);
     expect(orch.discoveryModalVisible).toBe(false);
@@ -225,7 +225,7 @@ describe('ConfigAcquisitionOrchestrator', () => {
     const deps = makeDeps();
     const orch = new ConfigAcquisitionOrchestrator(deps);
     await orch.readSingleNode(NODE_ID);
-    expect(deps.readAllConfigValues).toHaveBeenCalledWith(NODE_ID, 0, 1);
+    expect(deps.readAllConfigValues).toHaveBeenCalledWith(NODE_ID, expect.any(String), 0, 1);
     expect(deps.markNodeConfigRead).toHaveBeenCalledWith(NODE_ID);
     expect(orch.discoveryModalVisible).toBe(false);
   });
@@ -271,21 +271,70 @@ describe('ConfigAcquisitionOrchestrator', () => {
     expect(deps.downloadCdi).not.toHaveBeenCalled();
   });
 
-  it('requests cancellation and ignores re-entrant cancel calls', async () => {
+  /** Starts a read that stays in flight until `finish()`; resolves once the read has begun. */
+  async function startBlockedRead(overrides: Partial<ConfigAcquisitionDeps> = {}) {
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => { finish = resolve; });
+    const deps = makeDeps({
+      readAllConfigValues: vi.fn(async (nodeId: string) => {
+        await gate;
+        return { nodeId, values: {}, totalElements: 1, successfulReads: 1, failedReads: 0, durationMs: 1 };
+      }),
+      ...overrides,
+    });
+    const orch = new ConfigAcquisitionOrchestrator(deps);
+    const reading = orch.readRemaining();
+    await vi.waitFor(() => expect(deps.readAllConfigValues).toHaveBeenCalled());
+    return { deps, orch, finish: async () => { finish(); await reading; } };
+  }
+
+  it('passes a fresh read id to each node read and cancels the current read by that id', async () => {
+    const { deps, orch, finish } = await startBlockedRead();
+    const readId = (deps.readAllConfigValues as ReturnType<typeof vi.fn>).mock.calls[0][1];
+    expect(typeof readId).toBe('string');
+    expect(readId.length).toBeGreaterThan(0);
+
+    await orch.cancel();
+    expect(deps.cancelConfigReading).toHaveBeenCalledTimes(1);
+    expect(deps.cancelConfigReading).toHaveBeenCalledWith(readId);
+    await finish();
+  });
+
+  it('uses a different read id for each read', async () => {
     const deps = makeDeps();
     const orch = new ConfigAcquisitionOrchestrator(deps);
+    await orch.readRemaining();
+    await orch.readRemaining();
+    const calls = (deps.readAllConfigValues as ReturnType<typeof vi.fn>).mock.calls;
+    expect(calls).toHaveLength(2);
+    expect(calls[0][1]).not.toBe(calls[1][1]);
+  });
+
+  it('requests cancellation and ignores re-entrant cancel calls', async () => {
+    const { deps, orch, finish } = await startBlockedRead();
     await orch.cancel();
     expect(deps.cancelConfigReading).toHaveBeenCalledTimes(1);
     expect(orch.isCancelling).toBe(true);
     await orch.cancel();
     expect(deps.cancelConfigReading).toHaveBeenCalledTimes(1);
+    await finish();
   });
 
   it('surfaces an error when cancellation fails', async () => {
-    const deps = makeDeps({ cancelConfigReading: vi.fn(async () => { throw 'boom'; }) });
-    const orch = new ConfigAcquisitionOrchestrator(deps);
+    const { deps, orch, finish } = await startBlockedRead({
+      cancelConfigReading: vi.fn(async () => { throw 'boom'; }),
+    });
     await orch.cancel();
     expect(deps.setErrorMessage).toHaveBeenCalledWith('Cancel failed: boom');
+    expect(orch.isCancelling).toBe(false);
+    await finish();
+  });
+
+  it('does not send a cancel when no read is in flight', async () => {
+    const deps = makeDeps();
+    const orch = new ConfigAcquisitionOrchestrator(deps);
+    await orch.cancel();
+    expect(deps.cancelConfigReading).not.toHaveBeenCalled();
     expect(orch.isCancelling).toBe(false);
   });
 

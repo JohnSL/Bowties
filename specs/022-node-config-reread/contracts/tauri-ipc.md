@@ -7,7 +7,7 @@ All payloads use camelCase over IPC. Command modules own validation and error tr
 ### `reread_node_config`
 
 ```ts
-invoke<RereadResult>('reread_node_config', { nodeId: string, timeoutMs?: number })
+invoke<RereadResult>('reread_node_config', { nodeId: string, readId: string, timeoutMs?: number })
 ```
 
 The command reads the whole node into a buffer and reconciles it (R1, R3). After that, it does exactly one of three things:
@@ -22,12 +22,13 @@ The command never writes to the node (FR-023).
 
 ```ts
 type RereadResult =
-  | { kind: 'complete'; outcome: RereadOutcomeDto; staged: boolean; capturedAtPersisted: boolean }
+  | { kind: 'complete'; outcome: RereadOutcomeDto; staged: boolean; capturedAtPersisted: boolean;
+      nodeSnapshot?: NodeSnapshot | null }   // the whole persisted snapshot when capturedAtPersisted (S2)
   | { kind: 'failed'; reason: RereadFailure; message: string }
   | { kind: 'cancelled' };
 
 type RereadFailure =
-  | 'offline' | 'timeout' | 'readError' | 'incomplete'   // failedReads > 0
+  | 'offline' | 'timeout' | 'readError'   // an incomplete read (missing bytes) is readError (S2)
   | 'cdiNotCached' | 'notEligible' | 'busy' | 'noLayout';
 ```
 
@@ -52,7 +53,7 @@ interface RereadOutcomeDto {
 }
 
 interface GroupedChangeDto {
-  path: string; space: number; offset: string;
+  path: string; space: number | null; offset: string | null;   // null when the path exists on one side only (S2)
   oldValue: string | null; newValue: string | null;
   group: 'unmanaged' | 'managedCompatible' | 'mismatch';
   hidden: boolean;
@@ -63,7 +64,7 @@ interface GroupedChangeDto {
 
 ### `cancel_config_reading` (existing)
 
-This command is reused to cancel the running re-read. It is checked between batches. Cancelling a queued re-read is frontend-only.
+Amended in S2 (D2): `invoke('cancel_config_reading', { readId: string })`. It cancels only the read with that id, whether a first read or a re-read; a cancel for an id that has not started yet is remembered once. `read_all_config_values` also takes `readId`. The frontend orchestrators create the id. It is checked between batches. Cancelling a queued re-read is frontend-only.
 
 ### `get_layout_mismatches`
 

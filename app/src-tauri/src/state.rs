@@ -7,7 +7,6 @@ use crate::connection_session::{publish_session_and_supervise, ConnectionLostPay
 use crate::events::EventRouter;
 use crate::node_registry::NodeRegistry;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 use std::collections::HashMap;
 use tauri::Emitter;
 use tokio::sync::{RwLock, Mutex};
@@ -124,8 +123,8 @@ pub struct AppState {
     /// App-scoped: survives across connections (Option B).
     pub node_registry: Arc<NodeRegistry>,
 
-    /// Cancellation token for config reading operations (T012)
-    pub config_read_cancel: Arc<AtomicBool>,
+    /// Single-flight guard and per-read cancellation for configuration reads.
+    pub config_read_guard: crate::config_read_guard::ConfigReadGuard,
 
     // ── Feature 006: Bowtie catalog fields ────────────────────────────────
 
@@ -173,7 +172,7 @@ impl AppState {
         Self {
             session: Arc::new(RwLock::new(None)),
             node_registry: Arc::new(NodeRegistry::new()),
-            config_read_cancel: Arc::new(AtomicBool::new(false)),
+            config_read_guard: crate::config_read_guard::ConfigReadGuard::new(),
             bowties_catalog: Arc::new(RwLock::new(None)),
             active_layout: Arc::new(RwLock::new(None)),
             sync_mode: Arc::new(RwLock::new(None)),

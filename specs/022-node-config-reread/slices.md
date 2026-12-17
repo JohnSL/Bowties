@@ -2,7 +2,7 @@
 
 Branch: 022-node-config-reread
 Generated: 2026-12-13
-Status: 2/11 slices complete
+Status: 3/11 slices complete
 
 Slice IDs match the Architecture Assessment in [plan.md](plan.md). The roadmap lists them in build order: S3 comes before S2, so the captured layer contract and the meaning of `capturedAt` are settled before the read stage is split.
 
@@ -56,6 +56,13 @@ flowchart LR
 - **One compile owner per saved facility**: `compile_saved_facility` maps a facility record and its bindings to the values it produces. The editors and the expectations both use it.
 - **One eligibility rule**: a pure util with reason codes drives all three entry points and the menu state.
 
+### UI conventions (all slices)
+
+Spec 022 has no mockups, so every UI slice and every worker brief carries this visual contract:
+- Buttons use the shared Fluent `Button` (`app/src/lib/components/Dialog/Button.svelte`), never a bare `<button>`. The main action on a view uses `appearance="primary"`; Cancel, Retry and dismiss actions use `secondary`; inline link-like actions use `subtle`.
+- Colours, type and spacing come from the Fluent tokens (`Dialog/tokens.css`, loaded app-wide), not hard-coded values, where a token exists.
+- The running-app check for a UI slice confirms that every interactive control looks interactive: fill or border, hover state, disabled state.
+
 ### Module Changes
 
 | Module | Today | After |
@@ -101,7 +108,7 @@ flowchart LR
 |---|---|---|---|---|
 | S1 | Select a node and see its overview | AFK | None | done |
 | S3 | Captured layer contract | REFACTOR | None | done |
-| S2 | Re-read an unchanged node, with cancel and failure | HITL | S1, S3 | sketched |
+| S2 | Re-read an unchanged node, with cancel and failure | HITL | S1, S3 | done |
 | S4 | Accept outside changes | AFK | S2, S3 | sketched |
 | S5 | Queue and every entry point | AFK | S4 | sketched |
 | S6 | Channel mismatches | HITL | S4 | sketched |
@@ -195,17 +202,54 @@ flowchart LR
 **Intent**: The overview's Re-read Configuration button reads the whole node, shows progress and the result on the sidebar row, and leaves everything unchanged when the read fails or is cancelled.
 **Boundary**: Component → Orchestrator → Store → API → Backend command → Backend domain
 **Blocked by**: S1, S3
-**Status**: sketched
+**Status**: done
+**Complexity**: L · **User stories**: US1 (no-change part), US2, US4 (overview button), FR-008, FR-028b, SC-003
 
-**Acceptance criteria**:
-- [ ] Pressing Re-read Configuration on the overview of an online node shows a progress bar on the row's second line within about 1 second. The node name stays visible and the row height does not change.
-- [ ] For a node nobody changed, the row briefly shows "No changes" and then returns to the model text. The layout stays saved, and only that node's file gets the new "last read" time. The overview shows the new time.
-- [ ] Cancel from the overview stops the read. The row and overview show "cancelled" with Retry, the node file is byte-for-byte unchanged, and the layout stays saved.
-- [ ] If the node goes offline or the read times out, the row and overview show the reason with Retry, and the node file is byte-for-byte unchanged.
-- [ ] Retry starts a fresh full read.
-- [ ] A node changed in another tool reports "N changed". Nothing is applied yet: the file is unchanged and "last read" does not move.
-- [ ] The first read after connecting to a node behaves exactly as before.
-- [ ] After reopening the layout, the overview shows the saved "last read" time and no summary.
+**Acceptance criteria** *(first-read criterion amended 2026-12-13 by D1)*:
+*(Automated tests and the running-app check, 2026-12-16.)*
+- [x] Pressing Re-read Configuration on the overview of an online node shows a progress bar on the row's second line within about 1 second. The node name stays visible and the row height does not change. *(Tests cover the bar and the name; timing and height confirmed in the running app.)*
+- [x] For a node nobody changed, the row briefly shows "No changes" and then returns to the model text. The layout stays saved, and only that node's file gets the new "last read" time. The overview shows the new time.
+- [x] Cancel from the overview stops the read. The row and overview show "cancelled" with Retry, the node file is byte-for-byte unchanged, and the layout stays saved.
+- [x] If the node goes offline or the read times out, the row and overview show the reason with Retry, and the node file is byte-for-byte unchanged.
+- [x] Retry starts a fresh full read.
+- [x] A node changed in another tool reports "N changed". Nothing is applied yet: the file is unchanged and "last read" does not move.
+- [x] A successful first read after connecting to a node behaves as before. A failed or cancelled first read leaves the node unread with the reason and Retry, and changes nothing: no values go into the layout, and a node already in the layout keeps its saved values and "last read" time.
+- [x] After reopening the layout, the overview shows the saved "last read" time and no summary.
+- [x] *(added 2026-12-14, from the running-app check)* Re-read Configuration is a Fluent primary button; Cancel and Retry are Fluent secondary buttons (see [UI conventions](#ui-conventions-all-slices)).
+
+**HITL decisions (approved 2026-12-13)**:
+- **D1 (B, revised)**: only a complete read is ever committed, for both the first read and the re-read. Saving a partial first read was a bug: today the read loop breaks on a batch error but still calls `merge_read_values` with the bytes it got (`cdi.rs` ~L2486, ~L2616). The read stage returns a buffer that is Complete, Failed or Cancelled, and changes no state. "Complete" means every element's bytes arrived: no failed batch, no short reply and no missing chunk. A parse failure does not make a read incomplete, because the tree is built from raw bytes (`cdi.rs` ~L2514). A complete buffer is committed by installing a tree built by one core `build_annotated_tree`, which builds the tree, merges the values and annotates it (F11). Seeding from the saved tree is no longer needed. Save's guard that keeps the previous `Complete` snapshot when the new one is `Partial` (`layout_capture.rs` ~L382-397) is reviewed in the refactor pass: remove it if nothing reaches it, otherwise record it in `aiwiki/architecture-health.md`.
+- **D2 (A2)**: a single-flight `ConfigReadGuard` holds one config-read slot. Each read gets a fresh cancel token, released automatically when the read ends. `cancel_config_reading(readId)` cancels only the read with that id. A cancel sent before its read takes the slot is remembered once. The frontend orchestrators create the `readId`. This gets an ADR-0016 extension and an amendment to `tauri-ipc.md`. In S2 the overview button is disabled while the first-read acquisition runs; S5 folds that check into `rereadEligibility`.
+- **D3 (B)**: `layout::update_node_captured_at(dir, key, ts)` reads the node file, sets only `capturedAt`, and writes it through the existing journaled `update_node_snapshots`. It needs no new journal operation. The workflow also sets the saved `captured_at` in `LayoutState` and returns the persisted value, which replaces the entry in `layoutNodeSnapshotsStore`. A node not saved in the layout gets the in-memory update only. This gets an ADR-0012 extension, "Read results are not user edits", which also records the existing Sync Apply baseline write.
+- **D4 (A)**: `reconcile_reread` lives in `bowties-core/src/reread/` from S2 on. It compares the saved snapshot's leaves with the fresh tree's leaves, by CDI path, through one shared tree-to-path flattener, and returns `values_read`, `changes` and `has_layout_changes`. The DTO has its final contract shape: fields filled by later slices are empty, and every change in S2 is `unmanaged`. Noted for S4: `has_unsaved_capture` compares by address, not by path.
+
+**Tasks**:
+- [x] T1 Integration test (route/component, Vitest): with a layout open and the IPC mocked, pressing Re-read on the overview shows progress on the `NodeEntry` second line. The row stays one name line plus one second line. Then it briefly shows "No changes" and returns to the model text, and the overview shows the new "last read" time from the backend result. Cancel shows "cancelled" with Retry. An offline or timeout failure shows the reason with Retry. Retry starts a fresh read. A result with changes shows "N changed", and "last read" does not move. (`app/src/routes/page.route.test.ts` or `NodeOverview` + `NodeEntry` tests)
+- [x] T2 Core: `build_annotated_tree` (build, merge, annotate) and a shared tree-to-path leaf flattener, reused by the snapshot builders. (`bowties-core` node tree / profile modules + tests)
+- [x] T3 Core: `reread::reconcile_reread(previous, fresh)`, table-tested. (`bowties-core/src/reread/` + tests)
+- [x] T4 Core: `layout::update_node_captured_at` (journaled; only `capturedAt` changes) and a `LayoutState` setter for the saved `captured_at`. (`bowties-core/src/layout/mod.rs`, `state.rs` + tests)
+- [x] T5 Backend: `ConfigReadGuard` (one slot, cancel by `readId`, a cancel before start is remembered) replaces `config_read_cancel`. `cancel_config_reading(readId)`. (`app/src-tauri/src/state.rs`, `commands/cdi.rs` + tests)
+- [x] T6 Backend: split `read_all_config_values` into a read stage that returns a Complete/Failed/Cancelled buffer, plus a first-read commit that runs only on Complete and installs `build_annotated_tree`. A failed or cancelled first read changes nothing, including for a node already in the layout. (`commands/cdi.rs` + tests)
+- [x] T7 Backend: the `reread` workflow and the `reread_node_config(nodeId, readId)` IPC. It returns busy and notEligible, plus a read stage that sends `node-reread-progress`. When complete, it reconciles: with no changes it stamps `capturedAt` (D3) and returns it; with changes it reports them and applies nothing. When failed or cancelled it changes nothing. (`app/src-tauri/src/reread/`, `commands/reread.rs`, `lib.rs` + tests)
+- [x] T8 Frontend API + first read: `api/reread.ts` (typed IPC and progress listener). `readAllConfigValues` and `cancelConfigReading` carry a `readId`. `configReadOrchestrator` has one failure path. (`app/src/lib/api/*`, `configReadOrchestrator.ts`, `configAcquisitionOrchestrator.svelte.ts` + tests)
+- [x] T9 Store + orchestrator: `nodeRereadStore` (per-node session state: reading with progress, succeeded with a timed flash, failed with a reason, cancelled; a lifecycle participant reset on a new layout) and `nodeRereadOrchestrator` (start, cancel, Retry; replaces the `layoutNodeSnapshotsStore` entry from the persisted `capturedAt`). (`app/src/lib/stores/nodeReread.svelte.ts`, `app/src/lib/orchestration/nodeRereadOrchestrator.ts`, `layoutLifecycleOrchestrator.ts` + tests)
+- [x] T10 Components + route: the `NodeEntry` second line (progress bar, then result, then model text). `NodeOverview` gets Re-read (disabled offline, for a placeholder, while reading, or during first-read acquisition), Cancel and Retry, and shows the reason when a read fails. The root route wires them. (`NodeEntry.svelte`, `NodeOverview.svelte`, `+page.svelte` + tests)
+- [x] T11 Validation: complete runner (`app/run-all-tests.ps1`), `svelte-check` (no new errors), a check that the changed-file set matches the slice, and a visual check in the running app (the row's second line, the overview controls, cancel and failure).
+  - [x] Complete runner, 2026-12-13: 3314 passed, 0 failed (Vitest 2007, bowties-core 675, tauri-backend 171, lcc-rs 461).
+  - [x] `svelte-check`: 112 errors, all already present. The two in a touched file (`layoutLifecycleOrchestrator.test.ts` ~L420, ~L434) are existing lines shifted by the slice's insertions.
+  - [x] Changed-file set matches the slice: core (`node_tree.rs`, `reread/`, `layout/{capture,mod,state}.rs`), backend (`config_read_guard.rs`, `config_read.rs`, `reread/`, `commands/{reread,cdi,mod,sync_panel}.rs`, `state.rs`, `lib.rs`), frontend (`api/{cdi,reread}.ts`, the acquisition, config-read, re-read and lifecycle orchestrators, the `nodeReread` and `layoutNodeSnapshots` stores, `NodeEntry`, `ConfigSidebar`, `NodeOverview`, the root route, and their tests), plus docs. `sync_panel.rs` changed in one test only (moved off `merge_read_values`). No formatter ran.
+  - [x] Visual and bench check in the running app: passed (user, 2026-12-16), after the Fluent button fix of 2026-12-14. There is no mockup; the reference is proposal.md "Node overview in the editor area", "Progress on the node button" and "Partial Reads Are Errors". Check the row's second line (progress, then the result, same height), the overview's controls and summary, cancel, an offline failure, and that the node file changes only in `capturedAt`.
+
+**Implementation notes (S2)**:
+- D1 as built: the tree builder is `bowties_core::node_tree::build_tree_from_values` (build then merge). Annotation stays in the app's `apply_profile_metadata_to_tree`, which also fills `connector_profile`, so `commit_first_read` builds, annotates and calls `LayoutState::install_read_tree`. `merge_read_values` is gone. The re-read compares unannotated trees, which is enough because the comparison uses values only.
+- Save's `Partial` guard stays. A `Partial` snapshot still comes from a node never read this session or from a tree with no values; see `aiwiki/architecture-health.md`.
+- The `incomplete` failure reason was dropped. An incomplete read is `readError` (contract amended). Failure reasons are classified from error text (architecture-health entry).
+- `cancel()` in the acquisition does nothing when no read is in flight. This is behaviour-neutral: before, the next read reset the flag.
+- `RereadResult.complete` carries `nodeSnapshot` (the whole persisted snapshot), and `layoutNodeSnapshotsStore.replaceOne` takes it, keeping the S1 D1 rule.
+- The row keeps the result after the flash only for failed or cancelled reads. "No changes" and "N changed" show for 3 s. The overview keeps the last summary until the next read or a layout reset.
+- Row height matches only when the node has a model or manufacturer line, because that line is what the status replaces.
+- Not covered at route level: the "first-read acquisition running" disabled reason (wired to `configAcquisition.readingRemaining`).
+- Running-app check, 2026-12-14: the overview buttons rendered as plain, unstyled buttons. The worker gave them class names without CSS, and nothing in the slice card named a visual standard. Fixed by switching them to the shared Fluent `Button`, and by adding the feature-wide UI conventions above.
 
 **Architecture note** *(HITL: new seam)*: This splits `read_all_config_values` into a read stage with no side effects and a commit stage, and one function builds, merges and annotates the tree for both the first read and re-read (F11). It replaces the shared cancel flag with a single-flight config-read guard (F6, ADR-0016), and adds `reread_node_config`, the `node-reread-progress` event and the single-node journaled `capturedAt` write. Every later slice reuses these shapes.
 
@@ -231,6 +275,12 @@ flowchart LR
 - [ ] A saved Pending Change whose field the node changed to a third value shows as a conflict in the Sync Panel.
 - [ ] After a re-read with changes, the overview's Re-read button is disabled until Save or Discard, with a tooltip saying why.
 - [ ] *(moved from S3 by D3)* The new `capturedChanges` Dirty Aggregation bucket is fed from the re-read result. It has a Discard participant that calls the backend `discard_unsaved_captures`, and a Lifecycle Reset registration (`layoutEditParticipants.test.ts` and the registry test cover it).
+
+**Re-cut note (after S2, 2026-12-13)**:
+- The changes branch of `apply_reread_read` (`app/src-tauri/src/reread/mod.rs`) is where S4 commits: annotate the fresh tree like `commit_first_read` does (`apply_profile_metadata_to_tree`), then `install_read_tree` with the read time, and return `staged: true`. A complete read is installed whole, so no merge is needed.
+- `has_unsaved_capture` compares by space and address; the reconciler compares by path. Align them in S4, or record why address comparison is sufficient while the CDI is unchanged (S9 owns CDI change).
+- The frontend already has the summary data: `nodeRereadStore` holds `valuesRead` and a change count, and `RereadOutcomeDto.changes` carries old and new values and an `elementPath`. S4 extends the store result with the change list for the overview and the element-card links.
+- The overview's disabled-reason derivation lives in `+page.svelte` today (placeholder, offline, reading, acquisition running). S4 adds "unsaved re-read changes"; S5 moves the whole rule into `rereadEligibility`.
 
 ### S5: Queue and every entry point [AFK]
 

@@ -22,6 +22,7 @@ import { nodeTreeStore } from '$lib/stores/nodeTree.svelte';
 import { configChangesStore } from '$lib/stores/configChanges.svelte';
 import { editKeyForLeaf } from '$lib/utils/editKey';
 import { clearConfigReadStatus, markNodeConfigRead } from '$lib/stores/configReadStatus';
+import { nodeRereadStore } from '$lib/stores/nodeReread.svelte';
 import ConfigSidebar from './ConfigSidebar.svelte';
 
 /**
@@ -84,6 +85,16 @@ describe('ConfigSidebar.svelte', () => {
   it('shows empty-state message when no nodes are discovered (FR-002 edge case)', () => {
     render(ConfigSidebar);
     expect(screen.getByText(/no nodes discovered/i)).toBeInTheDocument();
+  });
+
+  it('shows the re-read progress on the matching node row (spec 022 S2)', async () => {
+    setNodeInfo([['02.01.57.00.00.01', MOCK_NODE as any]]);
+    nodeRereadStore.resetForNewLayout();
+    nodeRereadStore.start('02.01.57.00.00.01', 'r1');
+    nodeRereadStore.progress('02.01.57.00.00.01', 'r1', 55);
+    render(ConfigSidebar);
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '55');
+    nodeRereadStore.resetForNewLayout();
   });
 
   it('renders a node name for each discovered node', async () => {

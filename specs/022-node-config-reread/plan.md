@@ -93,13 +93,13 @@ bowties-core/src/
   managed_fields/ (or reread/expectations.rs)  NEW managed_field_expectations, derive_mismatches, managed-field summary
   layout/state.rs                 captured layer contract: captured_at/cdi_ref/dispositions on CapturedNode; has_unsaved_capture; confirmed writes update saved+captured; commit on save; discard
   layout/node_snapshot.rs         replace config/cdiRef/capturedAt from a fresh tree (reuse insert_config_leaf, capture helpers)
-  layout/io.rs + journal.rs       NEW single-node journaled write (capturedAt only)
+  layout/mod.rs                   update_node_captured_at: composes read_node_snapshot + journaled update_node_snapshots (capturedAt only; S2 D3, no new journal op)
   profile/resolver.rs, mod.rs     reused: style rules → concrete paths
   signaling/slots.rs, facts.rs    reused: claimed slots from records; effective_trees for event usage
   bowtie/catalog.rs               reused: event-slot role classification for usage
 app/src-tauri/src/
   commands/cdi.rs                 split read_all_config_values into read stage (no state change) + commit stage
-  state.rs                        config-read single-flight flag beside config_read_cancel
+  config_read_guard.rs            single-flight ConfigReadGuard with cancel by readId; replaced config_read_cancel (S2 D2)
   reread/                         NEW workflow: gate, preflight (CDI cached, CDI change), read stage, gather inputs, reconcile, write the captured layer or write capturedAt
   commands/reread.rs              NEW IPC: reread_node_config, get_layout_mismatches, get_managed_fields, discard_captured_changes, list_unsaved_captured_nodes
   commands/layout_capture.rs      save commits captured into saved; snapshots built from LayoutState (captured over saved); capturedAt = read time
@@ -237,7 +237,7 @@ No constitution violations. Nothing to justify.
 | `compile_saved_facility` (core signaling and panel) | Backend domain (core) | New | One owner of the mapping from a facility record and its bindings to the edits it produces |
 | Event usage helper (core) | Backend domain (core) | New | Read by re-read and by the bowtie catalog. Retires the catalog overlay. |
 | `app/src-tauri/src/reread/`, `commands/reread.rs` | Backend command | New | Workflow, single-flight guard and IPC |
-| Single-node journaled write (`layout/io.rs` + `journal.rs`) | Backend domain | New | `capturedAt` only |
+| Single-node journaled write (`layout::update_node_captured_at`, composed over `update_node_snapshots`) | Backend domain | New | `capturedAt` only |
 | `nodeRereadOrchestrator`, `mismatchResolutionOrchestrator` | Orchestrator | New | Queue, cancel and Retry; Restore and change-the-setup |
 | `blockSignalsEditorOrchestrator` and panel editor `startEdit` | Orchestrator | Modified | Rebuild from `compile_saved_facility` |
 | `nodeReread`, `mismatches`, `configWriteActivity` stores | Store | New | Session state, derived cache, and write activity |

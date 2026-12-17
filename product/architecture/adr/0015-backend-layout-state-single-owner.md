@@ -273,7 +273,11 @@ OK / Drift / Unknown with file:line evidence.
   `LayoutState` exposes no mutable tree handle that could belong to either layer
   (`config_tree_mut` was removed in S3). Tree mutations go through intent-named
   methods:
-  - `merge_read_values` writes captured only.
+  - `install_read_tree` writes captured only. Since Spec 022 S2 a read is
+    committed only when it is complete, so the captured tree is installed whole,
+    not merged onto a copy of the saved tree.
+  - `set_saved_captured_at` and `set_captured_read_time` move only the read time
+    (re-read with no changes; ADR-0012 2026-12-13 extension).
   - `apply_confirmed_write` and `mark_leaf_read_only` write every tree layer and
     the saved baseline.
   - `annotate_trees` writes every tree layer.

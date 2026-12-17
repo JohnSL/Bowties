@@ -6,8 +6,9 @@
  * (`effectiveNodeStore.savedReadAt`) and the sync-session disconnect
  * rehydration share one reactive source (ADR-0011).
  *
- * Writers: the open and save workflows, from backend results only
- * (`replace`). Readers go through the facade or the sync-session wiring.
+ * Writers: the open and save workflows, and the re-read orchestrator, from
+ * backend results only (`replace`, `replaceOne`: always a whole snapshot).
+ * Readers go through the facade or the sync-session wiring.
  *
  * Lifecycle: cleared on `resetForNewLayout`. It deliberately has NO
  * `resetForFreshLiveSession` hook: disconnect rehydrates the offline
@@ -36,6 +37,20 @@ class LayoutNodeSnapshotsStore {
   /** Replace wholesale from a backend open/save result. */
   replace(snapshots: readonly OfflineNodeSnapshot[]): void {
     this._snapshots = [...snapshots];
+  }
+
+  /**
+   * Replace (or append) one entry by canonical key with a whole snapshot the
+   * backend returned (e.g. a re-read's persisted `capturedAt` update).
+   */
+  replaceOne(snapshot: OfflineNodeSnapshot): void {
+    const canonical = toCanonicalNodeKey(snapshot.nodeKey);
+    const index = this._snapshots.findIndex((s) => toCanonicalNodeKey(s.nodeKey) === canonical);
+    if (index === -1) {
+      this._snapshots = [...this._snapshots, snapshot];
+      return;
+    }
+    this._snapshots = this._snapshots.map((s, i) => (i === index ? snapshot : s));
   }
 
   clear(): void {

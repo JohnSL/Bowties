@@ -42,8 +42,18 @@ Which modules participate in each major workflow. For full ownership rules, see 
 - **Orchestrator:** `configReadSessionOrchestrator.ts` (session lifecycle, phase transitions), `configReadOrchestrator.ts` (eligibility, sequential read + tree reload)
 - **Store:** `configReadStatus.ts`
 - **API:** `config.ts`
-- **Backend:** `commands/cdi.rs` (`read_all_config_values` — emits `BuildingCatalog` status on last node before event-role exchange and catalog build, `get_node_tree`, `cancel_config_reading`)
+- **Orchestrator (acquisition):** `configAcquisitionOrchestrator.svelte.ts` creates a `readId` per node read and cancels by it (Spec 022 S2).
+- **Backend:** `commands/cdi.rs` (`read_all_config_values` — acquires `config_read_guard`, runs `read_config_stage` (no state change), commits through `config_read.rs::commit_first_read` only when the read is Complete; emits `BuildingCatalog` status on last node before event-role exchange and catalog build, `get_node_tree`, `cancel_config_reading(readId)`)
 - **lcc-rs:** `protocol/memory_config.rs`, `protocol/datagram.rs`
+
+## Node Re-read (Spec 022)
+- **Component:** `NodeOverview.svelte` (Re-read / Cancel / Retry, result summary; emits intents), `NodeEntry.svelte` (second line: progress, then the brief result)
+- **Route:** `+page.svelte` (disabled reason: placeholder, offline, reading, first-read acquisition running; wires intents)
+- **Orchestrator:** `nodeRereadOrchestrator.ts` (one re-read per node, readId, progress subscription, cancel, Retry, 3 s flash; replaces the node's entry in `layoutNodeSnapshotsStore` from the returned snapshot)
+- **Store:** `nodeReread.svelte.ts` (session state per node; layout-scoped participant)
+- **API:** `api/reread.ts` (`rereadNodeConfig`, `listenRereadProgress`)
+- **Backend:** `commands/reread.rs` → `reread/mod.rs` (eligibility, offline/CDI checks, `config_read_guard`, `read_config_stage` emitting `node-reread-progress`, `apply_reread_read`)
+- **Core:** `reread::reconcile_reread` (saved snapshot leaves vs fresh tree by path), `layout::update_node_captured_at` (no changes: journaled `capturedAt` write)
 
 ## Profile Tree Annotation
 - **Bootstrap/refinement source:** `profile-extractions/<node>/event-roles.json` classifies exact EventId `childFields`; `.claude/skills/_lib/profile_tools.py assemble` validates capture-derived event roles and relevance rules into a `*.bootstrap.profile.yaml` candidate.

@@ -62,11 +62,29 @@ Open candidates:
 - **Evidence**: Spec 022 `/design` (2026-12-13). Mismatches are derived in the backend, but field display uses the frontend overlay.
 - **Suggested action**: no refactor in Spec 022, which adds no layer (its captured layer contract keeps one base). If a future change touches precedence, consider making the backend effective view the single source and having the frontend render it.
 
-### Captured layer has a mixed contract (open, 2026-12-13; planned fix in Spec 022 S3)
+### Captured layer has a mixed contract (resolved 2026-12-13, Spec 022 S3)
 - **Area**: `bowties-core/src/layout/state.rs` (`config_tree_mut`, `captured`), `commands/cdi.rs` write-backs (~L1863, ~L2688, ~L2729), `commands/sync_panel.rs` (~L611), `commands/layout_capture.rs` save snapshot building.
 - **Risk**: `config_tree_mut` falls through to the saved tree when no captured tree exists, so write-backs mutate the saved layer on some nodes and the captured layer on others. Save builds snapshots from proxy data and stamps `capturedAt` at save time. "Unsaved actual values" cannot be detected or discarded.
 - **Evidence**: Spec 022 `/design` (2026-12-13); ADR-0015 2026-12-13 extension.
 - **Suggested action**: Spec 022 slice S3 (captured layer contract: only reads create unsaved differences, confirmed writes update both layers, Save commits captured into saved, Discard drops it).
+
+### Partial reads were committed to the layout (resolved 2026-12-13, Spec 022 S2)
+- **Area**: `app/src-tauri/src/commands/cdi.rs` `read_all_config_values`, `config_read.rs`, `LayoutState::install_read_tree`.
+- **Risk (was)**: a first read that aborted on a batch error still merged the bytes it got into the captured layer and stamped a read time. A node already in the layout then held a mix of old and new values that looked `Complete`, and a new node was saved `Partial`.
+- **Evidence**: Spec 022 S2 review (D1 revised, approved 2026-12-13).
+- **Resolution**: the read stage returns a Complete/Failed/Cancelled buffer and commits nothing; only a Complete read is installed (`commit_first_read`). "Complete" means every element's bytes arrived; parse failures do not count.
+
+### Save's "keep previous Complete snapshot when fresh is Partial" guard is still reachable (open, 2026-12-13)
+- **Area**: `app/src-tauri/src/commands/layout_capture.rs` (~L382-397), `bowties-core/src/layout/capture.rs` `build_node_snapshot`.
+- **Risk**: low. Reads no longer produce partial trees, but a `Partial` snapshot still comes from a live node with no captured or saved tree (never read this session) and from a tree installed by the `get_node_tree` slow path (`set_config_tree`, no values). The guard protects a saved `Complete` snapshot in those cases, so it must stay until those paths stop reaching Save.
+- **Evidence**: Spec 022 S2 refactor pass; core tests `missing_value_yields_partial_capture` and the missing-tree test.
+- **Suggested action**: revisit when Save builds every snapshot from `LayoutState` only (no proxy fallback); then a node with no tree would be excluded rather than saved `Partial`.
+
+### Re-read failure reasons are classified from error text (open, 2026-12-13)
+- **Area**: `app/src-tauri/src/config_read.rs` `classify_read_error`; `reread/mod.rs`.
+- **Risk**: timeout / offline / read-error are told apart by matching `PeerError` message text, so a wording change in `lcc-rs` or the session layer silently reclassifies a failure. A failed `capturedAt` file write is also reported as `readError`.
+- **Evidence**: Spec 022 S2 batch 3 and batch 4 reports.
+- **Suggested action**: carry a typed error kind from `PeerSessionHandle::read_memory` to the read stage instead of a string, and give a file-write failure its own reason, when the next change touches these paths.
 
 ### SNIP/PIP timeout resend: a deliberate JMRI divergence (resolved 2026-11-20, #28)
 - **Area**: `lcc-rs/src/peer_session.rs` (`handle_deadline`, `issue_snip_request` / `issue_pip_request`, `cached_snip` / `cached_pip`) and `bowties-core/src/node_proxy.rs` (the SNIP/PIP cache-hit gate).

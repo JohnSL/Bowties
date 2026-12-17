@@ -2,6 +2,7 @@
   import { createEventDispatcher } from 'svelte';
   import NodeLabel from '$lib/components/NodeLabel.svelte';
   import type { NodeDisplayParts } from '$lib/utils/nodeDisplayName';
+  import type { NodeRereadSession } from '$lib/stores/nodeReread.svelte';
 
   export let nodeId: string;
   export let nodeName: string;
@@ -31,6 +32,33 @@
   export let isPlaceholder: boolean = false;
   /** Whether this node is selected (node-level selection, no segment) */
   export let isSelected: boolean = false;
+  /**
+   * Spec 022: this node's re-read session. While reading, or while a result is
+   * flashing (or the read failed / was cancelled), the row's second line shows
+   * the session status in place of the model text.
+   */
+  export let rereadSession: NodeRereadSession | undefined = undefined;
+
+  $: statusText = rereadStatusText(rereadSession);
+  $: showProgress = rereadSession?.status === 'reading';
+  $: labelParts = statusText !== null || showProgress
+    ? { ...nodeParts, model: null, manufacturer: null, isUserNamed: true }
+    : nodeParts;
+
+  function rereadStatusText(session: NodeRereadSession | undefined): string | null {
+    if (!session) return null;
+    switch (session.status) {
+      case 'failed':
+        return 'Read failed';
+      case 'cancelled':
+        return 'Cancelled';
+      case 'succeeded':
+        if (session.flashUntil === undefined || !session.result) return null;
+        return session.result.kind === 'noChanges' ? 'No changes' : `${session.result.count} changed`;
+      default:
+        return null;
+    }
+  }
 
   const dispatch = createEventDispatcher<{
     /** Row activated: select this node (parent also expands a collapsed node). */
@@ -108,7 +136,21 @@
   >{isExpanded ? '▾' : '▸'}</button>
 
   <span class="node-info">
-    <NodeLabel parts={nodeParts} orientation="compact" />
+    <NodeLabel parts={labelParts} orientation="compact" />
+    {#if showProgress}
+      <span
+        class="reread-status"
+        role="progressbar"
+        aria-label="Re-reading configuration"
+        aria-valuemin="0"
+        aria-valuemax="100"
+        aria-valuenow={rereadSession?.percentage ?? 0}
+      >
+        <span class="reread-bar" style="width: {rereadSession?.percentage ?? 0}%"></span>
+      </span>
+    {:else if statusText !== null}
+      <span class="reread-status reread-text">{statusText}</span>
+    {/if}
   </span>
 
   {#if isOffline}
@@ -219,6 +261,34 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
+  }
+
+  /* Same box as the model line (0.85em text) so the row height is unchanged. */
+  .reread-status {
+    display: flex;
+    align-items: center;
+    height: 1.2em;
+    font-size: 0.85em;
+  }
+
+  .reread-text {
+    color: var(--fluent-neutralForeground3, #616161);
+  }
+
+  .reread-status[role='progressbar'] {
+    width: 100%;
+    background: rgba(0, 120, 212, 0.15);
+    border-radius: 2px;
+    height: 4px;
+    margin: 4px 0;
+    overflow: hidden;
+  }
+
+  .reread-bar {
+    display: block;
+    height: 100%;
+    background: #0078d4;
+    transition: width 0.15s;
   }
 
   .offline-indicator {

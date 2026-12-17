@@ -326,6 +326,7 @@ export async function readConfigValue(
  * Read all configuration values from a node with progress tracking (T057)
  * 
  * @param nodeId - Node ID in dotted hex format (e.g., '01.02.03.04.05.06')
+ * @param readId - Caller-generated id of this read; the only handle `cancelConfigReading` accepts
  * @param timeoutMs - Optional timeout per element in milliseconds (default: 2000)
  * @returns Map of configuration values with metadata and statistics
  * @throws Error if batch read fails
@@ -333,7 +334,7 @@ export async function readConfigValue(
  * @example
  * ```typescript
  * try {
- *   const response = await readAllConfigValues('01.02.03.04.05.06');
+ *   const response = await readAllConfigValues('01.02.03.04.05.06', crypto.randomUUID());
  *   console.log(`Read ${response.successfulReads} of ${response.totalElements} values`);
  *   console.log('Values:', response.values);
  * } catch (error) {
@@ -343,12 +344,14 @@ export async function readConfigValue(
  */
 export async function readAllConfigValues(
     nodeId: NodeKeyInput,
+    readId: string,
     timeoutMs?: number,
     nodeIndex?: number,
     totalNodes?: number
 ): Promise<import('./types').ReadAllConfigValuesResponse> {
     return await invoke('read_all_config_values', {
         nodeId: toCanonicalNodeKey(nodeId),
+        readId,
         timeoutMs,
         nodeIndex,
         totalNodes,
@@ -356,21 +359,22 @@ export async function readAllConfigValues(
 }
 
 /**
- * Cancel an ongoing configuration reading operation (T058)
- * 
+ * Cancel the configuration read identified by `readId` (T058). Other reads are unaffected.
+ *
+ * @param readId - The id passed to `readAllConfigValues` (or `rereadNodeConfig`)
  * @returns Promise that resolves when cancellation is signaled
  * @throws Error if cancellation fails
  * 
  * @example
  * ```typescript
  * try {
- *   await cancelConfigReading();
+ *   await cancelConfigReading(readId);
  *   console.log('Cancellation requested');
  * } catch (error) {
  *   console.error('Cancel failed:', error);
  * }
  * ```
  */
-export async function cancelConfigReading(): Promise<void> {
-    return await invoke('cancel_config_reading', {});
+export async function cancelConfigReading(readId: string): Promise<void> {
+    return await invoke('cancel_config_reading', { readId });
 }

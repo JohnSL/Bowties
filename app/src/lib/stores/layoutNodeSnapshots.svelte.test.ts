@@ -47,4 +47,19 @@ describe('layoutNodeSnapshotsStore', () => {
     layoutNodeSnapshotsStore.resetForNewLayout();
     expect(layoutNodeSnapshotsStore.hasAny).toBe(false);
   });
+
+  it('replaceOne() swaps the entry with the same canonical key, keeping the others and the order', () => {
+    layoutNodeSnapshotsStore.replace([snap('020157000001', 't1'), snap('020157000002', 't2')]);
+    layoutNodeSnapshotsStore.replaceOne(snap('020157000001', 't1b'));
+    expect(layoutNodeSnapshotsStore.snapshots.map((s) => [s.nodeKey, s.capturedAt])).toEqual([
+      ['020157000001', 't1b'],
+      ['020157000002', 't2'],
+    ]);
+  });
+
+  it('replaceOne() appends when no entry has that key', () => {
+    layoutNodeSnapshotsStore.replace([snap('020157000001', 't1')]);
+    layoutNodeSnapshotsStore.replaceOne(snap('020157000002', 't2'));
+    expect(layoutNodeSnapshotsStore.snapshots.map((s) => s.nodeKey)).toEqual(['020157000001', '020157000002']);
+  });
 });

@@ -405,6 +405,15 @@ describe('registry-based dispatch', () => {
     expect(layoutScopedParticipants).toContain(panelEditorOrchestrator);
   });
 
+  it('registers the re-read store so a layout reset forgets re-read sessions', async () => {
+    const { nodeRereadStore } = await import('$lib/stores/nodeReread.svelte');
+    expect(layoutScopedParticipants).toContain(nodeRereadStore);
+
+    nodeRereadStore.start('02.01.57.00.00.01', 'r1');
+    await layoutLifecycleOrchestrator.resetForNewLayout({ connected: false });
+    expect(nodeRereadStore.get('02.01.57.00.00.01')).toBeUndefined();
+  });
+
   it('resetForNewLayout dispatches to all registered participants', async () => {
     const spies = layoutScopedParticipants
       .filter((p: { resetForNewLayout?: unknown }) => typeof p.resetForNewLayout === 'function')

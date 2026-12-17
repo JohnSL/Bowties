@@ -7,6 +7,9 @@ mod cdi;
 mod connection_session;
 mod menu;
 mod state;
+pub mod config_read;
+pub mod config_read_guard;
+pub mod reread;
 mod events;
 mod traffic;
 pub mod layout;
@@ -397,6 +400,7 @@ pub fn run() {
             commands::read_config_value,  // T034: Register read_config_value command
             commands::read_all_config_values,  // T055: Register read_all_config_values command
             commands::cancel_config_reading,
+            commands::reread_node_config,  // Spec 022: re-read a saved node
             commands::cancel_cdi_download,
             commands::get_card_elements,
             commands::get_bowties,  // T011: Feature 006 bowtie catalog
