@@ -191,10 +191,10 @@ describe('NodeRereadOrchestrator', () => {
     expect(h.timers).toHaveLength(0);
   });
 
-  it('a cancelled result marks the session cancelled', async () => {
+  it('a cancelled result returns the node to its state before the read', async () => {
     const h = harness({ kind: 'cancelled' });
     await h.orch.startReread(KEY);
-    expect(nodeRereadStore.get(KEY)?.status).toBe('cancelled');
+    expect(nodeRereadStore.get(KEY)).toBeUndefined();
   });
 
   it('a rejected IPC call fails the session and unsubscribes', async () => {
@@ -226,12 +226,5 @@ describe('NodeRereadOrchestrator', () => {
     const h = harness();
     await h.orch.cancelReread(KEY);
     expect(h.deps.cancelConfigReading).not.toHaveBeenCalled();
-  });
-
-  it('retry starts a new read with a new read id after a failure', async () => {
-    const h = harness({ kind: 'failed', reason: 'offline', message: 'm' });
-    await h.orch.startReread(KEY);
-    await h.orch.retry(KEY);
-    expect(h.deps.rereadNodeConfig).toHaveBeenNthCalledWith(2, CANON, 'read-2');
   });
 });

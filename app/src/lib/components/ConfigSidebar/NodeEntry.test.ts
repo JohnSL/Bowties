@@ -151,13 +151,10 @@ describe('NodeEntry.svelte – re-read status line (spec 022 S2)', () => {
     expect(screen.queryByText('No changes')).not.toBeInTheDocument();
   });
 
-  it('shows "Read failed" and "Cancelled" for unsuccessful sessions', () => {
-    const { unmount } = render(NodeEntry, {
+  it('shows "Read failed" for a failed session', () => {
+    render(NodeEntry, {
       props: { ...props, rereadSession: { status: 'failed', percentage: 10, readId: 'r1', reason: 'timeout', message: 'm' } },
     });
     expect(screen.getByText('Read failed')).toBeInTheDocument();
-    unmount();
-    render(NodeEntry, { props: { ...props, rereadSession: { status: 'cancelled', percentage: 10, readId: 'r1' } } });
-    expect(screen.getByText('Cancelled')).toBeInTheDocument();
   });
 });

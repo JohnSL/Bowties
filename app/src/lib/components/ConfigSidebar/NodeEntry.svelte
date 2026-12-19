@@ -34,7 +34,7 @@
   export let isSelected: boolean = false;
   /**
    * Spec 022: this node's re-read session. While reading, or while a result is
-   * flashing (or the read failed / was cancelled), the row's second line shows
+   * flashing (or the read failed), the row's second line shows
    * the session status in place of the model text.
    */
   export let rereadSession: NodeRereadSession | undefined = undefined;
@@ -50,8 +50,6 @@
     switch (session.status) {
       case 'failed':
         return 'Read failed';
-      case 'cancelled':
-        return 'Cancelled';
       case 'succeeded':
         if (session.flashUntil === undefined || !session.result) return null;
         return session.result.kind === 'noChanges' ? 'No changes' : `${session.result.count} changed`;

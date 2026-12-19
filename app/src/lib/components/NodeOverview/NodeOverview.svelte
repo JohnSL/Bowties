@@ -16,7 +16,6 @@
     rereadDisabledReason?: string | null;
     onReread?: () => void;
     onCancel?: () => void;
-    onRetry?: () => void;
   }
 
   let {
@@ -25,7 +24,6 @@
     rereadDisabledReason = null,
     onReread,
     onCancel,
-    onRetry,
   }: Props = $props();
 
   const FAILURE_MESSAGES: Record<RereadFailure, string> = {
@@ -47,7 +45,7 @@
   const summary = $derived.by(() => {
     if (!rereadResult) return null;
     return rereadResult.kind === 'noChanges'
-      ? `Read ${rereadResult.valuesRead} values · No changes`
+      ? 'No changes'
       : `${rereadResult.count} changed on the node`;
   });
   const changedResult = $derived(rereadResult?.kind === 'changed' ? rereadResult : null);
@@ -135,7 +133,6 @@
     {#if summary}
       <p class="reread-result">{summary}</p>
       {#if changedResult}
-        <p class="reread-result">Read {changedResult.valuesRead} values</p>
         <table class="reread-changes">
           <thead>
             <tr><th>Field</th><th>Was</th><th>Now</th></tr>
@@ -162,10 +159,6 @@
       {/if}
     {:else if failureMessage}
       <p class="reread-result reread-error" role="alert">{failureMessage}</p>
-      <Button appearance="secondary" onclick={() => onRetry?.()}>Retry</Button>
-    {:else if rereadSession?.status === 'cancelled'}
-      <p class="reread-result">Re-read cancelled</p>
-      <Button appearance="secondary" onclick={() => onRetry?.()}>Retry</Button>
     {/if}
   </div>
 </section>

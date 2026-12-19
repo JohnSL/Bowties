@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 
 const { syncRef, reconcileRef } = vi.hoisted(() => ({
   syncRef: {
@@ -45,6 +45,7 @@ vi.mock('$lib/orchestration/syncApplyOrchestrator', () => ({
 }));
 
 import SyncPanel from './SyncPanel.svelte';
+import { nodeRereadStore } from '$lib/stores/nodeReread.svelte';
 
 function makeRow(overrides: Record<string, unknown> = {}) {
   return {
@@ -84,6 +85,21 @@ beforeEach(() => {
 });
 
 describe('SyncPanel display metadata', () => {
+  it('disables Apply with a reason while a configuration re-read runs', async () => {
+    nodeRereadStore.resetForNewLayout();
+    render(SyncPanel, { visible: true });
+    const apply = () => screen.getByRole('button', { name: /^Apply/ });
+    expect(apply()).not.toBeDisabled();
+
+    try {
+      nodeRereadStore.start('020157000001', 'r1');
+      await waitFor(() => expect(apply()).toBeDisabled());
+      expect(apply()).toHaveAttribute('title', 'Configuration re-read in progress');
+    } finally {
+      nodeRereadStore.resetForNewLayout();
+    }
+  });
+
   it('renders conflict rows with field and node metadata', () => {
     const row = makeRow({ changeId: 'conflict-1', busValue: '02.01.57.00.02.D9.02.77' });
     syncRef.conflictRows = [row];

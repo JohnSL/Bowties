@@ -355,6 +355,42 @@ describe('effectiveNodeStore.fieldChangeLayers', () => {
   });
 });
 
+describe('effectiveNodeStore.hasUnsavedEditsForNode', () => {
+  it('is false for a node with no edits', () => {
+    expect(effectiveNodeStore.hasUnsavedEditsForNode(LIVE_A_DOTTED)).toBe(false);
+  });
+
+  it('is true for a node with a configuration draft, and not for another node', () => {
+    configChangesStore.set(`${LIVE_A}:253:16`, { type: 'int', value: 5 });
+    expect(effectiveNodeStore.hasUnsavedEditsForNode(LIVE_A_DOTTED)).toBe(true);
+    expect(effectiveNodeStore.hasUnsavedEditsForNode(LIVE_A)).toBe(true);
+    expect(effectiveNodeStore.hasUnsavedEditsForNode(LIVE_B)).toBe(false);
+  });
+
+  it('is true for a node with a Pending Change draft row, and not for another node', () => {
+    pendingChangesStore.upsertConfigChange({
+      nodeId: LIVE_A_DOTTED,
+      space: 251,
+      offset: '0x00000000',
+      baselineValue: '0',
+      plannedValue: '5',
+    });
+    expect(effectiveNodeStore.hasUnsavedEditsForNode(LIVE_A)).toBe(true);
+    expect(effectiveNodeStore.hasUnsavedEditsForNode(LIVE_B)).toBe(false);
+  });
+
+  it('is true for a node whose re-read changes are staged, and not for another node', async () => {
+    const { capturedChangesStore } = await import('$lib/stores/capturedChanges.svelte');
+    capturedChangesStore.recordStaged(LIVE_A, [{ space: 253, address: 16 }]);
+    try {
+      expect(effectiveNodeStore.hasUnsavedEditsForNode(LIVE_A_DOTTED)).toBe(true);
+      expect(effectiveNodeStore.hasUnsavedEditsForNode(LIVE_B)).toBe(false);
+    } finally {
+      capturedChangesStore.clear();
+    }
+  });
+});
+
 describe('effectiveNodeStore.isDirty', () => {
   it('is false when an unread real node is discovered (R6)', () => {
     nodeTreeStore.setTree(LIVE_A, emptyTree(LIVE_A_DOTTED));

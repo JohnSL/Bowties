@@ -17,6 +17,8 @@ import { resetLayoutOpenPhase } from '$lib/stores/layoutOpenLifecycle';
 import { nodeRereadStore } from '$lib/stores/nodeReread.svelte';
 import { capturedChangesStore } from '$lib/stores/capturedChanges.svelte';
 import { effectiveNodeStore } from '$lib/layout';
+import { configChangesStore } from '$lib/stores/configChanges.svelte';
+import { editKeyForLeaf } from '$lib/utils/editKey';
 import { discardLayoutEdits } from '$lib/orchestration/layoutDiscardOrchestrator';
 
 const {
@@ -1002,11 +1004,12 @@ describe('+page re-read node configuration (Spec 022 / S2)', () => {
     held.resolve(complete({ capturedAtPersisted: true, nodeSnapshot: { nodeKey: '020157000001', capturedAt: NEW } }));
 
     await waitFor(() => expect(row().getByText('No changes')).toBeInTheDocument());
-    expect(overview().getByText('Read 12 values · No changes')).toBeInTheDocument();
+    expect(overview().getByText('No changes')).toBeInTheDocument();
+    expect(overview().queryByText(/values/)).not.toBeInTheDocument();
     expect(overview().getByText(new Date(NEW).toLocaleString())).toBeInTheDocument();
   });
 
-  it('shows cancelled on the row and overview, and Retry starts a new read id', async () => {
+  it('returns to normal after a cancel: no cancelled text or Retry, Re-read is enabled and starts a new read id', async () => {
     const held = holdReread();
     await openOverview();
     await fireEvent.click(rereadButton());
@@ -1014,16 +1017,58 @@ describe('+page re-read node configuration (Spec 022 / S2)', () => {
 
     held.resolve({ kind: 'cancelled' });
 
-    await waitFor(() => expect(row().getByText('Cancelled')).toBeInTheDocument());
-    expect(overview().getByText('Re-read cancelled')).toBeInTheDocument();
+    await waitFor(() => expect(rereadButton()).not.toBeDisabled());
+    expect(screen.queryByText(/cancelled/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+    expect(row().queryByRole('progressbar')).not.toBeInTheDocument();
+    expect(row().getByText('East Panel')).toBeInTheDocument();
 
     const second = holdReread();
-    await fireEvent.click(overview().getByRole('button', { name: 'Retry' }));
+    await fireEvent.click(rereadButton());
     await waitFor(() => expect(second.calls).toHaveLength(1));
     expect(second.calls[0].readId).not.toBe(held.calls[0].readId);
   });
 
-  it('shows the failure reason and Retry for an offline result', async () => {
+  it('blocks Re-read while this node has an unsaved field edit, but not for an edit on another node', async () => {
+    await openOverview();
+    configChangesStore.resetForNewLayout();
+    for (const id of [nodeId, '02.01.57.00.00.99']) {
+      nodeTreeStore.setTree(id, {
+        nodeId: id, identity: null, connectorProfile: null,
+        segments: [{ name: 'Port I/O', description: null, origin: 0, space: 253, children: [{
+          kind: 'leaf', name: 'Delay', description: null, elementType: 'int', address: 0, size: 1, space: 253,
+          path: ['seg:0', 'elem:0'], value: null, eventRole: null, constraints: null,
+        }] }],
+      } as any);
+    }
+    configChangesStore.set(editKeyForLeaf('02.01.57.00.00.99', 253, 0), { type: 'int' as const, value: 99 });
+    await Promise.resolve();
+    expect(rereadButton()).not.toBeDisabled();
+
+    configChangesStore.set(editKeyForLeaf(nodeId, 253, 0), { type: 'int' as const, value: 99 });
+    await waitFor(() => expect(rereadButton()).toBeDisabled());
+    expect(rereadButton()).toHaveAttribute('title', 'Save or discard your edits to this node first');
+    configChangesStore.resetForNewLayout();
+  });
+
+  it('blocks Re-read on another node while one node is being read', async () => {
+    const held = holdReread();
+    await openOverview();
+    await fireEvent.click(rereadButton());
+    await waitFor(() => expect(held.calls).toHaveLength(1));
+
+    const other = '02.01.57.00.00.02';
+    await eventHandlers.get('lcc-node-discovered')?.({
+      payload: { nodeId: other, alias: 0x124, timestamp: OLD },
+    });
+    markNodeConfigRead(other);
+    configSidebarStore.selectNode(other);
+
+    await waitFor(() => expect(rereadButton()).toBeDisabled());
+    expect(rereadButton()).toHaveAttribute('title', 'Another node is being read');
+  });
+
+  it('shows the failure reason, with no Retry, for an offline result', async () => {
     const held = holdReread();
     await openOverview();
     await fireEvent.click(rereadButton());
@@ -1033,7 +1078,7 @@ describe('+page re-read node configuration (Spec 022 / S2)', () => {
 
     await waitFor(() => expect(overview().getByRole('alert')).toHaveTextContent('Node is offline'));
     expect(row().getByText('Read failed')).toBeInTheDocument();
-    expect(overview().getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
   });
 
   it('reports changes without moving the last-read time', async () => {

@@ -80,11 +80,6 @@ export class NodeRereadOrchestrator {
     await this.#deps.cancelConfigReading(session.readId);
   }
 
-  /** Try again after a failed or cancelled read. */
-  retry(nodeKey: NodeKeyInput): Promise<void> {
-    return this.startReread(nodeKey);
-  }
-
   #applyResult(key: string, readId: string, result: RereadResult): void {
     switch (result.kind) {
       case 'cancelled':

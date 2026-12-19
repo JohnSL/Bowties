@@ -133,6 +133,7 @@ import { layoutNodeSnapshotsStore } from '$lib/stores/layoutNodeSnapshots.svelte
   import { deletePlaceholderBoard } from '$lib/orchestration/placeholderBoardOrchestrator';
   import { isPlaceholderInput } from '$lib/utils/nodeKey';
   import { nodeRereadStore } from '$lib/stores/nodeReread.svelte';
+  import { rereadEligibility, rereadBlockMessage } from '$lib/utils/rereadEligibility';
   import { nodeRereadOrchestrator } from '$lib/orchestration/nodeRereadOrchestrator';
   import RailroadPanel from '$lib/components/Railroad/RailroadPanel.svelte';
   import { startEventStateListening, resolveChannelEventIds } from '$lib/orchestration/eventStateOrchestrator';
@@ -867,14 +868,16 @@ import { layoutNodeSnapshotsStore } from '$lib/stores/layoutNodeSnapshots.svelte
   // Why Re-read Configuration is unavailable for the overview node (null when it is available).
   let rereadDisabledReason = $derived.by(() => {
     if (!overviewNodeId) return null;
-    if (isPlaceholderInput(overviewNodeId)) return 'Placeholder boards have no node to read';
-    if (nodeRoster.isOffline(overviewNodeId)) return 'Node is offline';
-    if (nodeRereadStore.isReading(overviewNodeId)) return 'A re-read is already in progress';
-    if (configAcquisition.readingRemaining) return 'Configuration is being read for the first time';
-    if (effectiveNodeStore.hasUnsavedRereadChanges(overviewNodeId)) {
-      return 'Save or discard the changes read from this node first';
-    }
-    return null;
+    const code = rereadEligibility({
+      isPlaceholder: isPlaceholderInput(overviewNodeId),
+      isOffline: nodeRoster.isOffline(overviewNodeId),
+      isReading: nodeRereadStore.isReading(overviewNodeId),
+      anyReading: nodeRereadStore.anyReading,
+      firstReadRunning: !!configAcquisition.readingRemaining,
+      isWriting: syncPanelStore.isApplying,
+      hasUnsavedEdits: effectiveNodeStore.hasUnsavedEditsForNode(overviewNodeId),
+    });
+    return code ? rereadBlockMessage(code) : null;
   });
 
   // Config-acquisition workflow owner (preflight → missing-CDI download →
@@ -1757,7 +1760,6 @@ import { layoutNodeSnapshotsStore } from '$lib/stores/layoutNodeSnapshots.svelte
                 {rereadDisabledReason}
                 onReread={() => void nodeRereadOrchestrator.startReread(overviewNodeId)}
                 onCancel={() => void nodeRereadOrchestrator.cancelReread(overviewNodeId)}
-                onRetry={() => void nodeRereadOrchestrator.retry(overviewNodeId)}
               />
             {:else}
               <SegmentView on:changeConnectorSelection={(e) => handleConnectorSelectionChange(e.detail)} />

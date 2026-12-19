@@ -277,9 +277,18 @@ class EffectiveNodeStore {
     );
   }
 
-  /** True when a Re-Read of this node staged changes that are not yet saved or discarded. */
-  hasUnsavedRereadChanges(nodeKey: NodeKeyInput): boolean {
-    return capturedChangesStore.hasChangesFor(nodeKey);
+  /**
+   * True when this node holds any edit not yet saved to the layout: a
+   * configuration draft, a Pending Change draft row, or changes staged by a
+   * re-read. Gates Re-Read (an unsaved edit would be lost or conflict).
+   */
+  hasUnsavedEditsForNode(nodeKey: NodeKeyInput): boolean {
+    const canonical = toCanonicalNodeKey(nodeKey);
+    if (configChangesStore.hasDraftsForNode(canonical)) return true;
+    if (capturedChangesStore.hasChangesFor(canonical)) return true;
+    return pendingChangesStore.unsavedConfigRows.some(
+      (row) => row.nodeId != null && toCanonicalNodeKey(row.nodeId) === canonical,
+    );
   }
 
   /**

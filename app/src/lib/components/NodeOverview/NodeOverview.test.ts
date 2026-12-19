@@ -95,7 +95,7 @@ describe('NodeOverview re-read controls (spec 022 S2)', () => {
   });
 
   function setup(extra: Record<string, unknown> = {}) {
-    const handlers = { onReread: vi.fn(), onCancel: vi.fn(), onRetry: vi.fn() };
+    const handlers = { onReread: vi.fn(), onCancel: vi.fn() };
     render(NodeOverview, { nodeId: NODE_KEY, ...handlers, ...extra });
     return handlers;
   }
@@ -127,7 +127,8 @@ describe('NodeOverview re-read controls (spec 022 S2)', () => {
 
   it('summarizes an unchanged read', () => {
     setup({ rereadSession: { status: 'succeeded', percentage: 100, readId: 'r1', result: { kind: 'noChanges', valuesRead: 12 } } });
-    expect(screen.getByText('Read 12 values · No changes')).toBeInTheDocument();
+    expect(screen.getByText('No changes')).toBeInTheDocument();
+    expect(screen.queryByText(/values/)).not.toBeInTheDocument();
   });
 
   it('summarizes a read with changes', () => {
@@ -166,7 +167,7 @@ describe('NodeOverview re-read controls (spec 022 S2)', () => {
     configFocusStore.clearFocus();
     setup({ rereadSession: changedSession([change(3)]) });
 
-    expect(screen.getByText('Read 12 values')).toBeInTheDocument();
+    expect(screen.queryByText(/Read 12 values/)).not.toBeInTheDocument();
     expect(screen.getByRole('columnheader', { name: 'Field' })).toBeInTheDocument();
     expect(screen.getByRole('columnheader', { name: 'Was' })).toBeInTheDocument();
     expect(screen.getByRole('columnheader', { name: 'Now' })).toBeInTheDocument();
@@ -198,18 +199,10 @@ describe('NodeOverview re-read controls (spec 022 S2)', () => {
     expect(screen.queryByRole('button', { name: /show all/i })).not.toBeInTheDocument();
   });
 
-  it('shows the failure reason and Retry', async () => {
-    const h = setup({ rereadSession: { status: 'failed', percentage: 5, readId: 'r1', reason: 'offline', message: 'x' } });
+  it('shows the failure reason without a Retry button', async () => {
+    setup({ rereadSession: { status: 'failed', percentage: 5, readId: 'r1', reason: 'offline', message: 'x' } });
     expect(screen.getByRole('alert')).toHaveTextContent('Node is offline');
-    await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    expect(h.onRetry).toHaveBeenCalledTimes(1);
-  });
-
-  it('shows Re-read cancelled and Retry', async () => {
-    const h = setup({ rereadSession: { status: 'cancelled', percentage: 5, readId: 'r1' } });
-    expect(screen.getByText('Re-read cancelled')).toBeInTheDocument();
-    await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    expect(h.onRetry).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
   });
 
   it.each([

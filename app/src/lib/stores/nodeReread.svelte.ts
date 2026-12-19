@@ -3,7 +3,8 @@
  * workflow (Spec 022), keyed by canonical node key.
  *
  * Owner of the deterministic transitions only (start, progress, succeed, fail,
- * cancel, clearFlash). The async sequencing (IPC, progress subscription, flash
+ * cancel, clearFlash). Cancel returns the node to the session it had before
+ * the read; there is no cancelled status. The async sequencing (IPC, progress subscription, flash
  * timer) belongs to `nodeRereadOrchestrator`. A transition for a read id that
  * is no longer the node's current read is ignored, so a late event or a
  * superseded read cannot overwrite a newer session.
@@ -29,7 +30,7 @@ export type NodeRereadResult =
   | { kind: 'changed'; count: number; valuesRead: number; changes: NodeRereadChange[] };
 
 export interface NodeRereadSession {
-  status: 'reading' | 'succeeded' | 'failed' | 'cancelled';
+  status: 'reading' | 'succeeded' | 'failed';
   percentage: number;
   readId: string;
   result?: NodeRereadResult;
@@ -37,6 +38,8 @@ export interface NodeRereadSession {
   message?: string;
   /** Epoch ms until which the success flash is shown. */
   flashUntil?: number;
+  /** On a reading session: the node's session before the read, restored on cancel. Never nested. */
+  previous?: NodeRereadSession;
 }
 
 class NodeRereadStore {
@@ -50,11 +53,17 @@ class NodeRereadStore {
     return this.get(key)?.status === 'reading';
   }
 
+  /** True while any node is being re-read. */
+  get anyReading(): boolean {
+    return Object.values(this._sessions).some((s) => s.status === 'reading');
+  }
+
   start(key: NodeKeyInput, readId: string): void {
-    this._sessions = {
-      ...this._sessions,
-      [toCanonicalNodeKey(key)]: { status: 'reading', percentage: 0, readId },
-    };
+    const existing = this.get(key);
+    const previous = existing?.status === 'reading' ? existing.previous : existing;
+    const session: NodeRereadSession = { status: 'reading', percentage: 0, readId };
+    if (previous) session.previous = previous;
+    this.#set(key, session);
   }
 
   progress(key: NodeKeyInput, readId: string, percentage: number): void {
@@ -78,7 +87,12 @@ class NodeRereadStore {
   cancel(key: NodeKeyInput, readId: string): void {
     const current = this.#reading(key, readId);
     if (!current) return;
-    this.#set(key, { status: 'cancelled', percentage: current.percentage, readId });
+    if (current.previous) {
+      this.#set(key, current.previous);
+    } else {
+      const { [toCanonicalNodeKey(key)]: _removed, ...rest } = this._sessions;
+      this._sessions = rest;
+    }
   }
 
   /** End the success flash: the row returns to its model text; the result stays for the overview. */

@@ -62,10 +62,38 @@ describe('nodeRereadStore', () => {
     });
   });
 
-  it('cancel() marks the session cancelled', () => {
+  it('cancel() restores the session from before the read', () => {
+    nodeRereadStore.start(KEY, 'r1');
+    nodeRereadStore.succeed(KEY, 'r1', { kind: 'noChanges', valuesRead: 4 }, 5000);
+    const before = nodeRereadStore.get(KEY);
+    nodeRereadStore.start(KEY, 'r2');
+    nodeRereadStore.cancel(KEY, 'r2');
+    expect(nodeRereadStore.get(KEY)).toEqual(before);
+    expect(nodeRereadStore.isReading(KEY)).toBe(false);
+  });
+
+  it('cancel() removes the session when the node had none before the read', () => {
     nodeRereadStore.start(KEY, 'r1');
     nodeRereadStore.cancel(KEY, 'r1');
-    expect(nodeRereadStore.get(KEY)?.status).toBe('cancelled');
+    expect(nodeRereadStore.get(KEY)).toBeUndefined();
+  });
+
+  it('start() while reading keeps the original previous session, never a chain', () => {
+    nodeRereadStore.start(KEY, 'r1');
+    nodeRereadStore.succeed(KEY, 'r1', { kind: 'noChanges', valuesRead: 4 }, 5000);
+    const before = nodeRereadStore.get(KEY);
+    nodeRereadStore.start(KEY, 'r2');
+    nodeRereadStore.start(KEY, 'r3');
+    nodeRereadStore.cancel(KEY, 'r3');
+    expect(nodeRereadStore.get(KEY)).toEqual(before);
+  });
+
+  it('anyReading is true while any node is reading', () => {
+    expect(nodeRereadStore.anyReading).toBe(false);
+    nodeRereadStore.start(KEY, 'r1');
+    expect(nodeRereadStore.anyReading).toBe(true);
+    nodeRereadStore.cancel(KEY, 'r1');
+    expect(nodeRereadStore.anyReading).toBe(false);
   });
 
   it('succeed/fail/cancel for a stale read id change nothing', () => {
@@ -99,8 +127,9 @@ describe('nodeRereadStore', () => {
   it('start() replaces an earlier finished session', () => {
     nodeRereadStore.start(KEY, 'r1');
     nodeRereadStore.fail(KEY, 'r1', 'timeout', 'm');
+    const failed = nodeRereadStore.get(KEY);
     nodeRereadStore.start(KEY, 'r2');
-    expect(nodeRereadStore.get(KEY)).toEqual({ status: 'reading', percentage: 0, readId: 'r2' });
+    expect(nodeRereadStore.get(KEY)).toEqual({ status: 'reading', percentage: 0, readId: 'r2', previous: failed });
   });
 
   it('resetForNewLayout() forgets every session', () => {

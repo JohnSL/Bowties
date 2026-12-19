@@ -3,6 +3,8 @@
 **Branch**: `022-node-config-reread` | **Date**: 2026-12-13 | **Spec**: [spec.md](spec.md)
 **Input**: [Feature specification](spec.md), with the 2026-12-06 clarifications (queue, `capturedAt` only, CDI change does not block, read and write never overlap, unsaved edits block, mismatches use effective values). Background: [proposal.md](proposal.md).
 
+> **2026-12-19 revision**: the queue (R2's frontend queue, "Waiting…", queued cancel) and the right-click and Tools entry points are dropped. The overview button is the only entry point, one re-read runs at a time, and Re-read is disabled for other nodes while one runs. A cancel shows no message and there is no Retry button: Re-read Configuration serves as the retry. Results no longer show the number of values read. Where this plan still mentions the queue, `ContextMenu`, `menu.rs` or Retry, the spec and [slices.md](slices.md) S5 win.
+
 ## Summary
 
 Re-read one online node's whole configuration into a buffer. Then reconcile the buffer against the layout snapshot in one pure owner, and write the result into the node's **captured layer**. That layer gets an explicit contract: actual values read from the bus, not yet saved. Save commits it and Discard drops it like any other layout edit. No new layer is added.

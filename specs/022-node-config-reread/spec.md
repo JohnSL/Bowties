@@ -17,11 +17,11 @@ This feature lets a modeler re-read one node's configuration, see what changed, 
 
 ### Session 2026-12-06
 
-- Q: Can a modeler re-read several nodes at the same time? → A: Queue them — one re-read runs at a time; later requests wait, show "Waiting…" on their row, and can be cancelled.
+- Q: Can a modeler re-read several nodes at the same time? → A: No. One re-read runs at a time, and Re-read is disabled for every other node while it runs. *(Revised 2026-12-19: the earlier answer queued later requests with "Waiting…" on their rows; the queue was dropped as low value. Re-reading all nodes is later work.)*
 - Q: Is the last-read time and result saved in the layout, and do failed reads update it? → A: Only the last successful read is saved, using the node file's existing `capturedAt` / `captureStatus` fields (no new file, no migration). The full re-read summary and failed or cancelled results are session-only and never mark the layout unsaved.
 - Q: When a re-read finds no changes, how is the new last-read time saved? → A: It is metadata, not configuration: `capturedAt` is written to that node's file immediately and the layout stays saved. After a re-read with changes it is saved with those changes on Save (Discard restores the previous time).
 - Q: What happens when the node's CDI changed (e.g. firmware upgrade) since the snapshot? → A: Do not block. Read with the node's current CDI, compare by CDI path, and move the snapshot to the new `cdiRef` and offsets. Report added and removed fields and that the CDI changed; a managed field that no longer exists is a mismatch. Saved Pending Changes for that node become conflicts for Sync Panel review instead of being matched. Path-based write addressing and CDI migration are a separate issue.
-- Q: What happens when a re-read and a configuration write involve the same node? → A: Disable rather than wait. Re-read is disabled for a node while it is being written. Sync Panel Apply and Restore are disabled while any re-read is running or queued, with a tooltip saying why. The writer is unchanged.
+- Q: What happens when a re-read and a configuration write involve the same node? → A: Disable rather than wait. Re-read is disabled for a node while it is being written. Sync Panel Apply and Restore are disabled while any re-read is running, with a tooltip saying why. The writer is unchanged.
 - Q: Should re-read be allowed while the layout has unsaved edits for the node? → A: No. Re-read is disabled for a node with unsaved edits (including unsaved changes from an earlier re-read) until they are saved or discarded. Saved Pending Changes not yet written to the node do not block re-read.
 - Q: Is a managed field a mismatch while a Pending Change is waiting to write the expected value? → A: No. Mismatches compare expectations with the effective values (snapshot plus Pending Changes, as `LayoutState::effective_config_tree` provides); a field whose Pending Change carries the expected value is an ordinary Pending Change, not a mismatch.
 - Q: What resolutions does a mismatch offer when the managed field no longer exists on the node (CDI change)? → A: No Restore; explain that the node's firmware no longer has the field. Offer only changing the setup (edit the facility or unbind the channel) or leaving it unresolved.
@@ -53,13 +53,13 @@ If the read does not complete — the node goes offline, a timeout occurs, or th
 
 **Why this priority**: A partial read covers an unpredictable subset of fields; reconciling it would mix stale and fresh values. Data integrity is a precondition for shipping Story 1.
 
-**Independent Test**: Start a re-read and cancel it (or disconnect the node) mid-read; confirm the snapshot is unchanged and a cancelled/failed state with Retry is shown.
+**Independent Test**: Start a re-read and cancel it (or disconnect the node) mid-read; confirm the snapshot is unchanged. A cancel shows nothing further; a failure shows its reason; in both cases Re-read is enabled again.
 
 **Acceptance Scenarios**:
 
-1. **Given** a re-read in progress, **When** the modeler presses Cancel, **Then** the layout snapshot for that node is unchanged, no mismatches change, and the overview and sidebar row show "cancelled" with Retry.
-2. **Given** a re-read in progress, **When** the node goes offline or the read times out, **Then** the snapshot is unchanged and the overview and row show the failure with its reason and Retry.
-3. **Given** a failed or cancelled re-read, **When** the modeler presses Retry, **Then** a fresh full re-read starts.
+1. **Given** a re-read in progress, **When** the modeler presses Cancel, **Then** the layout snapshot for that node is unchanged, no mismatches change, and the overview and sidebar row return to their state before the read, with no "cancelled" message, and Re-read is enabled again.
+2. **Given** a re-read in progress, **When** the node goes offline or the read times out, **Then** the snapshot is unchanged and the overview and row show the failure with its reason, and Re-read is enabled again.
+3. **Given** a failed or cancelled re-read, **When** the modeler presses Re-read Configuration, **Then** a fresh full re-read starts. There is no separate Retry action.
 
 ---
 
@@ -82,20 +82,18 @@ When an outside change breaks what a facility or channel requires, Bowties shows
 
 ---
 
-### User Story 4 - Node overview and entry points (Priority: P2)
+### User Story 4 - Node overview (Priority: P2)
 
-Selecting a node row shows a node overview in the editor area with identity, last-read time and result, the Re-read Configuration button, the last result summary, mismatches, and what Bowties manages on that node. The same re-read is also available from the sidebar row's right-click menu and the Tools menu.
+Selecting a node row shows a node overview in the editor area with identity, last-read time and result, the Re-read Configuration button, the last result summary, mismatches, and what Bowties manages on that node. The overview button is the only entry point *(revised 2026-12-19: the right-click and Tools entry points moved to Out Of Scope)*.
 
-**Why this priority**: Gives the action a discoverable home and tells modelers what not to change in other tools. Story 1 can be demonstrated from a single entry point; this story completes the UX.
+**Why this priority**: Gives the action a discoverable home and tells modelers what not to change in other tools. Story 1 can be demonstrated without it; this story completes the UX.
 
-**Independent Test**: Select an online node, confirm the overview content, then start a re-read from each of the three entry points and confirm identical progress and result; confirm all three are disabled for offline and placeholder nodes.
+**Independent Test**: Select an online node, confirm the overview content, then start a re-read from the overview button; confirm it is disabled, with a reason, for offline and placeholder nodes.
 
 **Acceptance Scenarios**:
 
 1. **Given** a node row is selected with no segment selected, **When** the editor area renders, **Then** it shows the node overview: name, manufacturer, model, hardware and software versions, Node ID; when the configuration was last read and its result; the Re-read Configuration button; the last result summary; mismatches with resolutions; and a list of what Bowties manages on this node, naming the owning facilities or channels.
-2. **Given** an online node, **When** the modeler uses the overview button, the sidebar right-click "Re-read Configuration" item, or Tools > "Re-read Configuration for Selected Node", **Then** each starts the same re-read with the same progress and result.
-3. **Given** an offline or placeholder node, a node already being read or queued, a node being written, or a node with unsaved edits, **When** the modeler views any entry point, **Then** it is disabled.
-4. **Given** no node is selected, **When** the modeler opens the Tools menu, **Then** "Re-read Configuration for Selected Node" is disabled, like the adjacent selected-node items.
+2. **Given** an offline or placeholder node, any node already being read, a node being written, or a node with unsaved edits, **When** the modeler views the overview, **Then** Re-read Configuration is disabled with a tooltip saying why.
 
 ---
 
@@ -144,10 +142,8 @@ The re-read summary reports bowties that gained or lost a producer or consumer, 
 - **Event ID set up by a facility changed on the node**: a managed field (group 3) — goes through the mismatch path, never the bowtie clean-up path.
 - **Node's CDI changed since the snapshot (firmware upgrade)**: re-read proceeds with the current CDI and compares by path (FR-036, FR-037); the node's saved Pending Changes become conflicts (FR-026a). A field whose path stayed the same but whose meaning changed may be misclassified; this is safe because re-read never writes to the node.
 - **Node disconnects between finishing the read and reconciliation**: the read is complete, so reconciliation proceeds; the node's online state affects only subsequent actions.
-- **Re-read requested while another re-read of the same node runs**: not possible — all entry points are disabled for a node being read or queued.
-- **Re-read requested while the node is being written** (Sync Panel Apply or Restore): not possible — entry points are disabled until the write finishes. Conversely, Apply and Restore are disabled while any re-read runs or is queued.
-- **Re-read requested for a different node while one runs**: queued; it starts when the current read finishes, fails, or is cancelled.
-- **Queued node goes offline before its turn**: its re-read fails with the offline reason and Retry; the snapshot is unchanged.
+- **Re-read requested while another re-read runs** (same node or another): not possible — Re-read is disabled for every node while any re-read runs, with the tooltip "Another node is being read" on the other nodes.
+- **Re-read requested while the node is being written** (Sync Panel Apply or Restore): not possible — Re-read is disabled until the write finishes. Conversely, Apply and Restore are disabled while any re-read runs.
 
 ## Requirements *(mandatory)*
 
@@ -156,19 +152,19 @@ The re-read summary reports bowties that gained or lost a producer or consumer, 
 **Triggering and progress**
 
 - **FR-001**: Users MUST be able to re-read the complete configuration of one online, discovered node on demand.
-- **FR-002**: The re-read MUST be offered from the node overview button, the sidebar row's right-click menu, and Tools > "Re-read Configuration for Selected Node"; all three MUST start the same operation with the same progress and result.
+- **FR-002**: The re-read MUST be offered from the node overview's Re-read Configuration button. *(Revised 2026-12-19: the right-click and Tools entry points are out of scope.)*
 - **FR-003**: The action MUST be named "Re-read Configuration" everywhere (not "Refresh", to avoid confusion with View > Refresh Nodes).
-- **FR-004**: All entry points MUST be disabled for offline nodes, placeholder nodes, a node currently being read or waiting in the queue, a node whose configuration is currently being written, and a node with unsaved edits in the layout (see FR-024); the Tools item MUST also be disabled when no node is selected.
-- **FR-004a**: While any re-read is running or queued, Sync Panel Apply and Restore Bowties' values MUST be disabled, with a tooltip stating that a configuration re-read is in progress. Reads and writes to the same node MUST never overlap; the configuration writer itself is unchanged.
-- **FR-005**: While a node is read, its sidebar row MUST replace the second line with a progress bar, keep the node name visible, and keep the same row height. The same presentation MUST work for multiple rows at once (one reading, others waiting).
-- **FR-005a**: Re-reads MUST run one at a time. A re-read requested while another node is being read MUST be queued in request order; its row's second line MUST show "Waiting…" until its read starts. A queued re-read MUST be cancellable, and cancelling it MUST leave the snapshot unchanged like any other cancel.
+- **FR-004**: Re-read MUST be disabled, with a tooltip giving the reason, for offline nodes, placeholder nodes, every node while any re-read is running, a node whose configuration is currently being written, and a node with unsaved edits in the layout (see FR-024).
+- **FR-004a**: While any re-read is running, Sync Panel Apply and Restore Bowties' values MUST be disabled, with a tooltip stating that a configuration re-read is in progress. Reads and writes to the same node MUST never overlap; the configuration writer itself is unchanged.
+- **FR-005**: While a node is read, its sidebar row MUST replace the second line with a progress bar, keep the node name visible, and keep the same row height.
+- **FR-005a**: Re-reads MUST run one at a time (FR-004 disables the others). There is no queue.
 - **FR-006**: After a read, the row's second line MUST briefly show the result before reverting; while the node has a mismatch, the row MUST keep a mismatch marker.
 - **FR-007**: Users MUST be able to cancel a re-read in progress from the node overview.
 
 **Partial reads**
 
-- **FR-008**: A re-read that does not complete (cancel, timeout, node offline, other read error) MUST be treated as an error: the node's layout snapshot is unchanged, no changes are accepted, and no mismatches change.
-- **FR-009**: A failed or cancelled re-read MUST be shown on the sidebar row and the overview with the reason and a Retry action.
+- **FR-008**: A re-read that does not complete (cancel, timeout, node offline, other read error) MUST leave the node's layout snapshot unchanged: no changes are accepted and no mismatches change.
+- **FR-009**: A failed re-read MUST be shown on the sidebar row and the overview with its reason. A cancelled re-read MUST show no message: the row and overview return to their state before the read. In both cases Re-read Configuration is enabled again and serves as the retry; there is no separate Retry action. *(Revised 2026-12-19.)*
 
 **Reconciliation**
 
@@ -204,7 +200,7 @@ The re-read summary reports bowties that gained or lost a producer or consumer, 
 
 **Summary**
 
-- **FR-027**: After a successful re-read, the node overview MUST show a summary: number of values read, fields changed, mismatches (with the affected facility or channel), and bowtie effects. Each changed field MUST link to its element card; each mismatch MUST link to its resolution.
+- **FR-027**: After a successful re-read, the node overview MUST show a summary: fields changed (or that nothing changed), mismatches (with the affected facility or channel), and bowtie effects. Each changed field MUST link to its element card; each mismatch MUST link to its resolution.
 - **FR-028**: The node overview MUST show when the configuration was last read and the result of that read.
 - **FR-028a**: The time of the last *successful* read MUST be recorded in the node file's existing `capturedAt` / `captureStatus` fields; no new layout file or schema migration is introduced. The full re-read summary and failed or cancelled results MUST be kept only for the current session and MUST NOT mark the layout unsaved; after reopening, the overview shows the saved `capturedAt` time without a summary.
 - **FR-028b**: After a successful re-read with no changes, Bowties MUST write the new `capturedAt` to that node's file immediately, without writing any other layout file and without marking the layout unsaved (FR-024 guarantees the node has no unsaved edits). After a re-read with changes, the new `capturedAt` MUST be saved with those changes on Save, and Discard MUST restore the previous value.
@@ -245,7 +241,7 @@ The re-read summary reports bowties that gained or lost a producer or consumer, 
 - **SC-003**: In 100% of interrupted reads (cancel, timeout, disconnect), the node's snapshot is byte-for-byte unchanged afterward.
 - **SC-004**: Every mismatch is visible in all three places (node overview, sidebar row, facility card or channel row) and is still visible after reopening the layout.
 - **SC-005**: After Restore and a successful write, the mismatch disappears with no further user action.
-- **SC-006**: A modeler can start a re-read from any of the three entry points in no more than two interactions after selecting the node.
+- **SC-006**: A modeler can start a re-read in one interaction after selecting the node.
 - **SC-007**: Progress is visible on the sidebar row within 1 second of starting a re-read, and the list does not shift position during or after it.
 - **SC-008**: No re-read leaves an empty Planning bowtie card for an event ID the re-read made unused, and no re-read removes a modeler-created Planning bowtie or a facility-created bowtie.
 
@@ -261,7 +257,8 @@ The re-read summary reports bowties that gained or lost a producer or consumer, 
 
 ## Out Of Scope
 
-- Re-read all nodes (combined summary; must not be named like View > Refresh Nodes).
+- Re-read all nodes (combined summary; must not be named like View > Refresh Nodes). A likely shape is to share the new-layout read dialog, with its Cancel.
+- Re-read from the sidebar row's right-click menu or the Tools menu, and a queue of re-read requests (removed 2026-12-19; probably arrive with re-read all).
 - Segment-level re-read from the element card header; single-field re-read.
 - Reconcile on layout open.
 - "May have changed" hint after a node reboots.

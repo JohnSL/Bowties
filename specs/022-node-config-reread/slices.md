@@ -2,7 +2,7 @@
 
 Branch: 022-node-config-reread
 Generated: 2026-12-13
-Status: 4/11 slices complete
+Status: 5/11 slices complete
 
 Slice IDs match the Architecture Assessment in [plan.md](plan.md). The roadmap lists them in build order: S3 comes before S2, so the captured layer contract and the meaning of `capturedAt` are settled before the read stage is split.
 
@@ -25,8 +25,8 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    Entry[Overview button / row menu / Tools menu] --> Elig[rereadEligibility util]
-    Elig --> Orch[nodeRereadOrchestrator<br/>queue, cancel, Retry]
+    Entry[Overview button] --> Elig[rereadEligibility util]
+    Elig --> Orch[nodeRereadOrchestrator<br/>one at a time, cancel]
     Orch --> Store[nodeRereadStore<br/>session state]
     Orch --> IPC[reread_node_config]
     IPC --> Guard[single-flight config-read guard]
@@ -54,7 +54,7 @@ flowchart LR
 - **Pure reconciler**: `reconcile_reread` takes the previous snapshot, the fresh leaves, the expectations, the waiting Pending Changes and the event usage. It returns the classified changes, the Pending Change dispositions and the bowtie effects. It is table-tested.
 - **Derived mismatches (ADR-0004)**: expectations are compared with `effective_config_tree` on demand. Nothing is stored. Views read them only through the `$lib/layout` facade.
 - **One compile owner per saved facility**: `compile_saved_facility` maps a facility record and its bindings to the values it produces. The editors and the expectations both use it.
-- **One eligibility rule**: a pure util with reason codes drives all three entry points and the menu state.
+- **One eligibility rule**: a pure util with reason codes drives the overview button's enabled state and tooltip.
 
 ### UI conventions (all slices)
 
@@ -76,13 +76,11 @@ Spec 022 has no mockups, so every UI slice and every worker brief carries this v
 | `compile_saved_facility` (core) | Mapping exists only in the frontend editors | Core owner; editors' `startEdit` uses it |
 | Event usage helper (core) | Catalog's private overlay | Shared helper over effective trees |
 | Single-node journaled write | — | Writes `capturedAt` for a re-read with no changes |
-| `nodeRereadOrchestrator` / `mismatchResolutionOrchestrator` | — | Queue, cancel, Retry / Restore and change-the-setup |
+| `nodeRereadOrchestrator` / `mismatchResolutionOrchestrator` | — | Start and cancel, one at a time / Restore and change-the-setup |
 | `nodeReread`, `mismatches`, `configWriteActivity` stores | — | Session state, derived cache, write activity |
 | `effectiveLayoutStore` / `effectiveNodeStore` | — | `mismatchesFor*`, `hasUnsavedEditsForNode`, `capturedChanges` bucket |
 | `configSidebarStore` / `NodeEntry` | Row click toggles expansion | Row click selects (expands, never collapses); chevron toggles |
 | Config route | Always SegmentView | NodeOverview when a node is selected with no segment |
-| `ContextMenu` | Inline in `NodeList.svelte` | Shared component |
-| `menu.rs`, `menuListeners.ts`, `menuEnableState` | — | Tools > Re-read Configuration for Selected Node |
 
 ### Behavior Summary
 
@@ -92,7 +90,7 @@ Spec 022 has no mockups, so every UI slice and every worker brief carries this v
 | S3: Captured layer contract | Invariant preserved: Save, Discard, Sync behave as before; `capturedAt` is the read time | No (REFACTOR) |
 | S2: Re-read an unchanged node, with cancel and failure | Re-read button, row progress, "No changes", cancel/failure with Retry | Yes |
 | S4: Accept outside changes | Outside changes listed and taken in as unsaved; Save keeps, Discard restores | Yes |
-| S5: Queue and every entry point | Right-click and Tools entries, "Waiting…" queue, disabled reasons, Sync Apply tooltip | Yes |
+| S5: Re-read guards and tidier results | Re-read and Sync Apply never overlap; unsaved edits block; cancel is silent; no Retry or value count | Yes |
 | S6: Channel mismatches | "Doesn't match the board" on overview, row, ChannelRow; survives reopen | Yes |
 | S7: Resolve channel mismatches and document the rule | Restore, unbind, leave; user docs | Yes |
 | S8: Facility mismatches | Drifted facility fields shown on FacilityCard; Restore or Edit facility | Yes |
@@ -110,7 +108,7 @@ Spec 022 has no mockups, so every UI slice and every worker brief carries this v
 | S3 | Captured layer contract | REFACTOR | None | done |
 | S2 | Re-read an unchanged node, with cancel and failure | HITL | S1, S3 | done |
 | S4 | Accept outside changes | AFK | S2, S3 | done |
-| S5 | Queue and every entry point | AFK | S4 | sketched |
+| S5 | Re-read guards and tidier results | AFK | S4 | done |
 | S6 | Channel mismatches | HITL | S4 | sketched |
 | S7 | Resolve channel mismatches and document the rule | AFK | S6 | sketched |
 | S8 | Facility mismatches | HITL | S6 | sketched |
@@ -330,28 +328,48 @@ Spec 022 has no mockups, so every UI slice and every worker brief carries this v
   - [x] Running-app check again (user, 2026-12-19): change list, toolbar count, amber dots, the field-row "Read from node" marker, Save and Discard all pass.
 - Amendment notes: `hasUnsavedInChildren` (`$lib/layout`) is now the one walker for the amber dots; the two `hasDraftInChildren` copies are gone (their draft rules were equivalent). Values in the table are formatted by `formatSnapshotValue` (`utils/formatters.ts`) over `formatTreeConfigValue`. The route test no longer asserts `leafFocusRequest`, because the rendered card consumes it; `ElementLink.test.ts` covers the focus call.
 
-### S5: Queue and every entry point [AFK]
+### S5: Re-read guards and tidier results [AFK]
 
-**Intent**: Re-read can be started from the row's right-click menu and from Tools. Further requests wait in a queue, and conflicting actions are disabled with reasons.
-**Boundary**: Component → Orchestrator → Store → Util → Backend command (menu)
+**Intent**: A re-read never overlaps a configuration write or a node's unsaved edits, and its results say only what matters.
+**Boundary**: Component → Orchestrator → Store → Util
 **Blocked by**: S4
-**Status**: sketched
+**Status**: done
+
+**Re-cut (2026-12-19, user decision)**: the queue and the right-click and Tools entry points are dropped (spec FR-002, FR-005a, Out Of Scope). The overview button stays the only entry point, and only one re-read runs at a time. Re-read all nodes is later work, probably sharing the new-layout read dialog. The UX changes below came from the S4 running-app check.
 
 **Acceptance criteria**:
-- [ ] The overview button, the row's right-click "Re-read Configuration" item and Tools > "Re-read Configuration for Selected Node" all start the same re-read with the same progress and result.
-- [ ] Re-reads requested while another runs show "Waiting…" on their row, run in the order requested, and can be cancelled without changing anything.
-- [ ] Every entry point is disabled, with a tooltip saying why, for a node that is:
+- [x] One eligibility rule (`rereadEligibility`, a pure util with reason codes) gives the overview button's enabled state and tooltip. It replaces `rereadDisabledReason` in `+page.svelte`. Re-read is disabled for a node that is:
   - offline,
   - a placeholder,
-  - already reading or queued,
-  - being written,
-  - carrying unsaved edits: its field edits, unsaved re-read changes, or unsaved Pending Changes from facility or channel edits.
-- [ ] The Tools item is disabled when no node is selected.
-- [ ] Saved Pending Changes, including offline changes, do not block a re-read, and neither do unsaved edits to other nodes.
-- [ ] While a re-read is running or queued, Sync Panel Apply is disabled with the tooltip "Configuration re-read in progress".
-- [ ] A queued node that goes offline before its turn fails with the offline reason and Retry.
+  - being read, or while any other node is being read ("Another node is being read"),
+  - during a first-read acquisition,
+  - being written by Sync Panel Apply (treat any Apply in progress as blocking if per-node write activity is not available),
+  - carrying unsaved edits (FR-024): field edits on its cards, unsaved re-read changes, or unsaved Pending Changes from facility or channel edits ("Save or discard your edits to this node first").
+- [x] Saved Pending Changes, including offline changes, do not block a re-read, and neither do unsaved edits to other nodes.
+- [x] While a re-read is running, Sync Panel Apply is disabled with the tooltip "Configuration re-read in progress".
+- [x] Cancelling a re-read shows no message: the overview and the sidebar row return to their state before the read, and Re-read Configuration is enabled again. The node file is unchanged.
+- [x] A failed re-read shows its reason on the overview and the row. There is no Retry button anywhere; Re-read Configuration is enabled again and starts a fresh read.
+- [x] Re-read results no longer show how many values were read: "No changes" alone, and the changed-fields table without "Read N values".
 
 **Re-cut note (after S4, 2026-12-16)**: the "unsaved re-read changes" reason is in `+page.svelte` `rereadDisabledReason`, read through `effectiveNodeStore.hasUnsavedRereadChanges`. S5 moves it into `rereadEligibility` with the other reasons. The backend `check_eligibility` already rejects a node with an unsaved capture, including one that holds only dispositions.
+
+**Tasking notes**: `NodeOverview.svelte` (`onRetry`, "Re-read cancelled", "Read N values"), `NodeEntry.svelte` ("Cancelled" second line), `nodeRereadStore` (the `cancelled` status may collapse to clearing the session), `nodeRereadOrchestrator.retry` (remove if unused) and `+page.svelte`. Check whether the first-read failure path (S2: "leaves the node unread with the reason and Retry") shares this Retry before removing it. The `valuesRead` field can stay in the IPC result.
+
+**Complexity**: S. **User stories**: 2 (partial reads), 4 (overview), FR-004, FR-004a, FR-009, FR-024, FR-027.
+
+**Tasks**:
+- [x] T1 Integration test (route, Vitest, `page.route.test.ts`): with the overview open, an unsaved field edit on the node disables Re-read with "Save or discard your edits to this node first"; an edit on another node does not. While node A reads, node B's Re-read is disabled with "Another node is being read". Cancelling shows no "cancelled" text and no Retry, and Re-read is enabled again. A no-change result reads "No changes" with no value count.
+- [x] T2 Store: `nodeRereadStore` — `start` remembers the node's previous session; `cancel` restores it (or removes the session); the `cancelled` status goes away; `anyReading` getter. (`stores/nodeReread.svelte.ts` + test)
+- [x] T3 Seam query: `effectiveNodeStore.hasUnsavedEditsForNode(nodeKey)` — config drafts for the node, unsaved re-read changes, or `pendingChangesStore.unsavedConfigRows` for the node (facility and channel edits). Exposed through `$lib/layout`. (`layout/effectiveNodeStore.svelte.ts`, `layout/index.ts` + test)
+- [x] T4 Util: `rereadEligibility(facts) → reason code | null` plus one message per code, pure and table-tested. Codes: placeholder, offline, reading, otherReading, firstRead, writing, unsavedEdits. (`utils/rereadEligibility.ts` + test)
+- [x] T5 Route: `+page.svelte` builds the facts (roster, `nodeRereadStore.anyReading`, `configAcquisition.readingRemaining`, `syncPanelStore.isApplying`, `hasUnsavedEditsForNode`) and passes the message to `NodeOverview`; `rereadDisabledReason` goes; `onRetry` goes.
+- [x] T6 Components: `NodeOverview` drops Retry, the cancelled text and both value counts ("No changes" alone); `NodeEntry` drops "Cancelled"; `nodeRereadOrchestrator.retry` is removed. `SyncPanel` Apply is disabled while any re-read runs, with the tooltip "Configuration re-read in progress". (`NodeOverview.svelte`, `NodeEntry.svelte`, `nodeRereadOrchestrator.ts`, `SyncPanel.svelte` + tests)
+- [x] T7 Validation: complete runner, `svelte-check` (no new errors), changed-file set matches, running-app check (cancel, failure, blocked tooltips, Apply tooltip).
+  - [x] Complete runner, 2026-12-19: 3378 passed, 0 failed. `svelte-check`: 112 errors, all already present.
+  - [x] Changed-file set matches: `nodeReread` store, `effectiveNodeStore`, new `utils/rereadEligibility.ts`, `+page.svelte`, `NodeOverview`, `NodeEntry`, `nodeRereadOrchestrator` (`retry` removed), `SyncPanel` + tests; `aiwiki/owners.md`, `aiwiki/flows.md`. No formatter ran.
+  - [x] Running-app check (user, 2026-12-19): cancel, failure, "No changes", unsaved-edit and other-node tooltips, Apply tooltip all pass.
+- Implementation notes: a cancel restores the session from before the read (`start` keeps it as `previous`, never chained), so the row and overview look as they did. `hasUnsavedRereadChanges` was removed; `hasUnsavedEditsForNode` covers it. Facility edits are config drafts, so the unsaved-edits check needs no facility-specific source. "Being written" is any Sync Panel Apply in progress; there is no per-node write tracker yet. `tdd-refactor` was skipped: the production diff is small and was reviewed in the coordinator.
+
 
 ### S6: Channel mismatches [HITL]
 
@@ -389,8 +407,8 @@ Spec 022 has no mockups, so every UI slice and every worker brief carries this v
 - [ ] Restore Bowties' values turns the mismatch into a Pending Change in the Sync Panel. After Apply writes it, nothing remains and no clean-up step is needed.
 - [ ] Unbinding the channel so Bowties now expects the node's value clears the mismatch.
 - [ ] Leaving a mismatch unresolved keeps the warning.
-- [ ] Restore is disabled with the tooltip "Configuration re-read in progress" while a re-read is running or queued.
-- [ ] The user docs state the governing rule (the layout is authoritative for managed fields, the node for everything else) and explain the overview, the three entry points and how to resolve a mismatch.
+- [ ] Restore is disabled with the tooltip "Configuration re-read in progress" while a re-read is running.
+- [ ] The user docs state the governing rule (the layout is authoritative for managed fields, the node for everything else) and explain the overview, the Re-read Configuration button and how to resolve a mismatch.
 
 ### S8: Facility mismatches [HITL]
 

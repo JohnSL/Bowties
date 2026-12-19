@@ -47,10 +47,10 @@ Which modules participate in each major workflow. For full ownership rules, see 
 - **lcc-rs:** `protocol/memory_config.rs`, `protocol/datagram.rs`
 
 ## Node Re-read (Spec 022)
-- **Component:** `NodeOverview.svelte` (Re-read / Cancel / Retry, result summary with each changed field, old → new, and a `focusField(treePath)` link; emits intents), `NodeEntry.svelte` (second line: progress, then the brief result)
-- **Route:** `+page.svelte` (disabled reason: placeholder, offline, reading, first-read acquisition running, unsaved re-read changes; wires intents; `focusField` → `configFocusStore.focusConfigField`)
-- **Orchestrator:** `nodeRereadOrchestrator.ts` (one re-read per node, readId, progress subscription, cancel, Retry, 3 s flash; replaces the node's entry in `layoutNodeSnapshotsStore` from the returned snapshot; on a staged result feeds `capturedChangesStore`)
-- **Store:** `nodeReread.svelte.ts` (session state per node, change list; layout-scoped participant), `capturedChanges.svelte.ts` (dirty bucket; Discard → `discard_captured_changes`)
+- **Component:** `NodeOverview.svelte` (Re-read / Cancel, no Retry, result summary with each changed field, old → new, and a `focusField(treePath)` link; emits intents), `NodeEntry.svelte` (second line: progress, then the brief result)
+- **Route:** `+page.svelte` (gathers the facts for `utils/rereadEligibility.ts` — placeholder, offline, this node reading, another node reading, first-read acquisition, Sync Panel applying, `effectiveNodeStore.hasUnsavedEditsForNode` — and shows `rereadBlockMessage`; wires intents; `focusField` → `configFocusStore.focusConfigField`)
+- **Orchestrator:** `nodeRereadOrchestrator.ts` (one re-read per node, readId, progress subscription, cancel (the store restores the pre-read session), 3 s flash; replaces the node's entry in `layoutNodeSnapshotsStore` from the returned snapshot; on a staged result feeds `capturedChangesStore`)
+- **Store:** `nodeReread.svelte.ts` (session state per node, change list, `anyReading`; layout-scoped participant). `SyncPanel.svelte` disables Apply while `anyReading` ("Configuration re-read in progress"), `capturedChanges.svelte.ts` (dirty bucket; Discard → `discard_captured_changes`)
 - **API:** `api/reread.ts` (`rereadNodeConfig`, `listenRereadProgress`)
 - **Backend:** `commands/reread.rs` → `reread/mod.rs` (eligibility, offline/CDI checks, `config_read_guard`, `read_config_stage` emitting `node-reread-progress`, `apply_reread_read`)
 - **Core:** `reread::reconcile_reread` (saved snapshot leaves vs fresh tree by path), `layout::update_node_captured_at` (no changes: journaled `capturedAt` write), `LayoutState::install_reread` / `effective_pending_changes` / `pending_changes_to_save` / `commit_dispositions` / `discard_unsaved_captures` (changes: staged in captured, committed on Save, dropped on Discard)

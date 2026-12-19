@@ -335,8 +335,8 @@ describe('dirty aggregate — captured re-read changes', () => {
 
     expect(effectiveNodeStore.isDirty).toBe(true);
     expectOnlyBuckets(effectiveNodeStore.dirtyBreakdown, { capturedChanges: 3 });
-    expect(effectiveNodeStore.hasUnsavedRereadChanges(LIVE_A_DOTTED)).toBe(true);
-    expect(effectiveNodeStore.hasUnsavedRereadChanges('020157000002')).toBe(false);
+    expect(effectiveNodeStore.hasUnsavedEditsForNode(LIVE_A_DOTTED)).toBe(true);
+    expect(effectiveNodeStore.hasUnsavedEditsForNode('020157000002')).toBe(false);
   });
 });
 
