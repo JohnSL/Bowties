@@ -1,9 +1,10 @@
 <script lang="ts">
   import { nodeInfoStore } from '$lib/stores/nodeInfo';
-  import { effectiveNodeStore, resolveNodeParts } from '$lib/layout';
+  import { effectiveNodeStore, resolveNodeParts, describeChangedField } from '$lib/layout';
+  import ElementLink from '$lib/components/ElementLink.svelte';
   import { nodeIdToDisplayHex } from '$lib/utils/nodeId';
   import { isPlaceholderInput, toCanonicalNodeKey, type NodeKeyInput } from '$lib/utils/nodeKey';
-  import type { NodeRereadSession } from '$lib/stores/nodeReread.svelte';
+  import type { NodeRereadChange, NodeRereadSession } from '$lib/stores/nodeReread.svelte';
   import type { RereadFailure } from '$lib/api/reread';
   import Button from '$lib/components/Dialog/Button.svelte';
 
@@ -42,13 +43,36 @@
       ? FAILURE_MESSAGES[rereadSession.reason]
       : null,
   );
+  const rereadResult = $derived(rereadSession?.status === 'succeeded' ? rereadSession.result : undefined);
   const summary = $derived.by(() => {
-    const result = rereadSession?.status === 'succeeded' ? rereadSession.result : undefined;
-    if (!result) return null;
-    return result.kind === 'noChanges'
-      ? `Read ${result.valuesRead} values · No changes`
-      : `${result.count} changed on the node`;
+    if (!rereadResult) return null;
+    return rereadResult.kind === 'noChanges'
+      ? `Read ${rereadResult.valuesRead} values · No changes`
+      : `${rereadResult.count} changed on the node`;
   });
+  const changedResult = $derived(rereadResult?.kind === 'changed' ? rereadResult : null);
+
+  const CHANGE_CAP = 10;
+  let showAll = $state(false);
+  const rows = $derived.by(() => {
+    if (!changedResult) return [];
+    const all = changedResult.changes.map((change) => {
+      const described = describeChangedField(nodeId, change.treePath, change.oldValue, change.newValue);
+      return {
+        key: change.path,
+        treePath: change.treePath,
+        link: described !== null,
+        label: described?.label ?? change.elementPath[change.elementPath.length - 1] ?? change.path,
+        was: described?.was ?? shown(change.oldValue),
+        now: described?.now ?? shown(change.newValue),
+      };
+    });
+    return showAll ? all : all.slice(0, CHANGE_CAP);
+  });
+
+  function shown(value: string | null): string {
+    return value === null || value === '' ? '—' : value;
+  }
 
   const EMPTY = '—';
 
@@ -110,6 +134,32 @@
     </div>
     {#if summary}
       <p class="reread-result">{summary}</p>
+      {#if changedResult}
+        <p class="reread-result">Read {changedResult.valuesRead} values</p>
+        <table class="reread-changes">
+          <thead>
+            <tr><th>Field</th><th>Was</th><th>Now</th></tr>
+          </thead>
+          <tbody>
+            {#each rows as row (row.key)}
+              <tr>
+                <td class="change-field">
+                  {#if row.link}
+                    <ElementLink nodeKey={canonicalKey} elementPath={row.treePath} label={row.label} />
+                  {:else}
+                    {row.label}
+                  {/if}
+                </td>
+                <td class="change-values">{row.was}</td>
+                <td class="change-values">{row.now}</td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+        {#if !showAll && changedResult.changes.length > CHANGE_CAP}
+          <Button appearance="subtle" onclick={() => (showAll = true)}>Show all {changedResult.changes.length}</Button>
+        {/if}
+      {/if}
     {:else if failureMessage}
       <p class="reread-result reread-error" role="alert">{failureMessage}</p>
       <Button appearance="secondary" onclick={() => onRetry?.()}>Retry</Button>
@@ -177,6 +227,32 @@
 
   .reread-error {
     color: #b91c1c;
+  }
+
+  .reread-changes {
+    border-collapse: collapse;
+    margin: 0 0 6px;
+  }
+
+  .reread-changes th {
+    text-align: left;
+    font-weight: var(--fluent-fontWeightSemibold, 600);
+    color: var(--fluent-neutralForeground2, #424242);
+    padding: 4px 16px 4px 0;
+    border-bottom: 1px solid var(--fluent-neutralStroke2, #e0e0e0);
+  }
+
+  .reread-changes td {
+    padding: 4px 16px 4px 0;
+    vertical-align: top;
+  }
+
+  .change-field {
+    color: var(--fluent-neutralForeground1, #242424);
+  }
+
+  .change-values {
+    color: var(--fluent-neutralForeground2, #424242);
   }
 
   .overview-fields dd {

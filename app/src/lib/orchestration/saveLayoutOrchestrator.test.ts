@@ -344,6 +344,17 @@ describe('saveLayoutOrchestrated — saveWithBusWrites path', () => {
     expect(rebuildCatalog).not.toHaveBeenCalled();
   });
 
+  it('clears staged re-read changes after a successful save and keeps them when save throws', async () => {
+    const { capturedChangesStore } = await import('$lib/stores/capturedChanges.svelte');
+    capturedChangesStore.recordStaged('020157000001', Array.from({ length: 2 }, () => ({ space: null, address: null })));
+    saveWithBusWrites.mockRejectedValueOnce(new Error('boom'));
+    await expect(saveLayoutOrchestrated(busWriteArgs())).rejects.toThrow('boom');
+    expect(capturedChangesStore.editCount).toBe(2);
+
+    await saveLayoutOrchestrated(busWriteArgs());
+    expect(capturedChangesStore.editCount).toBe(0);
+  });
+
   it('calls clearMetadata and markClean after saveWithBusWrites', async () => {
     const callOrder: string[] = [];
     saveWithBusWrites.mockImplementation(async () => { callOrder.push('save'); return makeBusWriteResult(); });

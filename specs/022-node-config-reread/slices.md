@@ -2,7 +2,7 @@
 
 Branch: 022-node-config-reread
 Generated: 2026-12-13
-Status: 3/11 slices complete
+Status: 4/11 slices complete
 
 Slice IDs match the Architecture Assessment in [plan.md](plan.md). The roadmap lists them in build order: S3 comes before S2, so the captured layer contract and the meaning of `capturedAt` are settled before the read stage is split.
 
@@ -109,7 +109,7 @@ Spec 022 has no mockups, so every UI slice and every worker brief carries this v
 | S1 | Select a node and see its overview | AFK | None | done |
 | S3 | Captured layer contract | REFACTOR | None | done |
 | S2 | Re-read an unchanged node, with cancel and failure | HITL | S1, S3 | done |
-| S4 | Accept outside changes | AFK | S2, S3 | sketched |
+| S4 | Accept outside changes | AFK | S2, S3 | done |
 | S5 | Queue and every entry point | AFK | S4 | sketched |
 | S6 | Channel mismatches | HITL | S4 | sketched |
 | S7 | Resolve channel mismatches and document the rule | AFK | S6 | sketched |
@@ -263,7 +263,7 @@ Spec 022 has no mockups, so every UI slice and every worker brief carries this v
 **Intent**: Values changed in another tool are taken into the layout as unsaved changes. Save keeps them and Discard restores the old ones.
 **Boundary**: Component → Orchestrator → Store → API → Backend command → Backend domain
 **Blocked by**: S2, S3
-**Status**: sketched
+**Status**: done
 
 **Acceptance criteria**:
 - [ ] After a re-read of a node changed in another tool, the row briefly shows "N changed". The overview summary shows how many values were read and lists each changed field with its old and new value and a link to its element card.
@@ -281,6 +281,54 @@ Spec 022 has no mockups, so every UI slice and every worker brief carries this v
 - `has_unsaved_capture` compares by space and address; the reconciler compares by path. Align them in S4, or record why address comparison is sufficient while the CDI is unchanged (S9 owns CDI change).
 - The frontend already has the summary data: `nodeRereadStore` holds `valuesRead` and a change count, and `RereadOutcomeDto.changes` carries old and new values and an `elementPath`. S4 extends the store result with the change list for the overview and the element-card links.
 - The overview's disabled-reason derivation lives in `+page.svelte` today (placeholder, offline, reading, acquisition running). S4 adds "unsaved re-read changes"; S5 moves the whole rule into `rereadEligibility`.
+
+**Re-cut notes (tasking, 2026-12-16)**:
+- **Dispositions (R7)** are held on `CapturedNode.dispositions`. `reconcile_reread` takes the node's waiting Config Pending Changes and returns dispositions by the writer's three-way rule (`sync::classifier::classify_sync_row`), with address identity because the CDI is unchanged. Nothing is written to `pending_changes` until Save. A non-empty `dispositions` makes `has_unsaved_capture` true and sets `has_layout_changes`.
+- **Sync Panel before Save**: `list_pending_changes` serves `LayoutState::effective_pending_changes()`: saved rows with the captured dispositions overlaid (a Conflict row gets status Conflict and the reason; an AlreadyApplied row gets status AlreadyApplied). Save writes the same effective rows, with AlreadyApplied rows removed (committed and counted, as the writer does), then clears the dispositions. Discard drops them, so the saved rows show again. The writer is unchanged.
+- **`has_unsaved_capture` address vs path**: kept by address. While the CDI is unchanged, address and path identify the same field one-to-one; S9 (CDI change) owns the path alignment. Recorded in `aiwiki/architecture-health.md`.
+- **Element-card links**: `GroupedChangeDto.elementPath` today is the CDI named path, which card focus cannot use. The backend adds the fresh tree leaf's own `path` (`seg:N/elem:N…`) to each change, and the overview focuses it through `configFocusStore.focusConfigField`.
+- **Discard participant is async**: `LayoutEditParticipant.discard` widens to `void | Promise<void>` and `discardLayoutEdits` awaits it. The new IPC is `discard_captured_changes` (contract name), which calls `discard_unsaved_captures` and emits `node-tree-updated` for each dropped node.
+- **Toolbar count**: outside changes count toward "other edits" in the Save toolbar (they are not the user's field drafts). The dialog lists them as "N changes read from nodes".
+
+**Implementation notes (S4)**:
+- Pending Change dispositions are staged on `CapturedNode.dispositions` and overlaid by `LayoutState::effective_pending_changes()`, which `list_pending_changes` serves. Save writes `pending_changes_to_save()` (AlreadyApplied rows dropped as committed) and then `commit_dispositions()`. The write flow (`current_pending_changes`) and the catalog stay on saved rows.
+- `build_annotated_tree` (`config_read.rs`) and `load_profile_inputs` (`commands/cdi.rs`) are shared by the first read and the re-read.
+- A re-read of an unsaved node with no tree now stages every leaf as an added change. This is equivalent to a first read.
+- The "N changed" summary survives Save as a record of the read. Discard clears it (the `capturedChanges` discard participant calls `nodeRereadStore.clearChangedResults()`).
+- The route test checks the Save toolbar count through the Dirty Aggregation seam (`SaveControls` is stubbed in `page.route.test.ts`); `saveControlsPresenter.test.ts` and `UnsavedChangesDialog.test.ts` cover the rendering.
+- The T3 RED was not recorded separately: the worker wrote the `LayoutState` tests with the methods, which did not exist before, so the RED was at compile level.
+
+**Tasks**:
+- [x] T1 Integration test (route, Vitest, IPC mocked): with a layout open, a re-read that returns staged changes shows "N changed" on the row, the overview lists each change with old and new value and a link that focuses its element card, the Save toolbar becomes enabled and counts it, the Re-read button is disabled with the "unsaved re-read changes" tooltip, and Discard calls `discard_captured_changes` and clears the bucket and the summary list. (`app/src/routes/page.route.test.ts`)
+- [x] T2 Core: `reconcile_reread(previous, fresh, waiting)` returns dispositions (AlreadyApplied / Conflict with "changed on the node to X" / none), table-tested; `has_layout_changes` covers dispositions. (`bowties-core/src/reread/mod.rs`)
+- [x] T3 Core: `CapturedNode.dispositions`; `install_read_tree` takes them; `has_unsaved_capture` true with dispositions; `effective_pending_changes()`; `discard_unsaved_captures` drops them; a commit step on Save replaces `pending_changes` with the effective rows minus AlreadyApplied and clears dispositions. (`bowties-core/src/layout/state.rs` + tests)
+- [x] T4 Backend: the re-read changes branch annotates the fresh tree (as `commit_first_read`), installs it with the read time and dispositions, emits `node-tree-updated`, and returns `staged: true` with the tree leaf path per change and the dispositions. (`app/src-tauri/src/reread/mod.rs`, `config_read.rs` if a shared annotate helper is extracted + tests)
+- [x] T5 Backend: `discard_captured_changes` IPC (drops captures, emits `node-tree-updated` per dropped node); `list_pending_changes` serves the effective rows; Save writes the effective rows and commits the dispositions. (`commands/layout_drafts.rs` or a sibling, `commands/sync_panel.rs`, `commands/layout_capture.rs`, `lib.rs` + tests)
+- [x] T6 Frontend store + seam: `capturedChangesStore` (per-node change count from a staged re-read; `editCount`; async `discard()` calling `discardCapturedChanges`; cleared on Save; lifecycle participant). Wire it into `dirtyBreakdown`, `isDirty`, the facade, `layoutEditParticipants` (async discard), `layoutDiscardOrchestrator`, `layoutScopedParticipants`, `saveLayoutOrchestrator`, the Save toolbar presenter and `UnsavedChangesDialog`. (`app/src/lib/stores/capturedChanges.svelte.ts`, `effectiveNodeStore.svelte.ts`, `layout/index.ts`, the orchestrators and components + their tests, `dirtyAggregate.integration.test.ts`)
+- [x] T7 Frontend orchestrator + UI: `api/reread.ts` types carry the tree path and dispositions; `nodeRereadOrchestrator` records the change list and feeds `capturedChangesStore` when `staged`; `NodeOverview` lists changes (field, old → new, a subtle Fluent link to the card); `+page.svelte` adds the "unsaved re-read changes" disabled reason and wires the link to `configFocusStore`. A re-read summary is cleared by Discard. (`api/reread.ts`, `nodeReread.svelte.ts`, `nodeRereadOrchestrator.ts`, `NodeOverview.svelte`, `+page.svelte` + tests)
+- [x] T8 Validation: complete runner (`app/run-all-tests.ps1`), `svelte-check` (no new errors), the changed-file set matches the slice, and a running-app check (summary list and links, Save toolbar, dialog, close prompts, Save then reopen, Discard, Sync Panel applied and conflict).
+  - [x] Complete runner, 2026-12-16: 3336 passed, 0 failed (Vitest 2019, bowties-core 681, tauri-backend 175, lcc-rs 461).
+  - [x] `svelte-check`: 112 errors, all already present. Two new fixture errors (`changes` missing on a `changed` result in `NodeEntry.test.ts` and `nodeReread.svelte.test.ts`) were fixed.
+  - [x] The changed-file set matches the slice: core (`reread/mod.rs`, `layout/{state,pending_changes}.rs`), backend (`reread/mod.rs`, `config_read.rs`, `commands/{cdi,layout_drafts,sync_panel,layout_capture,test_support,mod}.rs`, `lib.rs`), frontend (`capturedChanges` store, `nodeReread` store, `api/{layout,reread}.ts`, `effectiveNodeStore`, the edit-participant, discard, lifecycle, save and re-read orchestrators, `NodeOverview`, `UnsavedChangesDialog`, `saveControlsPresenter`, the root route, and their tests, plus three test fixtures that needed the new IPC stub), and docs. No formatter ran.
+  - [x] Running-app check (user, 2026-12-16, led to A1–A5). No mockup; the reference is proposal.md "Node overview in the editor area" and the [UI conventions](#ui-conventions-all-slices).
+
+**Amendment (running-app review, approved 2026-12-16)**: the toolbar showed "Unsaved changes" with no count, changes read from the node had no path markers, and the list was hard to read.
+- **A1 Toolbar (1A)**: the toolbar count means "configuration values not yet saved to the layout", so changes read from the node count as configuration changes in the Save toolbar and the unsaved-changes dialog ("1 configuration change"). The `capturedChanges` bucket stays separate in `dirtyBreakdown` for Discard routing. No double counting: re-read is blocked while the node has unsaved edits.
+- **A2 Path markers (2A)**: one predicate, "this field has an unsaved value" (a draft, or a change read from the node), feeds the amber unsaved dots on the sidebar node and segment rows and on the group tabs. It replaces the two copies of the draft check in `configSidebarPresenter.ts` and `TreeGroupAccordion.svelte`. `capturedChangesStore` holds which fields changed (space and address), not only how many. The tooltip stays "Unsaved changes".
+- **A3 Change list**: the hyperlinked element label is extracted from `Bowtie/ElementEntry.svelte` into a shared `ElementLink`. Each overview row is the link, then Was → Now. The label comes from `buildElementLabel`, and the values from `formatTreeConfigValue` with the leaf's option list, both from the leaf at `treePath`. The list shows the first 10 rows, then "Show all N". The backend sends no display strings.
+- **A4 Backlog**: facility, channel and connector edits still show a bare "Unsaved changes" in the toolbar.
+- **A5 Field marker (B)**: a field changed by a re-read gets the amber row and "Read from node: saved → read" (tooltip "Changed on the node. Save keeps it; Discard restores saved."), with no Revert button: restoring the board is S7's Restore, and Discard is the way back until then. The saved value joins the per-field layer model as a `saved` layer under the baseline (`fieldChangeLayers` in `$lib/layout`; `configChangesStore` stays unaware of captures). One predicate, `hasUnsavedLayer`, drives the dots and the row.
+
+- [x] A1 Toolbar and dialog count changes read from the node as configuration changes. (`saveControlsPresenter.ts`, `UnsavedChangesDialog.svelte` + tests)
+- [x] A2 `capturedChangesStore` keeps the changed fields; `effectiveNodeStore` unsaved-field predicate; sidebar and group-tab dots use it. (`capturedChanges.svelte.ts`, `effectiveNodeStore.svelte.ts`, `nodeRereadOrchestrator.ts`, `configSidebarPresenter.ts`, `TreeGroupAccordion.svelte` + tests)
+- [x] A3 `ElementLink` extracted from `ElementEntry`; the overview change list uses it with formatted values and a 10-row cap. (`ElementLink.svelte`, `ElementEntry.svelte`, `NodeOverview.svelte` + tests)
+- [x] A5 `capturedChangesStore` keeps each changed field's saved value (`savedValueAt`); `effectiveNodeStore.fieldChangeLayers` / `hasUnsavedLayer`; `hasUnsavedValueAt(nodeKey, leaf)` built on them; `TreeLeafRow` shows the read-from-node marker; the unused `configChangeLayers` facade wrapper was removed. (`capturedChanges.svelte.ts`, `nodeRereadOrchestrator.ts`, `effectiveNodeStore.svelte.ts`, `layout/index.ts`, `TreeLeafRow.svelte` + tests)
+- [x] A4 Backlog entry, full runner, `svelte-check`, and the running-app check again.
+  - [x] Backlog entry: "Save toolbar: give non-configuration edits a count".
+  - [x] Complete runner, 2026-12-16: 3355 passed, 0 failed (Vitest 2038, bowties-core 681, tauri-backend 175, lcc-rs 461). `svelte-check`: 112 errors, all already present.
+  - [x] Complete runner after A5, 2026-12-17: 3361 passed, 0 failed (Vitest 2044). `svelte-check`: 112 errors, all already present.
+  - [x] Running-app check again (user, 2026-12-19): change list, toolbar count, amber dots, the field-row "Read from node" marker, Save and Discard all pass.
+- Amendment notes: `hasUnsavedInChildren` (`$lib/layout`) is now the one walker for the amber dots; the two `hasDraftInChildren` copies are gone (their draft rules were equivalent). Values in the table are formatted by `formatSnapshotValue` (`utils/formatters.ts`) over `formatTreeConfigValue`. The route test no longer asserts `leafFocusRequest`, because the rendered card consumes it; `ElementLink.test.ts` covers the focus call.
 
 ### S5: Queue and every entry point [AFK]
 
@@ -302,6 +350,8 @@ Spec 022 has no mockups, so every UI slice and every worker brief carries this v
 - [ ] Saved Pending Changes, including offline changes, do not block a re-read, and neither do unsaved edits to other nodes.
 - [ ] While a re-read is running or queued, Sync Panel Apply is disabled with the tooltip "Configuration re-read in progress".
 - [ ] A queued node that goes offline before its turn fails with the offline reason and Retry.
+
+**Re-cut note (after S4, 2026-12-16)**: the "unsaved re-read changes" reason is in `+page.svelte` `rereadDisabledReason`, read through `effectiveNodeStore.hasUnsavedRereadChanges`. S5 moves it into `rereadEligibility` with the other reasons. The backend `check_eligibility` already rejects a node with an unsaved capture, including one that holds only dispositions.
 
 ### S6: Channel mismatches [HITL]
 
@@ -325,6 +375,8 @@ Spec 022 has no mockups, so every UI slice and every worker brief carries this v
 - [ ] Facility Status does not change.
 
 **Architecture note** *(HITL: new seam)*: This creates the managed-field expectations seam. Expectations are derived in core from the Style Constraint Contract (Fixed, Restricted or NotIn; hides have no expectation) and compared with `effective_config_tree`. They are never stored (ADR-0004 extension). Views read mismatches only through `effectiveLayoutStore.mismatchesFor*`, and one owner refreshes them, hung off the draft-sync point plus the lifecycle and `node-tree-updated` events (F9). This adds a backend consumer of the Style Constraint Contract projection beside the frontend evaluator.
+
+**Re-cut note (after S4, 2026-12-19)**: the field row now reads one per-field layer list, `effectiveNodeStore.fieldChangeLayers` (draft → offlinePending → baseline → `saved`), and one rule, `hasUnsavedLayer`. Show a field-level mismatch through that same model or alongside it in `$lib/layout`, not as a second per-field source inside `TreeLeafRow`.
 
 ### S7: Resolve channel mismatches and document the rule [AFK]
 

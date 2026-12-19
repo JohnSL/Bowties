@@ -8,7 +8,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { formatTreeConfigValue } from '$lib/utils/formatters';
+import { formatTreeConfigValue, formatSnapshotValue } from '$lib/utils/formatters';
 import type { TreeConfigValue, TreeMapEntry } from '$lib/types/nodeTree';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -121,5 +121,32 @@ describe('formatTreeConfigValue — null', () => {
   it('returns empty string for null value with map entries', () => {
     const map: TreeMapEntry[] = [mapEntry(1, 'Steady')];
     expect(formatTreeConfigValue(null, map)).toBe('');
+  });
+});
+
+describe('formatSnapshotValue (value string sent by a re-read)', () => {
+  const entries: TreeMapEntry[] = [{ value: 1, label: 'Steady' }];
+
+  it('shows the option label for an int with map entries', () => {
+    expect(formatSnapshotValue('1', 'int', entries)).toBe('Steady');
+  });
+
+  it('shows the raw number when no option matches', () => {
+    expect(formatSnapshotValue('5', 'int', entries)).toBe('5');
+  });
+
+  it('passes strings through and keeps event ids dotted', () => {
+    expect(formatSnapshotValue('Tower', 'string')).toBe('Tower');
+    expect(formatSnapshotValue('0501010100000001', 'eventId')).toBe('05.01.01.01.00.00.00.01');
+  });
+
+  it('formats floats and falls back to the raw text for unparseable numbers', () => {
+    expect(formatSnapshotValue('1.5', 'float')).toBe('1.50');
+    expect(formatSnapshotValue('abc', 'int')).toBe('abc');
+  });
+
+  it('shows a dash for a missing value', () => {
+    expect(formatSnapshotValue(null, 'int')).toBe('—');
+    expect(formatSnapshotValue('', 'string')).toBe('—');
   });
 });

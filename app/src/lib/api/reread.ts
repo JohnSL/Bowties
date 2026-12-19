@@ -26,6 +26,14 @@ export interface GroupedChangeDto {
   group: string;
   hidden: boolean;
   elementPath: string[];
+  /** Tree leaf path card focus expects (`seg:N`, `elem:N`, ...); empty for removed leaves. */
+  treePath: string[];
+}
+
+export interface RereadDispositionDto {
+  changeId: string;
+  status: 'alreadyApplied' | 'conflict';
+  reason?: string;
 }
 
 export interface RereadOutcomeDto {
@@ -35,8 +43,7 @@ export interface RereadOutcomeDto {
   changes: GroupedChangeDto[];
   addedPaths: string[];
   removedPaths: string[];
-  /** Widened to typed elements by the slice that fills them. */
-  dispositions: unknown[];
+  dispositions: RereadDispositionDto[];
   bowtieEffects: unknown[];
   bowtieRemovals: string[];
   hasLayoutChanges: boolean;

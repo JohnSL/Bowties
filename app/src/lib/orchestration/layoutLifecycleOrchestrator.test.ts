@@ -414,6 +414,15 @@ describe('registry-based dispatch', () => {
     expect(nodeRereadStore.get('02.01.57.00.00.01')).toBeUndefined();
   });
 
+  it('registers the captured-changes store so a layout reset forgets staged re-read changes', async () => {
+    const { capturedChangesStore } = await import('$lib/stores/capturedChanges.svelte');
+    expect(layoutScopedParticipants).toContain(capturedChangesStore);
+
+    capturedChangesStore.recordStaged('02.01.57.00.00.01', Array.from({ length: 2 }, () => ({ space: null, address: null })));
+    await layoutLifecycleOrchestrator.resetForNewLayout({ connected: false });
+    expect(capturedChangesStore.editCount).toBe(0);
+  });
+
   it('resetForNewLayout dispatches to all registered participants', async () => {
     const spies = layoutScopedParticipants
       .filter((p: { resetForNewLayout?: unknown }) => typeof p.resetForNewLayout === 'function')

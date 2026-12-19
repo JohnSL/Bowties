@@ -451,6 +451,7 @@ pub fn run() {
             commands::list_facilities,             // Spec 018 / S1: facility inventory (read-only; CRUD via delta save)
             commands::sync_layout_drafts,          // Spec 018 / S6 bugfix: mirror frontend drafts into LayoutState
             commands::clear_layout_drafts,         // Spec 018 / S6 bugfix: drop LayoutState drafts on Discard / after Save
+            commands::discard_captured_changes,    // Spec 022 S4: drop unsaved re-read captures
             commands::channel_events::resolve_channel_event_ids,  // Spec 016 / S1: batch event ID resolution
             diagnostics::get_diagnostic_report,
             update_menu_state,

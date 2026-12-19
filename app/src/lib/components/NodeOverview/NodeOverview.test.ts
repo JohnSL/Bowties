@@ -1,7 +1,9 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/svelte';
+import { render, screen, fireEvent, within } from '@testing-library/svelte';
 import type { NodeRereadSession } from '$lib/stores/nodeReread.svelte';
 import NodeOverview from './NodeOverview.svelte';
+import { nodeTreeStore } from '$lib/stores/nodeTree.svelte';
+import { configFocusStore } from '$lib/stores/configFocus.svelte';
 import { nodeInfoStore } from '$lib/stores/nodeInfo';
 import { layoutNodeSnapshotsStore } from '$lib/stores/layoutNodeSnapshots.svelte';
 import type { DiscoveredNode } from '$lib/api/tauri';
@@ -129,8 +131,71 @@ describe('NodeOverview re-read controls (spec 022 S2)', () => {
   });
 
   it('summarizes a read with changes', () => {
-    setup({ rereadSession: { status: 'succeeded', percentage: 100, readId: 'r1', result: { kind: 'changed', count: 2, valuesRead: 12 } } });
+    setup({ rereadSession: { status: 'succeeded', percentage: 100, readId: 'r1', result: { kind: 'changed', count: 2, valuesRead: 12, changes: [] } } });
     expect(screen.getByText('2 changed on the node')).toBeInTheDocument();
+  });
+
+  function changedSession(changes: unknown[], count = changes.length) {
+    return {
+      status: 'succeeded', percentage: 100, readId: 'r1',
+      result: { kind: 'changed', count, valuesRead: 12, changes },
+    };
+  }
+
+  function seedTree() {
+    nodeTreeStore.setTree(NODE_KEY, {
+      nodeId: NODE_KEY, identity: null, connectorProfile: null,
+      segments: [{
+        name: 'Port I/O', description: null, origin: 0, space: 253,
+        children: Array.from({ length: 12 }, (_, i) => ({
+          kind: 'leaf', name: `Mode ${i}`, description: null, elementType: 'int', address: i,
+          size: 1, space: 253, path: ['seg:0', `elem:${i}`], value: null, eventRole: null,
+          constraints: { min: null, max: null, defaultValue: null, mapEntries: [{ value: 0, label: 'Off' }, { value: 1, label: 'Steady' }] },
+        })),
+      }],
+    } as any);
+  }
+
+  const change = (i: number, extra: Record<string, unknown> = {}) => ({
+    path: `seg:0/elem:${i}`, elementPath: ['Port I/O', `Mode ${i}`], oldValue: '0', newValue: '1',
+    treePath: ['seg:0', `elem:${i}`], ...extra,
+  });
+
+  it('lists changes as a Field / Was / Now table with option labels and a field link', async () => {
+    seedTree();
+    configFocusStore.clearFocus();
+    setup({ rereadSession: changedSession([change(3)]) });
+
+    expect(screen.getByText('Read 12 values')).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Field' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Was' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Now' })).toBeInTheDocument();
+    const cells = within(screen.getAllByRole('row')[1]).getAllByRole('cell');
+    expect(cells[1]).toHaveTextContent('Off');
+    expect(cells[2]).toHaveTextContent('Steady');
+    await fireEvent.click(screen.getByRole('button', { name: 'Go to Port I/O.Mode 3 in configuration' }));
+    expect(configFocusStore.leafFocusRequest).toEqual({ nodeId: NODE_KEY, elementPath: ['seg:0', 'elem:3'] });
+  });
+
+  it('falls back to the last path segment and raw values, without a link, when the field is gone', () => {
+    nodeTreeStore.reset();
+    setup({ rereadSession: changedSession([{ path: 'seg:0/elem:4', elementPath: ['Gone'], oldValue: '1', newValue: null, treePath: [] }]) });
+
+    const cells = within(screen.getAllByRole('row')[1]).getAllByRole('cell');
+    expect(cells[0]).toHaveTextContent('Gone');
+    expect(cells[1]).toHaveTextContent('1');
+    expect(cells[2]).toHaveTextContent('—');
+    expect(screen.queryByRole('button', { name: /go to/i })).not.toBeInTheDocument();
+  });
+
+  it('shows the first 10 changes, then Show all N expands the rest', async () => {
+    seedTree();
+    setup({ rereadSession: changedSession(Array.from({ length: 12 }, (_, i) => change(i))) });
+
+    expect(screen.getAllByRole('row')).toHaveLength(11); // header + 10
+    await fireEvent.click(screen.getByRole('button', { name: 'Show all 12' }));
+    expect(screen.getAllByRole('row')).toHaveLength(13);
+    expect(screen.queryByRole('button', { name: /show all/i })).not.toBeInTheDocument();
   });
 
   it('shows the failure reason and Retry', async () => {

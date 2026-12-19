@@ -633,3 +633,28 @@ Three decisions were approved in the S3 review:
 Save commits what it wrote back into `LayoutState.saved` (`commit_saved_nodes`).
 It stamps each node's `capturedAt` with the captured read time, falls back to the
 previous snapshot's `capturedAt`, and uses the save time only when neither exists.
+
+### 2026-12-16 amendment: re-read changes and dispositions (Spec 022 S4)
+
+- **A re-read with changes stages the whole fresh tree.** `apply_reread_read`
+  annotates the tree through the shared `config_read::build_annotated_tree`
+  (also used by `commit_first_read`) and calls
+  `LayoutState::install_reread(key, tree, read_at, dispositions)`. The saved
+  snapshot and its `captured_at` are untouched until Save. The backend emits
+  `node-tree-updated`, so the element cards show the node's values.
+- **Dispositions live on `CapturedNode.dispositions`.** `reconcile_reread` takes
+  the node's waiting Config Pending Changes and classifies each with the
+  writer's `sync::classifier::classify_sync_row` (address identity while the CDI
+  is unchanged): AlreadyApplied, Conflict ("changed on the node to X"), or none.
+  A non-empty list makes `has_unsaved_capture` true.
+- **One effective Pending Change view.** `effective_pending_changes()` overlays
+  the dispositions on the saved rows. `list_pending_changes` serves it, so the
+  Sync Panel shows a conflict before Save. Save writes
+  `pending_changes_to_save()` (effective rows minus AlreadyApplied, which counts
+  as committed, as "already on the board" does) and then calls
+  `commit_dispositions()`. The write flow (`current_pending_changes`) and the
+  catalog keep reading saved rows, so an overlay never drives a write.
+- **Discard.** `discard_captured_changes` (IPC) calls `discard_unsaved_captures`,
+  which drops captured trees, read times and dispositions and returns the
+  dropped keys, and emits `node-tree-updated` for each. The frontend
+  `capturedChangesStore` bucket's Discard participant awaits it.

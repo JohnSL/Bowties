@@ -6,6 +6,11 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::layout::node_snapshot::SnapshotValueEntry;
+use crate::layout::pending_changes::{
+    DispositionStatus, PendingChange, PendingChangeDisposition, PendingChangeKind,
+};
+use crate::sync::classifier::{classify_sync_row, SyncClassification};
+use crate::sync::field_meta::parse_offset;
 
 /// One field whose saved and freshly read values differ. A side is `None`
 /// when the path exists only on the other side.
@@ -25,14 +30,19 @@ pub struct FieldChange {
 pub struct RereadOutcome {
     pub values_read: usize,
     pub changes: Vec<FieldChange>,
+    /// Waiting Config Pending Changes the fresh values settle or contradict.
+    pub dispositions: Vec<PendingChangeDisposition>,
     pub has_layout_changes: bool,
 }
 
 /// Compare saved (`previous`) and fresh leaf values by CDI path only (not
-/// address). Changes are ordered by path.
+/// address). Changes are ordered by path. Waiting Config `pending` rows are
+/// matched to fresh leaves by space + offset and classified with
+/// `classify_sync_row` (ADR-0015 captured layer; owner: this module).
 pub fn reconcile_reread(
     previous: &[SnapshotValueEntry],
     fresh: &[SnapshotValueEntry],
+    pending: &[PendingChange],
 ) -> RereadOutcome {
     let by_path = |entries: &[SnapshotValueEntry]| -> BTreeMap<String, SnapshotValueEntry> {
         entries.iter().map(|e| (e.path.join("/"), e.clone())).collect()
@@ -73,17 +83,57 @@ pub fn reconcile_reread(
     }
     changes.sort_by(|a, b| a.path.cmp(&b.path));
 
+    let dispositions = classify_pending(&new, pending);
+
     RereadOutcome {
         values_read: new.len(),
-        has_layout_changes: !changes.is_empty(),
+        has_layout_changes: !changes.is_empty() || !dispositions.is_empty(),
         changes,
+        dispositions,
     }
+}
+
+/// Disposition for each waiting Config row whose leaf is in the fresh read.
+/// Bus equal to baseline leaves the row Pending (no disposition); a row whose
+/// leaf is absent is left for CDI-change handling.
+fn classify_pending(
+    fresh: &BTreeMap<String, SnapshotValueEntry>,
+    pending: &[PendingChange],
+) -> Vec<PendingChangeDisposition> {
+    let mut out = Vec::new();
+    for row in pending {
+        if row.kind != PendingChangeKind::Config || !row.status.is_waiting() {
+            continue;
+        }
+        let (Some(space), Some(address)) = (row.space, row.offset.as_deref().and_then(parse_offset)) else {
+            continue;
+        };
+        let leaf = fresh.values().map(|e| &e.leaf).find(|l| {
+            l.space == Some(space) && l.offset.as_deref().and_then(parse_offset) == Some(address)
+        });
+        let Some(leaf) = leaf else { continue };
+        match classify_sync_row(&leaf.value, &row.baseline_value, &row.planned_value) {
+            SyncClassification::AlreadyApplied => out.push(PendingChangeDisposition {
+                change_id: row.change_id.clone(),
+                status: DispositionStatus::AlreadyApplied,
+                reason: None,
+            }),
+            SyncClassification::Clean => {}
+            SyncClassification::Conflict => out.push(PendingChangeDisposition {
+                change_id: row.change_id.clone(),
+                status: DispositionStatus::Conflict,
+                reason: Some(format!("changed on the node to {}", leaf.value)),
+            }),
+        }
+    }
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::layout::node_snapshot::{SnapshotLeafValue, SnapshotValueEntry};
+    use crate::layout::pending_changes::{PendingChangeKind, PendingChangeStatus};
 
     fn entry(path: &str, value: &str, offset: u32) -> SnapshotValueEntry {
         SnapshotValueEntry {
@@ -100,7 +150,7 @@ mod tests {
     fn identical_values_yield_no_changes() {
         let prev = vec![entry("Seg/A", "1", 0), entry("Seg/B", "2", 4)];
         let fresh = vec![entry("Seg/B", "2", 4), entry("Seg/A", "1", 0)];
-        let out = reconcile_reread(&prev, &fresh);
+        let out = reconcile_reread(&prev, &fresh, &[]);
         assert_eq!(out.values_read, 2);
         assert!(out.changes.is_empty());
         assert!(!out.has_layout_changes);
@@ -110,7 +160,7 @@ mod tests {
     fn differing_value_is_one_change_with_old_and_new() {
         let prev = vec![entry("Seg/A", "1", 0), entry("Seg/B", "2", 4)];
         let fresh = vec![entry("Seg/A", "1", 0), entry("Seg/B", "9", 4)];
-        let out = reconcile_reread(&prev, &fresh);
+        let out = reconcile_reread(&prev, &fresh, &[]);
         assert_eq!(out.values_read, 2);
         assert!(out.has_layout_changes);
         assert_eq!(
@@ -129,12 +179,68 @@ mod tests {
     fn path_on_one_side_only_is_a_change_with_none_on_the_missing_side() {
         let prev = vec![entry("Seg/Gone", "5", 0)];
         let fresh = vec![entry("Seg/New", "6", 8)];
-        let out = reconcile_reread(&prev, &fresh);
+        let out = reconcile_reread(&prev, &fresh, &[]);
         assert_eq!(out.values_read, 1);
         assert_eq!(out.changes.len(), 2);
         let gone = out.changes.iter().find(|c| c.path == "Seg/Gone").unwrap();
         assert_eq!((gone.old_value.as_deref(), gone.new_value.as_deref()), (Some("5"), None));
         let new = out.changes.iter().find(|c| c.path == "Seg/New").unwrap();
         assert_eq!((new.old_value.as_deref(), new.new_value.as_deref()), (None, Some("6")));
+    }
+
+    fn pending(id: &str, offset: u32, baseline: &str, planned: &str) -> PendingChange {
+        PendingChange {
+            change_id: id.to_string(),
+            kind: PendingChangeKind::Config,
+            node_key: Some("0201570002D9".to_string()),
+            space: Some(253),
+            offset: Some(format!("0x{:08X}", offset)),
+            baseline_value: baseline.to_string(),
+            planned_value: planned.to_string(),
+            status: PendingChangeStatus::Pending,
+            error: None,
+            updated_at: "2026-12-16T00:00:00Z".to_string(),
+            origin: None,
+        }
+    }
+
+    #[test]
+    fn waiting_changes_are_classified_against_fresh_values() {
+        // (bus value, baseline, planned) -> expected disposition
+        let cases: Vec<(&str, Option<(DispositionStatus, Option<&str>)>)> = vec![
+            ("5", Some((DispositionStatus::AlreadyApplied, None))),
+            ("1", None),
+            ("9", Some((DispositionStatus::Conflict, Some("changed on the node to 9")))),
+        ];
+        for (bus, expected) in cases {
+            let prev = vec![entry("Seg/A", "1", 16)];
+            let fresh = vec![entry("Seg/A", bus, 16)];
+            let rows = vec![pending("c1", 16, "1", "5")];
+            let out = reconcile_reread(&prev, &fresh, &rows);
+            let want: Vec<PendingChangeDisposition> = expected
+                .into_iter()
+                .map(|(status, reason)| PendingChangeDisposition {
+                    change_id: "c1".to_string(),
+                    status,
+                    reason: reason.map(str::to_string),
+                })
+                .collect();
+            assert_eq!(out.dispositions, want, "bus {bus}");
+            assert_eq!(out.has_layout_changes, bus != "1" , "bus {bus}");
+        }
+    }
+
+    #[test]
+    fn unmatched_or_non_waiting_changes_get_no_disposition() {
+        let prev = vec![entry("Seg/A", "1", 16)];
+        let fresh = vec![entry("Seg/A", "1", 16)];
+        let mut applied = pending("c2", 16, "1", "1");
+        applied.status = PendingChangeStatus::Applied;
+        let missing = pending("c3", 99, "1", "5");
+        let mut other_kind = pending("c4", 16, "0", "1");
+        other_kind.kind = PendingChangeKind::BowtieMetadata;
+        let out = reconcile_reread(&prev, &fresh, &[applied, missing, other_kind]);
+        assert!(out.dispositions.is_empty());
+        assert!(!out.has_layout_changes);
     }
 }

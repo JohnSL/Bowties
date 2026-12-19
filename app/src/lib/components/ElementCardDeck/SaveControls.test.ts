@@ -89,6 +89,7 @@ const {
         channels: channels.editCount,
         facilities: facilities.editCount,
         connectorSelections: connectorSelections.editCount,
+        capturedChanges: 0,
         pendingDrafts: offline.draftCount,
         revertedPendingChanges: offline.revertedPersistedCount,
         layoutStruct: layout.isDirty ? 1 : 0,
@@ -141,6 +142,7 @@ vi.mock('$lib/stores/bowtieMetadata.svelte', () => ({
 
 vi.mock('$lib/api/layout', () => ({
   clearLayoutDrafts: vi.fn().mockResolvedValue(undefined),
+  discardCapturedChanges: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock('$lib/stores/layout.svelte', () => ({

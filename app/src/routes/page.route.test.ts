@@ -15,6 +15,9 @@ import { channelsStore } from '$lib/stores/channels.svelte';
 import { eventStateStore } from '$lib/stores/eventState.svelte';
 import { resetLayoutOpenPhase } from '$lib/stores/layoutOpenLifecycle';
 import { nodeRereadStore } from '$lib/stores/nodeReread.svelte';
+import { capturedChangesStore } from '$lib/stores/capturedChanges.svelte';
+import { effectiveNodeStore } from '$lib/layout';
+import { discardLayoutEdits } from '$lib/orchestration/layoutDiscardOrchestrator';
 
 const {
   eventHandlers,
@@ -23,6 +26,7 @@ const {
   dialogOpenRef,
   openLayoutFileRef,
   closeLayoutRef,
+  discardCapturedRef,
   probeNodesRef,
   refreshAllNodesRef,
   registerNodeRef,
@@ -61,6 +65,7 @@ const {
     loadWarnings: [],
   })),
   closeLayoutRef: vi.fn<(decision: 'discard') => Promise<CloseLayoutResult>>(async () => ({ closed: true })),
+  discardCapturedRef: vi.fn(async () => undefined),
   probeNodesRef: vi.fn(async () => {}),
   refreshAllNodesRef: vi.fn<() => Promise<string[]>>(async () => []),
   registerNodeRef: vi.fn(async () => {}),
@@ -148,6 +153,7 @@ vi.mock('$lib/api/layout', () => ({
   })),
   syncLayoutDrafts: vi.fn(async () => undefined),
   clearLayoutDrafts: vi.fn(async () => undefined),
+  discardCapturedChanges: discardCapturedRef,
 }));
 
 vi.mock('$lib/api/startup', () => ({
@@ -174,6 +180,8 @@ vi.mock('$lib/stores/bowties.svelte', async () => {
     bowtieCatalogStore: {
       startListening: startListeningRef,
       setCatalog: vi.fn(),
+      effectiveNodeSlotMap: new Map(),
+      getRoleForSlot: vi.fn(() => undefined),
     },
   };
 });
@@ -952,6 +960,8 @@ describe('+page re-read node configuration (Spec 022 / S2)', () => {
 
   async function openOverview() {
     nodeRereadStore.resetForNewLayout();
+    capturedChangesStore.clear();
+    discardCapturedRef.mockClear();
     layoutNodeSnapshotsStore.replace([{ nodeKey: '020157000001', capturedAt: OLD } as any]);
     render(Page);
     await waitFor(() => expect(probeNodesRef).toHaveBeenCalledTimes(1));
@@ -963,6 +973,11 @@ describe('+page re-read node configuration (Spec 022 / S2)', () => {
     await fireEvent.click(screen.getByRole('treeitem', { name: /East Panel/ }));
     await waitFor(() => expect(screen.getByRole('region', { name: 'Node overview' })).toBeInTheDocument());
   }
+
+  const CHANGE = {
+    path: 'seg:0/elem:3', space: 253, offset: '0x10', oldValue: '5', newValue: '9', group: 'unmanaged',
+    hidden: false, elementPath: ['Port I/O', 'Delay'], treePath: ['seg:0', 'elem:3'],
+  };
 
   const rereadButton = () => screen.getByRole('button', { name: 'Re-read Configuration' });
   const overview = () => within(screen.getByRole('region', { name: 'Node overview' }));
@@ -1027,7 +1042,7 @@ describe('+page re-read node configuration (Spec 022 / S2)', () => {
     await fireEvent.click(rereadButton());
     await waitFor(() => expect(held.calls).toHaveLength(1));
 
-    held.resolve(complete({}, { hasLayoutChanges: true, changes: [{ path: 'a' }] }));
+    held.resolve(complete({}, { hasLayoutChanges: true, changes: [CHANGE] }));
 
     await waitFor(() => expect(row().getByText('1 changed')).toBeInTheDocument());
     expect(overview().getByText('1 changed on the node')).toBeInTheDocument();
@@ -1046,5 +1061,45 @@ describe('+page re-read node configuration (Spec 022 / S2)', () => {
 
     await waitFor(() => expect(rereadButton()).toBeDisabled());
     expect(rereadButton()).toHaveAttribute('title', expect.stringMatching(/offline/i));
+  });
+
+  it('stages outside changes: lists them, links to the card, blocks Re-read until Discard restores', async () => {
+    const held = holdReread();
+    await openOverview();
+    nodeTreeStore.setTree(nodeId, {
+      nodeId, identity: null, connectorProfile: null,
+      segments: [{ name: 'Port I/O', description: null, origin: 0, space: 253, children: [{
+        kind: 'leaf', name: 'Delay', description: null, elementType: 'int', address: 16, size: 1, space: 253,
+        path: ['seg:0', 'elem:3'], value: null, eventRole: null, constraints: null,
+      }] }],
+    } as any);
+    await fireEvent.click(rereadButton());
+    await waitFor(() => expect(held.calls).toHaveLength(1));
+
+    held.resolve(complete({ staged: true }, { hasLayoutChanges: true, changes: [CHANGE] }));
+
+    await waitFor(() => expect(row().getByText('1 changed')).toBeInTheDocument());
+    expect(overview().getByRole('columnheader', { name: 'Was' })).toBeInTheDocument();
+    expect(overview().getByText('Port I/O.Delay')).toBeInTheDocument();
+    // SaveControls is stubbed in this file; its own tests cover the toolbar.
+    // Here the Dirty Aggregation seam must count the staged change so Save enables.
+    expect(effectiveNodeStore.dirtyBreakdown.capturedChanges).toBe(1);
+    expect(effectiveNodeStore.isDirty).toBe(true);
+    expect(rereadButton()).toBeDisabled();
+    expect(rereadButton()).toHaveAttribute('title', expect.stringMatching(/save or discard/i));
+
+    // The focused card scrolls into view once it renders; jsdom has no layout.
+    Element.prototype.scrollIntoView = vi.fn();
+    await fireEvent.click(overview().getByRole('button', { name: /^Go to .*Delay in configuration$/ }));
+    await waitFor(() => expect(get(configSidebarStore).selectedSegment?.segmentId).toBe('seg:0'));
+
+    await discardLayoutEdits();
+
+    expect(discardCapturedRef).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(capturedChangesStore.hasChangesFor(nodeId)).toBe(false));
+    configSidebarStore.selectNode(nodeId);
+    await waitFor(() => expect(screen.getByRole('region', { name: 'Node overview' })).toBeInTheDocument());
+    expect(rereadButton()).not.toBeDisabled();
+    expect(overview().queryByText('Delay')).not.toBeInTheDocument();
   });
 });

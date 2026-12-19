@@ -13,13 +13,14 @@
  */
 
 import '@testing-library/jest-dom/vitest';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/svelte';
 import TreeLeafRow from './TreeLeafRow.svelte';
 import type { LeafConfigNode, TreeConfigValue } from '$lib/types/nodeTree';
 import type { BowtieCard } from '$lib/api/tauri';
 import { editKeyForLeaf } from '$lib/utils/editKey';
 import { triggerAction } from '$lib/api/config';
+import { capturedChangesStore } from '$lib/stores/capturedChanges.svelte';
 
 const mockApplyEdit = vi.fn();
 
@@ -977,6 +978,35 @@ describe('dirty and write state display', () => {
     });
     render(TreeLeafRow, { props: { leaf, nodeId: NODE_ID } });
     expect(screen.getByRole('spinbutton')).toHaveValue(55);
+  });
+});
+
+// ── Read from node (Spec 022 S4) ──────────────────────────────────────────────
+
+describe('field changed by a re-read', () => {
+  const NODE_ID = '05.01.01.01.03.00';
+
+  afterEach(() => capturedChangesStore.clear());
+
+  it('shows the amber marker and the from -> to message, with no Revert button', () => {
+    capturedChangesStore.recordStaged(NODE_ID, [{ space: 253, address: 0, oldValue: '5' }]);
+    mockLayers = [{ type: 'baseline', value: { type: 'int', value: 9 } }];
+    mockVisible = { type: 'int', value: 9 };
+    const leaf = makeLeaf({ value: { type: 'int', value: 9 } });
+    render(TreeLeafRow, { props: { leaf, nodeId: NODE_ID } });
+    const msg = screen.getByRole('status');
+    expect(msg).toHaveTextContent('Read from node: 5 → 9');
+    expect(msg).toHaveAttribute('title', 'Changed on the node. Save keeps it; Discard restores 5.');
+    expect(screen.getByRole('listitem')).toHaveClass('dirty');
+    expect(screen.queryByRole('button', { name: /revert/i })).toBeNull();
+  });
+
+  it('shows nothing for a field the re-read did not change', () => {
+    mockLayers = [{ type: 'baseline', value: { type: 'int', value: 9 } }];
+    const leaf = makeLeaf({ value: { type: 'int', value: 9 } });
+    render(TreeLeafRow, { props: { leaf, nodeId: NODE_ID } });
+    expect(screen.queryByText(/Read from node/)).toBeNull();
+    expect(screen.getByRole('listitem')).not.toHaveClass('dirty');
   });
 });
 

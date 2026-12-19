@@ -2004,6 +2004,32 @@ pub(crate) fn apply_profile_metadata_to_tree(
     report
 }
 
+/// Profile inputs for annotating a freshly read tree, resolved before taking
+/// the layout write lock (`load_profile` may touch disk). `None` when the node
+/// has no usable identification or no profile.
+pub(crate) async fn load_profile_inputs(
+    cdi: &lcc_rs::cdi::Cdi,
+    node_id: &str,
+    app_handle: &tauri::AppHandle,
+    state: &crate::state::AppState,
+) -> Option<(
+    crate::profile::StructureProfile,
+    std::collections::BTreeMap<String, String>,
+    Option<crate::profile::SharedDaughterboardLibrary>,
+)> {
+    let identity = cdi.identification.as_ref()?;
+    let manufacturer = identity.manufacturer.as_deref().unwrap_or("");
+    let model = identity.model.as_deref().unwrap_or("");
+    if manufacturer.is_empty() && model.is_empty() {
+        return None;
+    }
+    let profile =
+        crate::profile::load_profile(manufacturer, model, cdi, app_handle, &state.profiles).await?;
+    let selections = active_node_mode_selections(state, node_id).await;
+    let shared = crate::profile::load_shared_daughterboards(app_handle).await;
+    Some((profile, selections, shared))
+}
+
 /// Read the active layout's saved Configuration Mode selections for one node.
 ///
 /// Returns an empty map when there is no active layout, the layout has no
@@ -2680,28 +2706,7 @@ pub async fn read_all_config_values(
         let node_key_parsed = crate::node_key::NodeKey::from_node_id(parsed_node_id);
         // Profile inputs are resolved before taking the layout write lock
         // (get_node_tree does the same; load_profile may touch disk).
-        let loaded_profile = match &cdi.identification {
-            Some(identity) => {
-                let manufacturer = identity.manufacturer.as_deref().unwrap_or("");
-                let model = identity.model.as_deref().unwrap_or("");
-                if manufacturer.is_empty() && model.is_empty() {
-                    None
-                } else {
-                    crate::profile::load_profile(
-                        manufacturer, model, &cdi, &app_handle, &state.profiles,
-                    ).await
-                }
-            }
-            None => None,
-        };
-        let profile_inputs = match loaded_profile {
-            Some(profile) => {
-                let selections = active_node_mode_selections(&state, &node_id).await;
-                let shared = crate::profile::load_shared_daughterboards(&app_handle).await;
-                Some((profile, selections, shared))
-            }
-            None => None,
-        };
+        let profile_inputs = load_profile_inputs(&cdi, &node_id, &app_handle, &state).await;
 
         let mut layout_guard = state.layout_state.write().await;
         if let Some(ls) = layout_guard.as_mut() {

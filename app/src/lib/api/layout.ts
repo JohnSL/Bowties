@@ -188,6 +188,14 @@ export async function clearLayoutDrafts(): Promise<void> {
 }
 
 /**
+ * Spec 022 S4: drop every unsaved captured re-read change in the backend
+ * (emits `node-tree-updated` per dropped node).
+ */
+export async function discardCapturedChanges(): Promise<void> {
+  await invoke('discard_captured_changes');
+}
+
+/**
  * Three-phase save: layout first, then bus writes (if connected) for exactly
  * `recordedChangeIds` (the Pending Change rows this Save recorded), then reconcile.
  */

@@ -44,7 +44,7 @@ describe('migration persistence reaches Railroad / Save / close consumers', () =
       if (command === 'list_channels') return blocks;
       if (command === 'list_behavior_templates') return [{ templateId: 'panel', displayName: 'Panel', slots: [], mapping: [] }];
       if (command === 'list_pending_changes') return [];
-      if (command === 'clear_layout_drafts') return;
+      if (command === 'clear_layout_drafts' || command === 'discard_captured_changes') return;
       if (command === 'build_bowtie_catalog_command') return { bowties: [], built_at: '', source_node_count: 0, total_slots_scanned: 0 };
       if (command === 'open_layout_directory') return {
         layoutId: 'legacy', capturedAt: 't', layout: { schemaVersion: '1.0', bowties: {}, roleClassifications: {} },

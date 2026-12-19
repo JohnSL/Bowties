@@ -254,11 +254,14 @@ pub async fn list_pending_changes(
     state: tauri::State<'_, AppState>,
 ) -> Result<Vec<PendingChangeRow>, String> {
     let layout_guard = state.layout_state.read().await;
-    let changes = layout_guard
-        .as_ref()
-        .map(|layout| layout.pending_changes())
-        .unwrap_or(&[]);
-    let rows = changes
+    Ok(pending_change_rows(layout_guard.as_ref()))
+}
+
+/// The Sync Panel's rows: the saved Pending Changes with any captured
+/// re-read dispositions overlaid (Conflict / AlreadyApplied).
+fn pending_change_rows(layout: Option<&bowties_core::layout::state::LayoutState>) -> Vec<PendingChangeRow> {
+    let changes = layout.map(|layout| layout.effective_pending_changes()).unwrap_or_default();
+    changes
         .iter()
         .map(|c| PendingChangeRow {
             change_id: c.change_id.clone(),
@@ -273,9 +276,7 @@ pub async fn list_pending_changes(
             updated_at: c.updated_at.clone(),
             origin: c.origin.clone(),
         })
-        .collect();
-
-    Ok(rows)
+        .collect()
 }
 
 #[tauri::command]
@@ -354,7 +355,19 @@ pub async fn build_sync_session(
 
 #[cfg(test)]
 mod tests {
-    use super::fold_leaf_and_baseline_updates;
+    use super::{fold_leaf_and_baseline_updates, pending_change_rows};
+
+    #[test]
+    fn sync_panel_rows_carry_the_captured_dispositions() {
+        use bowties_core::layout::pending_changes::PendingChangeStatus;
+        let (ls, _) = crate::commands::test_support::state_with_unsaved_reread();
+        let rows = pending_change_rows(Some(&ls));
+        assert_eq!(rows[0].status, PendingChangeStatus::AlreadyApplied);
+        assert_eq!(rows[1].status, PendingChangeStatus::Conflict);
+        assert_eq!(rows[1].error.as_deref(), Some("changed on the node to 7"));
+        assert!(pending_change_rows(None).is_empty());
+    }
+
     use bowties_core::sync::changes::remove_changes_by_id;
     use bowties_core::sync::field_meta::{find_field_meta_in_cdi, find_snapshot_field_label};
     use crate::layout::node_snapshot::{NodeSnapshot, SnapshotLeafValue};

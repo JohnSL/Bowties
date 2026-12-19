@@ -56,6 +56,7 @@ const { channelsStore } = await import('$lib/stores/channels.svelte');
 const { connectorSelectionsStore } = await import(
   '$lib/stores/connectorSelections.svelte'
 );
+const { capturedChangesStore } = await import('$lib/stores/capturedChanges.svelte');
 const { nodeRoster } = await import('$lib/stores/nodeRoster.svelte');
 const { effectiveNodeStore } = await import('./effectiveNodeStore.svelte');
 
@@ -155,6 +156,7 @@ type BucketName =
   | 'channels'
   | 'facilities'
   | 'connectorSelections'
+  | 'capturedChanges'
   | 'pendingDrafts'
   | 'revertedPendingChanges'
   | 'layoutStruct'
@@ -170,6 +172,7 @@ const ALL_BUCKETS: readonly BucketName[] = [
   'channels',
   'facilities',
   'connectorSelections',
+  'capturedChanges',
   'pendingDrafts',
   'revertedPendingChanges',
   'layoutStruct',
@@ -207,6 +210,7 @@ beforeEach(async () => {
   facilitiesStore.reset();
   channelsStore.reset();
   connectorSelectionsStore.reset();
+  capturedChangesStore.clear();
   // nodeRoster clears persisted removals as part of its general reset path.
   nodeRoster.clearPersistedRemovals();
 });
@@ -322,6 +326,17 @@ describe('dirty aggregate — connector selections', () => {
     expectOnlyBuckets(effectiveNodeStore.dirtyBreakdown, {
       connectorSelections: 1,
     });
+  });
+});
+
+describe('dirty aggregate — captured re-read changes', () => {
+  it('flips isDirty and surfaces a capturedChanges bucket count', () => {
+    capturedChangesStore.recordStaged(LIVE_A, Array.from({ length: 3 }, () => ({ space: null, address: null })));
+
+    expect(effectiveNodeStore.isDirty).toBe(true);
+    expectOnlyBuckets(effectiveNodeStore.dirtyBreakdown, { capturedChanges: 3 });
+    expect(effectiveNodeStore.hasUnsavedRereadChanges(LIVE_A_DOTTED)).toBe(true);
+    expect(effectiveNodeStore.hasUnsavedRereadChanges('020157000002')).toBe(false);
   });
 });
 

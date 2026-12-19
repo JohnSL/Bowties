@@ -144,3 +144,7 @@
   * Since Spec 022 S1, `NodeEntry` rows are `role="treeitem"` (with `aria-expanded` and `aria-selected`), but their container is `<nav aria-label="Discovered nodes">` in `ConfigSidebar.svelte`, the segment lists use `role="list"`, and `SegmentEntry` rows are not treeitems. Screen readers therefore see treeitems with no tree.
   * Approach: keep the nav landmark and put `role="tree"` on an inner list. Make each node's segment list a `role="group"`, make the segment rows treeitems with `aria-level`, and move focus with Up/Down across nodes and segments. Left and Right already collapse and expand node rows.
   * Prerequisite: none.
+* Save toolbar: give non-configuration edits a count
+  * The Save toolbar hint shows "N configuration changes" for configuration values (drafts, offline Pending Change drafts and, since Spec 022 S4, changes read from the node). Every other kind of unsaved edit (facilities, channels, connector selections, bowtie names, layout structure) falls back to a bare "Unsaved changes" with no count, or "+ other edits" (`saveControlsPresenter.ts`, `pendingHintText`).
+  * Approach: name and count each kind in the hint (for example "2 facility edits"), from the existing `dirtyBreakdown` buckets, keeping the presenter the single owner of the wording. Match the unsaved-changes dialog's per-bucket lines.
+  * Prerequisite: none.

@@ -13,6 +13,8 @@ export async function discardLayoutEdits(): Promise<void> {
   layoutEditParticipants.channels.discard();
   layoutEditParticipants.facilities.discard();
   layoutEditParticipants.layout.discard();
+  // Async: asks the backend to drop unsaved re-read captures (Spec 022 S4).
+  await layoutEditParticipants.capturedChanges.discard();
   connectorSelectionsStore.hydrateFromLayout(layoutStore.layout);
   await clearLayoutDrafts();
 }

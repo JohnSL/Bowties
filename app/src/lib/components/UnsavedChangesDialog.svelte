@@ -43,8 +43,10 @@
 
   function formatBreakdown(b: DirtyBreakdown): string[] {
     const out: string[] = [];
-    if (b.configChanges > 0) {
-      out.push(`${b.configChanges} configuration ${plural(b.configChanges, 'change')}`);
+    // Changes read from nodes are configuration values not yet saved.
+    const configCount = b.configChanges + b.capturedChanges;
+    if (configCount > 0) {
+      out.push(`${configCount} configuration ${plural(configCount, 'change')}`);
     }
     // Other (layout) edits are listed without numbers.
     if (b.metadata > 0) out.push('Bowtie names');

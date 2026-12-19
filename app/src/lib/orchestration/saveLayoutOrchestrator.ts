@@ -20,6 +20,7 @@ import type { LayoutFile, LayoutEditDelta } from '$lib/types/bowtie';
 import type { SaveLayoutResult, SaveWithBusWriteResult, SaveWriteCounts, OfflineNodeSnapshot } from '$lib/api/layout';
 import type { ActiveLayoutContext } from '$lib/stores/layout.svelte';
 import { normalizeLayoutTitle } from '$lib/utils/layoutPath';
+import { capturedChangesStore } from '$lib/stores/capturedChanges.svelte';
 import { facilitiesStore } from '$lib/stores/facilities.svelte';
 import { layoutNodeSnapshotsStore } from '$lib/stores/layoutNodeSnapshots.svelte';
 
@@ -225,6 +226,7 @@ export async function saveLayoutOrchestrated({
   // 5. Clear pending state
   clearMetadata();
   markClean();
+  capturedChangesStore.clear();
   facilitiesStore.acknowledgeMigration();
 
   // 5b. The backend committed the written values to its trees. Reload those

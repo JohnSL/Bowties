@@ -17,6 +17,8 @@ pub mod placeholders;
 pub mod reread;
 pub mod startup;
 pub mod sync_panel;
+#[cfg(test)]
+pub(crate) mod test_support;
 
 // Re-export all commands for easy registration
 pub use discovery::*;

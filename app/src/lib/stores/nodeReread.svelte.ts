@@ -14,9 +14,19 @@
 import type { RereadFailure } from '$lib/api/reread';
 import { toCanonicalNodeKey, type NodeKeyInput } from '$lib/utils/nodeKey';
 
+/** One field the node changed, as the overview lists it. */
+export interface NodeRereadChange {
+  path: string;
+  elementPath: string[];
+  oldValue: string | null;
+  newValue: string | null;
+  /** Tree leaf path for card focus; empty when the leaf no longer exists. */
+  treePath: string[];
+}
+
 export type NodeRereadResult =
   | { kind: 'noChanges'; valuesRead: number }
-  | { kind: 'changed'; count: number; valuesRead: number };
+  | { kind: 'changed'; count: number; valuesRead: number; changes: NodeRereadChange[] };
 
 export interface NodeRereadSession {
   status: 'reading' | 'succeeded' | 'failed' | 'cancelled';
@@ -77,6 +87,13 @@ class NodeRereadStore {
     if (!current || current.readId !== readId || current.status !== 'succeeded') return;
     const { flashUntil: _ended, ...rest } = current;
     this.#set(key, rest);
+  }
+
+  /** Forget the "changed" summaries once their captured changes are no longer pending (Discard). */
+  clearChangedResults(): void {
+    this._sessions = Object.fromEntries(
+      Object.entries(this._sessions).filter(([, s]) => s.result?.kind !== 'changed'),
+    );
   }
 
   resetForNewLayout(): void {

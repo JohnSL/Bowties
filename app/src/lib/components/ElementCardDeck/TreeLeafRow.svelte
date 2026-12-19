@@ -3,7 +3,7 @@
     pendingChangesView,
     pendingFindPersistedConfigChange,
     pendingRevertToBaseline,
-    configChangeLayers,
+    fieldChangeLayers,
     configRevert,
     configVisibleValue,
     layoutSession,
@@ -113,13 +113,20 @@
 
   // ── Derived values ─────────────────────────────────────────────────────────
 
-  /** Change layers from the changes store. */
-  let layers = $derived(editKey ? configChangeLayers(editKey) : []);
+  /** Change layers: draft, offline pending, baseline, then the saved value below a re-read change. */
+  let layers = $derived(editKey ? fieldChangeLayers(editKey, leaf) : []);
   let topLayer = $derived(layers[0] ?? null);
   let isDirty = $derived(topLayer?.type === 'draft');
   let hasPendingApply = $derived(layers.some(l => l.type === 'offlinePending'));
   let suppressTransientIndicators = $derived($layoutOpenInProgress);
-  let isDirtyVisible = $derived(isDirty && !suppressTransientIndicators);
+  /** Value the layout last saved, present only when a re-read changed this field. */
+  let savedLayer = $derived(layers.find(l => l.type === 'saved') ?? null);
+  let readFromNodeLayers = $derived(
+    !isDirty && savedLayer && !suppressTransientIndicators
+      ? { saved: savedLayer, read: layers.find(l => l.type === 'baseline') ?? null }
+      : null,
+  );
+  let isDirtyVisible = $derived((isDirty || savedLayer !== null) && !suppressTransientIndicators);
 
   /** True when an editable event ID field's effective value is a leading-zero placeholder
    * (per LCC S-9.7.0.3 §5.2 — reserved range, never a valid routable event ID).
@@ -690,6 +697,16 @@
         aria-label="Revert to baseline"
         disabled={pendingChangesView.isBusy}
       >↩ Revert</button>
+    {/if}
+
+    {#if readFromNodeLayers?.read}
+      <span
+        class="pending-change-msg"
+        role="status"
+        title={`Changed on the node. Save keeps it; Discard restores ${formatValue(readFromNodeLayers.saved.value)}.`}
+      >
+        Read from node: {formatValue(readFromNodeLayers.saved.value)} &rarr; {formatValue(readFromNodeLayers.read.value)}
+      </span>
     {/if}
 
     {#if !suppressTransientIndicators && hasPendingApplyVisible && !isDirty}

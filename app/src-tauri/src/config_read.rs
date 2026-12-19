@@ -107,6 +107,25 @@ pub fn classify_outcome(flags: &ReadFlags) -> ReadOutcome {
     ReadOutcome::Complete
 }
 
+/// Build a node tree from raw read values and apply the full profile metadata
+/// (roles, connector profile, unknown variants) exactly as `get_node_tree`
+/// does, so a tree installed from it is already `profile_applied`. Shared by
+/// the first read and the re-read.
+pub fn build_annotated_tree(
+    node_id: &str,
+    cdi: &Cdi,
+    raw: &std::collections::HashMap<(u8, u32), Vec<u8>>,
+    profile_ctx: Option<ProfileContext<'_>>,
+) -> bowties_core::node_tree::NodeConfigTree {
+    let mut tree = bowties_core::node_tree::build_tree_from_values(node_id, cdi, raw);
+    if let Some((profile, selections, shared_daughterboards)) = profile_ctx {
+        crate::commands::cdi::apply_profile_metadata_to_tree(
+            &mut tree, node_id, profile, shared_daughterboards, cdi, selections,
+        );
+    }
+    tree
+}
+
 /// Commit a first read into the layout. Only a `Complete` buffer changes
 /// anything; returns whether a tree was installed.
 pub fn commit_first_read(
@@ -124,12 +143,7 @@ pub fn commit_first_read(
     // Build values-only, then apply the full profile metadata (roles, connector
     // profile, unknown variants) exactly as `get_node_tree` does, so a tree
     // installed here is already `profile_applied` and needs no second pass.
-    let mut tree = bowties_core::node_tree::build_tree_from_values(node_id, cdi, &buffer.raw);
-    if let Some((profile, selections, shared_daughterboards)) = profile_ctx {
-        crate::commands::cdi::apply_profile_metadata_to_tree(
-            &mut tree, node_id, profile, shared_daughterboards, cdi, selections,
-        );
-    }
+    let tree = build_annotated_tree(node_id, cdi, &buffer.raw, profile_ctx);
     ls.install_read_tree(key, tree, read_at);
     true
 }

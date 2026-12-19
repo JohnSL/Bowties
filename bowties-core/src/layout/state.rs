@@ -20,7 +20,9 @@ use crate::layout::facilities::FacilitiesDocument;
 use crate::layout::io::LayoutDirectoryReadData;
 use crate::layout::manifest::LayoutManifest;
 use crate::layout::node_snapshot::NodeSnapshot;
-use crate::layout::pending_changes::PendingChange;
+use crate::layout::pending_changes::{
+    DispositionStatus, PendingChange, PendingChangeDisposition, PendingChangeStatus,
+};
 use crate::layout::types::LayoutFile;
 use crate::node_key::NodeKey;
 use crate::node_tree::{ConfigNode, LeafNode, NodeConfigTree};
@@ -52,6 +54,10 @@ pub struct CapturedNode {
     pub tree: Option<NodeConfigTree>,
     /// RFC 3339 time the node's configuration was last read from the bus.
     pub captured_at: Option<String>,
+    /// Unsaved classifications of the node's waiting Pending Change rows from
+    /// a re-read (Spec 022). Overlaid on the saved rows by
+    /// [`LayoutState::effective_pending_changes`]; persisted only by Save.
+    pub dispositions: Vec<PendingChangeDisposition>,
 }
 
 /// Frontend-side draft edits mirrored into the backend so backend
@@ -296,6 +302,65 @@ impl LayoutState {
         let captured = self.captured.entry(*key).or_default();
         captured.tree = Some(tree);
         captured.captured_at = Some(read_at.to_string());
+        captured.dispositions.clear();
+    }
+
+    /// Install a re-read: [`Self::install_read_tree`] plus the Pending Change
+    /// `dispositions` the read produced (ADR-0015 captured layer). Saved rows
+    /// are untouched until Save calls [`Self::commit_dispositions`].
+    pub fn install_reread(
+        &mut self,
+        key: &NodeKey,
+        tree: NodeConfigTree,
+        read_at: &str,
+        dispositions: Vec<PendingChangeDisposition>,
+    ) {
+        self.install_read_tree(key, tree, read_at);
+        if let Some(captured) = self.captured.get_mut(key) {
+            captured.dispositions = dispositions;
+        }
+    }
+
+    /// Saved Pending Change rows with captured dispositions overlaid: a
+    /// Conflict row takes status Conflict and the reason as its error, an
+    /// AlreadyApplied row takes status AlreadyApplied. Saved rows are not
+    /// mutated.
+    pub fn effective_pending_changes(&self) -> Vec<PendingChange> {
+        let mut rows = self.pending_changes.clone();
+        for captured in self.captured.values() {
+            for d in &captured.dispositions {
+                if let Some(row) = rows.iter_mut().find(|r| r.change_id == d.change_id) {
+                    match d.status {
+                        DispositionStatus::Conflict => {
+                            row.status = PendingChangeStatus::Conflict;
+                            row.error = d.reason.clone();
+                        }
+                        DispositionStatus::AlreadyApplied => {
+                            row.status = PendingChangeStatus::AlreadyApplied;
+                        }
+                    }
+                }
+            }
+        }
+        rows
+    }
+
+    /// The rows Save persists: effective rows minus AlreadyApplied ones.
+    pub fn pending_changes_to_save(&self) -> Vec<PendingChange> {
+        self.effective_pending_changes()
+            .into_iter()
+            .filter(|r| r.status != PendingChangeStatus::AlreadyApplied)
+            .collect()
+    }
+
+    /// Fold captured dispositions into the saved rows after Save: the saved
+    /// rows become [`Self::pending_changes_to_save`] and every disposition is
+    /// cleared. Call alongside [`Self::commit_saved_nodes`].
+    pub fn commit_dispositions(&mut self) {
+        self.pending_changes = self.pending_changes_to_save();
+        for captured in self.captured.values_mut() {
+            captured.dispositions.clear();
+        }
     }
 
     /// Record a newer read time on an existing captured tree, so a later save
@@ -309,11 +374,15 @@ impl LayoutState {
         }
     }
 
-    /// True when the node has a saved tree and a captured tree whose leaf
-    /// values differ from it, matched by space and address. Annotations and
+    /// True when the node has captured dispositions, or has a saved tree and a
+    /// captured tree whose leaf values differ from it, matched by space and
+    /// address. Annotations and
     /// other metadata are ignored. A node with no saved tree has nothing to
     /// differ from, so a first read is never an unsaved change.
     pub fn has_unsaved_capture(&self, key: &NodeKey) -> bool {
+        if self.captured.get(key).is_some_and(|c| !c.dispositions.is_empty()) {
+            return true;
+        }
         let saved = self.saved.get(key).and_then(|s| s.tree.as_ref());
         let captured = self.captured.get(key).and_then(|c| c.tree.as_ref());
         match (saved, captured) {
@@ -363,19 +432,21 @@ impl LayoutState {
     /// Drop captured trees (and their read times) that differ from the saved
     /// values, so those nodes fall back to what is saved. Nodes with no saved
     /// entry and captures equal to the saved values are untouched.
-    pub fn discard_unsaved_captures(&mut self) {
+    pub fn discard_unsaved_captures(&mut self) -> Vec<NodeKey> {
         let unsaved: Vec<NodeKey> = self
             .captured
             .keys()
             .filter(|k| self.has_unsaved_capture(k))
             .copied()
             .collect();
-        for key in unsaved {
-            if let Some(captured) = self.captured.get_mut(&key) {
+        for key in &unsaved {
+            if let Some(captured) = self.captured.get_mut(key) {
                 captured.tree = None;
                 captured.captured_at = None;
+                captured.dispositions.clear();
             }
         }
+        unsaved
     }
 
     /// Set the saved snapshot's `captured_at` for `key`, leaving trees, the
@@ -1256,6 +1327,85 @@ mod tests {
         ]);
         state.sync_config_drafts(vec![cfg_draft("020157100997", 9)]);
         assert_eq!(effective_int(&state, CFG_NODE), Some(1));
+    }
+
+    // ── Captured dispositions (Spec 022 S4) ───────────────────────────────
+
+    fn disposition_state() -> (LayoutState, NodeKey) {
+        use crate::layout::pending_changes::{DispositionStatus, PendingChangeDisposition, PendingChangeStatus};
+        let key = NodeKey::parse(CFG_NODE).unwrap();
+        let mut state = cfg_state(1);
+        let a = offline_cfg(CFG_NODE, "5", PendingChangeStatus::Pending);
+        let b = offline_cfg(CFG_NODE, "6", PendingChangeStatus::Pending);
+        let untouched = offline_cfg("020157100997", "7", PendingChangeStatus::Pending);
+        state.set_pending_changes(vec![a.clone(), b.clone(), untouched]);
+        state.install_reread(
+            &key,
+            int_leaf_tree(1),
+            "2026-12-16T00:00:00Z",
+            vec![
+                PendingChangeDisposition {
+                    change_id: a.change_id,
+                    status: DispositionStatus::AlreadyApplied,
+                    reason: None,
+                },
+                PendingChangeDisposition {
+                    change_id: b.change_id,
+                    status: DispositionStatus::Conflict,
+                    reason: Some("changed on the node to 9".to_string()),
+                },
+            ],
+        );
+        (state, key)
+    }
+
+    #[test]
+    fn dispositions_overlay_effective_rows_and_count_as_unsaved_capture() {
+        use crate::layout::pending_changes::PendingChangeStatus;
+        let (state, key) = disposition_state();
+        // Tree values equal the saved tree, yet the capture is unsaved.
+        assert!(state.has_unsaved_capture(&key));
+        let rows = state.effective_pending_changes();
+        assert_eq!(rows[0].status, PendingChangeStatus::AlreadyApplied);
+        assert_eq!(rows[1].status, PendingChangeStatus::Conflict);
+        assert_eq!(rows[1].error.as_deref(), Some("changed on the node to 9"));
+        assert_eq!(rows[2].status, PendingChangeStatus::Pending);
+        // Saved rows are untouched.
+        assert!(state.pending_changes().iter().all(|r| r.status == PendingChangeStatus::Pending));
+        // Save persists everything except AlreadyApplied rows.
+        let to_save = state.pending_changes_to_save();
+        assert_eq!(to_save.len(), 2);
+        assert!(to_save.iter().all(|r| r.status != PendingChangeStatus::AlreadyApplied));
+    }
+
+    #[test]
+    fn confirmed_write_keeps_dispositions() {
+        let (mut state, key) = disposition_state();
+        state.apply_confirmed_write(&key, CFG_SPACE, CFG_ADDR, ConfigValue::Int { value: 3 }, None);
+        assert_eq!(state.captured_node(&key).unwrap().dispositions.len(), 2);
+    }
+
+    #[test]
+    fn discard_drops_dispositions_so_effective_rows_equal_saved_rows() {
+        let (mut state, key) = disposition_state();
+        state.discard_unsaved_captures();
+        assert!(!state.has_unsaved_capture(&key));
+        let saved: Vec<_> = state.pending_changes().iter().map(|r| (r.change_id.clone(), r.status.clone(), r.error.clone())).collect();
+        let effective: Vec<_> = state.effective_pending_changes().iter().map(|r| (r.change_id.clone(), r.status.clone(), r.error.clone())).collect();
+        assert_eq!(saved, effective);
+    }
+
+    #[test]
+    fn commit_dispositions_folds_into_saved_rows_and_clears_them() {
+        use crate::layout::pending_changes::PendingChangeStatus;
+        let (mut state, key) = disposition_state();
+        state.commit_dispositions();
+        assert!(state.captured_node(&key).unwrap().dispositions.is_empty());
+        let rows = state.pending_changes();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].status, PendingChangeStatus::Conflict);
+        assert_eq!(rows[0].error.as_deref(), Some("changed on the node to 9"));
+        assert_eq!(state.effective_pending_changes().len(), 2);
     }
 
     #[test]

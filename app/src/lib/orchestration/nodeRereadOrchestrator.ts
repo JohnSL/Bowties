@@ -9,6 +9,7 @@
  * this module only reports the outcome to the store.
  */
 
+import { offsetHexToAddress } from '$lib/utils/editKey';
 import {
   rereadNodeConfig,
   listenRereadProgress,
@@ -17,6 +18,7 @@ import {
 } from '$lib/api/reread';
 import { cancelConfigReading } from '$lib/api/cdi';
 import { nodeRereadStore } from '$lib/stores/nodeReread.svelte';
+import { capturedChangesStore } from '$lib/stores/capturedChanges.svelte';
 import { layoutNodeSnapshotsStore } from '$lib/stores/layoutNodeSnapshots.svelte';
 import { toCanonicalNodeKey, type NodeKeyInput } from '$lib/utils/nodeKey';
 
@@ -93,7 +95,17 @@ export class NodeRereadOrchestrator {
         return;
       case 'complete': {
         if (result.outcome.hasLayoutChanges) {
-          nodeRereadStore.succeed(key, readId, { kind: 'changed', count: result.outcome.changes.length, valuesRead: result.outcome.valuesRead }, this.#flashDeadline());
+          const changes = result.outcome.changes.map(({ path, elementPath, oldValue, newValue, treePath }) => ({
+            path, elementPath, oldValue, newValue, treePath,
+          }));
+          if (result.staged) {
+            capturedChangesStore.recordStaged(key, result.outcome.changes.map(({ space, offset, oldValue }) => ({
+              space,
+              address: offset === null ? null : offsetHexToAddress(offset),
+              oldValue,
+            })));
+          }
+          nodeRereadStore.succeed(key, readId, { kind: 'changed', count: changes.length, valuesRead: result.outcome.valuesRead, changes }, this.#flashDeadline());
         } else {
           if (result.nodeSnapshot) layoutNodeSnapshotsStore.replaceOne(result.nodeSnapshot);
           nodeRereadStore.succeed(key, readId, { kind: 'noChanges', valuesRead: result.outcome.valuesRead }, this.#flashDeadline());

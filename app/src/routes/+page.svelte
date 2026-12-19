@@ -871,6 +871,9 @@ import { layoutNodeSnapshotsStore } from '$lib/stores/layoutNodeSnapshots.svelte
     if (nodeRoster.isOffline(overviewNodeId)) return 'Node is offline';
     if (nodeRereadStore.isReading(overviewNodeId)) return 'A re-read is already in progress';
     if (configAcquisition.readingRemaining) return 'Configuration is being read for the first time';
+    if (effectiveNodeStore.hasUnsavedRereadChanges(overviewNodeId)) {
+      return 'Save or discard the changes read from this node first';
+    }
     return null;
   });
 

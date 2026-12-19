@@ -64,7 +64,11 @@ export function deriveSaveControlsViewState(args: {
       .map((row) => row.nodeId as string),
   ).size;
 
-  const hasConfigEdits = breakdown.configChanges > 0;
+  // Changes read from a node are configuration values not yet saved to the
+  // layout, so they count with configuration changes (Spec 022 S4 A1). The
+  // separate `capturedChanges` bucket stays in the breakdown for Discard routing.
+  const configChangeCount = breakdown.configChanges + breakdown.capturedChanges;
+  const hasConfigEdits = configChangeCount > 0;
   const hasMetadataEdits = breakdown.metadata > 0;
   const metadataEditCount = breakdown.metadata;
   const hasUnsavedNewNodes = breakdown.unsavedNewNodes > 0;
@@ -80,7 +84,6 @@ export function deriveSaveControlsViewState(args: {
   const layoutOnlyEditCount = hasLayoutOnlyEdits
     ? (hasUnsavedNewNodes ? breakdown.unsavedNewNodes : 1)
     : 0;
-  const configChangeCount = breakdown.configChanges;
   const hasOfflineEdits = layoutIsOfflineMode && hasConfigEdits;
   const hasConnectorOrChannelEdits =
     breakdown.connectorSelections > 0 || breakdown.channels > 0;

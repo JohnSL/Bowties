@@ -13,10 +13,10 @@
 
 <script lang="ts">
   import type { EventSlotEntry } from '$lib/api/tauri';
-  import { configFocusStore } from '$lib/stores/configFocus.svelte';
   import { resolveNodeParts } from '$lib/layout';
   import type { NodeDisplayParts } from '$lib/utils/nodeDisplayName';
   import NodeLabel from '$lib/components/NodeLabel.svelte';
+  import ElementLink from '$lib/components/ElementLink.svelte';
 
   interface Props {
     entry: EventSlotEntry;
@@ -55,12 +55,7 @@
       {#if isNodeOffline}<span class="offline-indicator" title="Node offline" aria-label="offline">⚠</span>{/if}
     </span>
     <span class="element-label">
-      <button
-        class="element-label-link"
-        onclick={() => configFocusStore.focusConfigField(entry.node_key, entry.element_path)}
-        title="Go to this field in the configuration"
-        aria-label="Go to {entry.element_label ?? 'field'} in configuration"
-      >{entry.element_label ?? ''}</button>
+      <ElementLink nodeKey={entry.node_key} elementPath={entry.element_path} label={entry.element_label ?? ''} />
       {#if isNew}<span class="new-badge" aria-label="New entry">● new</span>{/if}
     </span>
   </div>
@@ -103,23 +98,6 @@
     font-size: 0.78rem;
     color: #242424;
     word-break: break-word;
-  }
-
-  .element-label-link {
-    background: none;
-    border: none;
-    padding: 0;
-    font-size: 0.78rem;
-    color: #0078d4;
-    cursor: pointer;
-    text-decoration: underline;
-    text-underline-offset: 2px;
-    text-align: left;
-    word-break: break-word;
-  }
-
-  .element-label-link:hover {
-    color: #005a9e;
   }
 
   .new-badge {

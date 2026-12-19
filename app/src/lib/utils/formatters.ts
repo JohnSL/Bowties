@@ -5,7 +5,7 @@
  */
 
 import type { ConfigValue } from '$lib/api/types';
-import type { TreeConfigValue, TreeMapEntry } from '$lib/types/nodeTree';
+import type { LeafType, TreeConfigValue, TreeMapEntry } from '$lib/types/nodeTree';
 import { formatEventIdHex } from '$lib/utils/serialize';
 
 /**
@@ -150,4 +150,39 @@ export function formatTreeConfigValue(
     case 'float':
       return value.value.toFixed(2);
   }
+}
+
+/**
+ * Format a value string as the backend sends it for a re-read change
+ * (`ConfigValue::to_snapshot_string`: decimal int, plain string, hex event id,
+ * decimal float) for display, using the leaf's type and option list.
+ * Empty or missing values show as a dash; an unparseable number falls back to
+ * the raw text.
+ */
+export function formatSnapshotValue(
+  raw: string | null,
+  elementType: LeafType,
+  mapEntries?: TreeMapEntry[] | null,
+): string {
+  if (raw === null || raw === '') return '—';
+  let value: TreeConfigValue | null = null;
+  switch (elementType) {
+    case 'int': {
+      const n = Number(raw);
+      if (Number.isInteger(n)) value = { type: 'int', value: n };
+      break;
+    }
+    case 'float': {
+      const n = Number(raw);
+      if (Number.isFinite(n)) value = { type: 'float', value: n };
+      break;
+    }
+    case 'string':
+      value = { type: 'string', value: raw };
+      break;
+    case 'eventId':
+      value = { type: 'eventId', bytes: [], hex: raw };
+      break;
+  }
+  return value ? formatTreeConfigValue(value, mapEntries) : raw;
 }

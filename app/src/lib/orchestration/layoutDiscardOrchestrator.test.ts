@@ -87,9 +87,11 @@ it('Discard awaits pending revert, executes each restore phase in order, and awa
   let releaseClear!: () => void;
   const clearGate = new Promise<void>((resolve) => { releaseClear = resolve; });
   invoke.mockReset();
-  invoke.mockImplementation((command: string) => {
+  const clearIpc = vi.fn(() => clearGate);
+  invoke.mockImplementation(async (command: string) => {
+    if (command === 'discard_captured_changes') return undefined;
     if (command !== 'clear_layout_drafts') throw new Error(`Unexpected IPC ${command}`);
-    return clearGate;
+    return clearIpc();
   });
 
   // Pass-through observers preserve the real store operations and their ordering.
@@ -101,8 +103,9 @@ it('Discard awaits pending revert, executes each restore phase in order, and awa
     ['channels', vi.spyOn(layoutEditParticipants.channels, 'discard')],
     ['facilities', vi.spyOn(layoutEditParticipants.facilities, 'discard')],
     ['layout', vi.spyOn(layoutEditParticipants.layout, 'discard')],
+    ['captured', vi.spyOn(layoutEditParticipants.capturedChanges, 'discard')],
     ['hydrate', vi.spyOn(connectorSelectionsStore, 'hydrateFromLayout')],
-    ['clear', invoke],
+    ['clear', clearIpc],
   ] as const;
   let completed = false;
   let completion: Promise<void> | undefined;
@@ -112,15 +115,17 @@ it('Discard awaits pending revert, executes each restore phase in order, and awa
     expect(phases[0][1]).toHaveBeenCalledOnce();
     // The real pending revert returns a promise; no later phase may run synchronously.
     for (const [, observer] of phases.slice(1)) expect(observer).not.toHaveBeenCalled();
-    await Promise.resolve();
+    // The captured-changes discard is async; let its promise chain settle.
+    for (let i = 0; i < 10; i++) await Promise.resolve();
 
     for (const [, observer] of phases) expect(observer).toHaveBeenCalledOnce();
     expect(phases.map(([name, observer]) => ({ name, order: observer.mock.invocationCallOrder[0] }))
       .sort((a, b) => a.order - b.order).map(({ name }) => name))
-      .toEqual(['pending', 'config', 'metadata', 'connectors', 'channels', 'facilities', 'layout', 'hydrate', 'clear']);
+      .toEqual(['pending', 'config', 'metadata', 'connectors', 'channels', 'facilities', 'layout', 'captured', 'hydrate', 'clear']);
     expect(layoutStore.layout).not.toBe(draftLayout);
     expect(layoutStore.layout).toEqual(saved);
     expect(connectorSelectionsStore.hydrateFromLayout).toHaveBeenCalledWith(layoutStore.layout);
+    expect(invoke).toHaveBeenCalledWith('discard_captured_changes');
     expect(invoke).toHaveBeenCalledWith('clear_layout_drafts');
     await Promise.resolve();
     expect(completed).toBe(false);

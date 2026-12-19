@@ -86,6 +86,12 @@ Open candidates:
 - **Evidence**: Spec 022 S2 batch 3 and batch 4 reports.
 - **Suggested action**: carry a typed error kind from `PeerSessionHandle::read_memory` to the read stage instead of a string, and give a file-write failure its own reason, when the next change touches these paths.
 
+### Unsaved-capture predicate compares by address; the re-read compares by path (open, 2026-12-16)
+- **Area**: `bowties-core/src/layout/state.rs` `has_unsaved_capture` (space + address via `leaf_values`), `bowties-core/src/reread/mod.rs` `reconcile_reread` (CDI path), and the Pending Change dispositions (space + offset, R7).
+- **Risk**: low while the node's CDI is unchanged, because address and path identify the same field one-to-one. After a firmware/CDI change the two disagree: a moved field reads as a change by address but not by path, and dispositions matched by address can hit the wrong field.
+- **Evidence**: Spec 022 S2 D4 note and the S4 tasking re-cut (2026-12-16).
+- **Suggested action**: Spec 022 S9 (CDI change) aligns the predicate to path, and turns every waiting Pending Change into a conflict when the CDI changed (FR-026a). Path-based write addressing stays in issue #32.
+
 ### SNIP/PIP timeout resend: a deliberate JMRI divergence (resolved 2026-11-20, #28)
 - **Area**: `lcc-rs/src/peer_session.rs` (`handle_deadline`, `issue_snip_request` / `issue_pip_request`, `cached_snip` / `cached_pip`) and `bowties-core/src/node_proxy.rs` (the SNIP/PIP cache-hit gate).
 - **Risk** (resolved): one lost addressed SNIP request poisoned a node for the whole session. Two layers cached Timeout as final, `PeerSession` and `LiveNodeProxy`, so Refresh and any re-query never reached the wire again. With no SNIP data, CDI could not be resolved.

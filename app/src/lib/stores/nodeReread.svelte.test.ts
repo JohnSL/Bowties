@@ -40,12 +40,12 @@ describe('nodeRereadStore', () => {
 
   it('succeed() records the result and flash deadline', () => {
     nodeRereadStore.start(KEY, 'r1');
-    nodeRereadStore.succeed(KEY, 'r1', { kind: 'changed', count: 3, valuesRead: 4 }, 5000);
+    nodeRereadStore.succeed(KEY, 'r1', { kind: 'changed', count: 3, valuesRead: 4, changes: [] }, 5000);
     expect(nodeRereadStore.get(KEY)).toEqual({
       status: 'succeeded',
       percentage: 100,
       readId: 'r1',
-      result: { kind: 'changed', count: 3, valuesRead: 4 },
+      result: { kind: 'changed', count: 3, valuesRead: 4, changes: [] },
       flashUntil: 5000,
     });
     expect(nodeRereadStore.isReading(KEY)).toBe(false);

@@ -36,6 +36,7 @@ import { configChangesStore } from '$lib/stores/configChanges.svelte';
 import { bowtieMetadataStore } from '$lib/stores/bowtieMetadata.svelte';
 import { pendingChangesStore } from '$lib/stores/pendingChanges.svelte';
 import { configSidebarStore } from '$lib/stores/configSidebar';
+import { capturedChangesStore } from '$lib/stores/capturedChanges.svelte';
 import { connectorSelectionsStore } from '$lib/stores/connectorSelections.svelte';
 import { channelsStore } from '$lib/stores/channels.svelte';
 import { facilitiesStore } from '$lib/stores/facilities.svelte';
@@ -80,6 +81,7 @@ export const layoutScopedParticipants: LayoutScopedParticipant[] = [
   configChangesStore,
   layoutStore,
   connectorSelectionsStore,
+  capturedChangesStore,
   channelsStore,
   facilitiesStore,
   facilityCascadeOrchestrator,

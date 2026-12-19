@@ -3,6 +3,7 @@ import type { OfflineNodeSnapshot } from '$lib/api/layout';
 import type { RereadProgressPayload, RereadResult } from '$lib/api/reread';
 import { nodeRereadStore } from '$lib/stores/nodeReread.svelte';
 import { layoutNodeSnapshotsStore } from '$lib/stores/layoutNodeSnapshots.svelte';
+import { capturedChangesStore } from '$lib/stores/capturedChanges.svelte';
 import { NodeRereadOrchestrator, type NodeRereadDeps } from './nodeRereadOrchestrator';
 
 const KEY = '02.01.57.00.00.01';
@@ -35,7 +36,7 @@ function complete(overrides: Record<string, unknown> = {}, outcome: Record<strin
 }
 
 function change(path: string) {
-  return { path, space: 253, offset: '0x0', oldValue: '1', newValue: '2', group: 'unmanaged', hidden: false, elementPath: [path] };
+  return { path, space: 253, offset: '0x0', oldValue: '1', newValue: '2', group: 'unmanaged', hidden: false, elementPath: [path], treePath: ['seg:0', `elem:${path}`] };
 }
 
 interface Harness {
@@ -81,6 +82,7 @@ describe('NodeRereadOrchestrator', () => {
   beforeEach(() => {
     nodeRereadStore.resetForNewLayout();
     layoutNodeSnapshotsStore.clear();
+    capturedChangesStore.clear();
   });
 
   it('startReread opens a reading session and calls the backend with a fresh read id', async () => {
@@ -156,6 +158,30 @@ describe('NodeRereadOrchestrator', () => {
     await h.orch.startReread(KEY);
     expect(nodeRereadStore.get(KEY)).toMatchObject({ status: 'succeeded', result: { kind: 'changed', count: 2, valuesRead: 4 } });
     expect(layoutNodeSnapshotsStore.get(KEY)?.capturedAt).toBe('old');
+  });
+
+  it('staged changes record their fields; a change with no space or offset counts without a marker', async () => {
+    const added = { ...change('c'), space: null, offset: null };
+    const h = harness(complete({ staged: true }, { hasLayoutChanges: true, changes: [{ ...change('a'), offset: '0x00000010' }, added] }));
+    await h.orch.startReread(KEY);
+
+    expect(capturedChangesStore.editCount).toBe(2);
+    expect(capturedChangesStore.hasChangeAt(KEY, 253, 16)).toBe(true);
+    expect(capturedChangesStore.hasChangeAt(KEY, 253, 0)).toBe(false);
+    expect(capturedChangesStore.savedValueAt(KEY, 253, 16)).toEqual({ raw: '1' });
+  });
+
+  it('staged changes are listed in the session result and recorded in the capturedChanges bucket', async () => {
+    const h = harness(complete({ staged: true }, { hasLayoutChanges: true, changes: [change('a'), change('b')] }));
+    await h.orch.startReread(KEY);
+    const result = nodeRereadStore.get(KEY)?.result;
+    expect(result).toMatchObject({ kind: 'changed', count: 2 });
+    expect(result && result.kind === 'changed' ? result.changes : []).toEqual([
+      { path: 'a', elementPath: ['a'], oldValue: '1', newValue: '2', treePath: ['seg:0', 'elem:a'] },
+      { path: 'b', elementPath: ['b'], oldValue: '1', newValue: '2', treePath: ['seg:0', 'elem:b'] },
+    ]);
+    expect(capturedChangesStore.hasChangesFor(KEY)).toBe(true);
+    expect(capturedChangesStore.editCount).toBe(2);
   });
 
   it('a failed result records the reason and message and starts no flash timer', async () => {

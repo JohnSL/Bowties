@@ -138,7 +138,7 @@ describe('NodeEntry.svelte – re-read status line (spec 022 S2)', () => {
 
   it('shows the change count while the flash is active', () => {
     render(NodeEntry, {
-      props: { ...props, rereadSession: { status: 'succeeded', percentage: 100, readId: 'r1', result: { kind: 'changed', count: 3, valuesRead: 4 }, flashUntil: 9 } },
+      props: { ...props, rereadSession: { status: 'succeeded', percentage: 100, readId: 'r1', result: { kind: 'changed', count: 3, valuesRead: 4, changes: [] }, flashUntil: 9 } },
     });
     expect(screen.getByText('3 changed')).toBeInTheDocument();
   });

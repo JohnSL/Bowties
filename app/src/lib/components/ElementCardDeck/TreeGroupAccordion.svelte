@@ -1,9 +1,8 @@
 <script lang="ts">
   import {
     pendingHasPersistedConfigChange,
-    configChangeLayers,
     configOverrideValue,
-    configVisibleValue,
+    hasUnsavedInChildren,
     bowtieCatalogView,
   } from '$lib/layout';
 
@@ -94,29 +93,6 @@
   // ── Dirty-instance tracking ──
   // Check which sibling instances have draft edits among their descendant leaves.
 
-  /**
-   * Check whether any descendant leaf of the given children array has a draft
-   * in the configChangesStore. Uses editKeyForLeaf to construct canonical keys
-   * so that $derived properly tracks configChangesStore reactivity.
-   */
-  function hasDraftInChildren(nId: string, children: ConfigNode[]): boolean {
-    for (const child of children) {
-      if (isLeaf(child)) {
-        const key = editKeyForLeaf(nId, child.space, child.address);
-        if (configVisibleValue(key) !== null) {
-          // Check if there's actually a draft (not just baseline or offline pending)
-          const layers = configChangeLayers(key);
-          if (layers.length > 0 && layers[0].type === 'draft') return true;
-        }
-        continue;
-      }
-      if (isGroup(child) && hasDraftInChildren(nId, child.children)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
   function offsetFromAddress(address: number): string {
     return `0x${address.toString(16).toUpperCase().padStart(8, '0')}`;
   }
@@ -142,7 +118,7 @@
     const result = new Set<number>();
     if (visibleSiblings.length < 2) return result;
     for (let i = 0; i < visibleSiblings.length; i++) {
-      if (hasDraftInChildren(nodeId, visibleSiblings[i].children)) {
+      if (hasUnsavedInChildren(nodeId, visibleSiblings[i].children)) {
         result.add(i);
       }
     }
@@ -162,7 +138,7 @@
   });
   let hasPendingApplyInstances = $derived(pendingApplyInstances.size > 0);
 
-  let activeGroupHasDirty = $derived(hasDraftInChildren(nodeId, activeGroup.children));
+  let activeGroupHasDirty = $derived(hasUnsavedInChildren(nodeId, activeGroup.children));
   let activeGroupHasPendingApply = $derived(hasPendingApplyInChildren(nodeId, activeGroup.children));
   let suppressTransientIndicators = $derived($layoutOpenInProgress);
 

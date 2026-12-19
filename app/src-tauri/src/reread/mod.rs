@@ -4,17 +4,20 @@
 //! Owner of the rule "a failed or cancelled re-read changes nothing" and of
 //! the post-read decision for an unchanged read. The read stage itself is
 //! `commands::cdi::read_config_stage`; the IPC boundary is `commands::reread`.
-//! Applying changes to the captured layer belongs to a later slice (S4).
+//! A read that differs is staged into the captured layer (ADR-0015); nothing
+//! is persisted until Save.
 
 use bowties_core::layout::capture::flatten_tree_leaves;
 use bowties_core::layout::node_snapshot::NodeSnapshot;
+use bowties_core::layout::pending_changes::DispositionStatus;
+use bowties_core::node_tree::{ConfigNode, NodeConfigTree};
 use bowties_core::layout::state::LayoutState;
 use bowties_core::node_key::NodeKey;
 use bowties_core::reread::{reconcile_reread, RereadOutcome};
 use lcc_rs::cdi::Cdi;
 use serde::Serialize;
 
-use crate::config_read::{ReadBuffer, ReadFailureReason, ReadOutcome};
+use crate::config_read::{ProfileContext, ReadBuffer, ReadFailureReason, ReadOutcome};
 
 /// Why a re-read did not complete.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -42,6 +45,17 @@ pub struct GroupedChangeDto {
     pub group: String,
     pub hidden: bool,
     pub element_path: Vec<String>,
+    pub tree_path: Vec<String>,
+}
+
+/// How the re-read classified one waiting Pending Change row.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DispositionDto {
+    pub change_id: String,
+    pub status: DispositionStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// Outcome of a complete re-read. Fields filled by later slices are plain JSON
@@ -55,7 +69,7 @@ pub struct RereadOutcomeDto {
     pub changes: Vec<GroupedChangeDto>,
     pub added_paths: Vec<String>,
     pub removed_paths: Vec<String>,
-    pub dispositions: Vec<serde_json::Value>,
+    pub dispositions: Vec<DispositionDto>,
     pub bowtie_effects: Vec<serde_json::Value>,
     pub bowtie_removals: Vec<String>,
     pub has_layout_changes: bool,
@@ -109,7 +123,28 @@ pub fn check_eligibility(ls: Option<&LayoutState>, node_id: &str) -> Result<Node
     Ok(key)
 }
 
-fn outcome_dto(key: &NodeKey, outcome: RereadOutcome) -> RereadOutcomeDto {
+/// Tree paths (the `seg:N/elem:N` segments the config UI focuses by) of every
+/// leaf in `tree`, keyed by memory space and address.
+fn leaf_tree_paths(tree: &NodeConfigTree) -> std::collections::HashMap<(u8, u32), Vec<String>> {
+    fn walk(nodes: &[ConfigNode], out: &mut std::collections::HashMap<(u8, u32), Vec<String>>) {
+        for node in nodes {
+            match node {
+                ConfigNode::Leaf(l) => {
+                    out.insert((l.space, l.address), l.path.clone());
+                }
+                ConfigNode::Group(g) => walk(&g.children, out),
+            }
+        }
+    }
+    let mut out = std::collections::HashMap::new();
+    for segment in &tree.segments {
+        walk(&segment.children, &mut out);
+    }
+    out
+}
+
+fn outcome_dto(key: &NodeKey, outcome: RereadOutcome, fresh_tree: &NodeConfigTree) -> RereadOutcomeDto {
+    let tree_paths = leaf_tree_paths(fresh_tree);
     RereadOutcomeDto {
         node_key: key.to_string(),
         values_read: outcome.values_read,
@@ -117,20 +152,35 @@ fn outcome_dto(key: &NodeKey, outcome: RereadOutcome) -> RereadOutcomeDto {
         changes: outcome
             .changes
             .into_iter()
-            .map(|c| GroupedChangeDto {
-                element_path: c.path.split('/').map(str::to_string).collect(),
-                path: c.path,
-                space: c.space,
-                offset: c.offset,
-                old_value: c.old_value,
-                new_value: c.new_value,
-                group: "unmanaged".to_string(),
-                hidden: false,
+            .map(|c| {
+                let address = c
+                    .offset
+                    .as_deref()
+                    .and_then(|o| u32::from_str_radix(o.trim_start_matches("0x"), 16).ok());
+                let tree_path = match (c.space, address) {
+                    (Some(space), Some(address)) => tree_paths.get(&(space, address)).cloned().unwrap_or_default(),
+                    _ => Vec::new(),
+                };
+                GroupedChangeDto {
+                    element_path: c.path.split('/').map(str::to_string).collect(),
+                    path: c.path,
+                    space: c.space,
+                    offset: c.offset,
+                    old_value: c.old_value,
+                    new_value: c.new_value,
+                    group: "unmanaged".to_string(),
+                    hidden: false,
+                    tree_path,
+                }
             })
             .collect(),
         added_paths: Vec::new(),
         removed_paths: Vec::new(),
-        dispositions: Vec::new(),
+        dispositions: outcome
+            .dispositions
+            .into_iter()
+            .map(|d| DispositionDto { change_id: d.change_id, status: d.status, reason: d.reason })
+            .collect(),
         bowtie_effects: Vec::new(),
         bowtie_removals: Vec::new(),
         has_layout_changes: outcome.has_layout_changes,
@@ -139,13 +189,15 @@ fn outcome_dto(key: &NodeKey, outcome: RereadOutcome) -> RereadOutcomeDto {
 
 /// Post-read decision (read stage already finished): classify the buffer and,
 /// for an unchanged complete read, record the new read time. A failed or
-/// cancelled buffer, or one with changes, writes nothing.
+/// cancelled buffer writes nothing; a read with changes stages the annotated
+/// fresh tree and its dispositions into the captured layer (not persisted).
 pub fn apply_reread_read(
     ls: &mut LayoutState,
     key: &NodeKey,
     node_id: &str,
     cdi: &Cdi,
     buffer: &ReadBuffer,
+    profile_ctx: Option<ProfileContext<'_>>,
     now: &str,
 ) -> RereadResult {
     match &buffer.outcome {
@@ -161,7 +213,8 @@ pub fn apply_reread_read(
         ReadOutcome::Complete => {}
     }
 
-    // The fresh tree is only for comparison; it is not installed.
+    // Comparison uses the unannotated values; the tree is annotated and
+    // installed only when something changed.
     let fresh_tree = bowties_core::node_tree::build_tree_from_values(node_id, cdi, &buffer.raw);
     let saved = ls.saved_node(key);
     let previous = match saved {
@@ -169,12 +222,21 @@ pub fn apply_reread_read(
         None => ls.config_tree(key).map(flatten_tree_leaves).unwrap_or_default(),
     };
     let is_saved = saved.is_some();
-    let outcome = reconcile_reread(&previous, &flatten_tree_leaves(&fresh_tree));
+    let node_pending: Vec<_> = ls
+        .pending_changes()
+        .iter()
+        .filter(|c| c.node_key.as_deref().and_then(|k| NodeKey::parse(k).ok()).as_ref() == Some(key))
+        .cloned()
+        .collect();
+    let outcome = reconcile_reread(&previous, &flatten_tree_leaves(&fresh_tree), &node_pending);
 
     if outcome.has_layout_changes {
+        let annotated = crate::config_read::build_annotated_tree(node_id, cdi, &buffer.raw, profile_ctx);
+        let dto = outcome_dto(key, outcome.clone(), &annotated);
+        ls.install_reread(key, annotated, now, outcome.dispositions);
         return RereadResult::Complete {
-            outcome: outcome_dto(key, outcome),
-            staged: false,
+            outcome: dto,
+            staged: true,
             captured_at_persisted: false,
             node_snapshot: None,
         };
@@ -197,7 +259,7 @@ pub fn apply_reread_read(
     }
     ls.set_captured_read_time(key, now);
     RereadResult::Complete {
-        outcome: outcome_dto(key, outcome),
+        outcome: outcome_dto(key, outcome, &fresh_tree),
         staged: false,
         captured_at_persisted: persisted.is_some(),
         node_snapshot: persisted,
@@ -282,11 +344,29 @@ pub async fn run_reread(
     )
     .await;
 
-    let mut guard = state.layout_state.write().await;
-    let Some(ls) = guard.as_mut() else {
-        return failed(RereadFailure::NoLayout, "No layout is open.");
+    // Profile inputs are resolved before taking the layout write lock.
+    let profile_inputs = crate::commands::cdi::load_profile_inputs(&cdi, node_id, app_handle, state.inner()).await;
+
+    let result = {
+        let mut guard = state.layout_state.write().await;
+        let Some(ls) = guard.as_mut() else {
+            return failed(RereadFailure::NoLayout, "No layout is open.");
+        };
+        let ctx = profile_inputs
+            .as_ref()
+            .map(|(profile, selections, shared)| (profile, selections, shared.as_ref()));
+        let result = apply_reread_read(ls, &key, node_id, &cdi, &buffer, ctx, &chrono::Utc::now().to_rfc3339());
+        let leaf_count = match &result {
+            RereadResult::Complete { staged: true, .. } => ls.config_tree(&key).map(bowties_core::node_tree::count_leaves),
+            _ => None,
+        };
+        (result, leaf_count)
     };
-    apply_reread_read(ls, &key, node_id, &cdi, &buffer, &chrono::Utc::now().to_rfc3339())
+    // Tell the frontend after the lock is released so the element cards reload.
+    if let (RereadResult::Complete { staged: true, .. }, Some(leaf_count)) = (&result.0, result.1) {
+        crate::commands::cdi::emit_node_tree_updated(app_handle, node_id, leaf_count);
+    }
+    result.0
 }
 
 #[cfg(test)]
@@ -442,7 +522,7 @@ mod tests {
         let (dir, mut ls) = saved_layout("bowties_s2b4_identical");
         let before = files(&dir);
 
-        let result = apply_reread_read(&mut ls, &key(), NODE, &cdi(), &buffer(ReadOutcome::Complete, 1), NOW);
+        let result = apply_reread_read(&mut ls, &key(), NODE, &cdi(), &buffer(ReadOutcome::Complete, 1), None, NOW);
 
         match result {
             RereadResult::Complete { outcome, staged, captured_at_persisted, node_snapshot } => {
@@ -482,7 +562,7 @@ mod tests {
         let tree = bowties_core::node_tree::build_tree_from_values(NODE, &cdi(), &raw(1));
         ls.install_read_tree(&key(), tree, "2026-07-01T00:00:00Z");
 
-        let result = apply_reread_read(&mut ls, &key(), NODE, &cdi(), &buffer(ReadOutcome::Complete, 1), NOW);
+        let result = apply_reread_read(&mut ls, &key(), NODE, &cdi(), &buffer(ReadOutcome::Complete, 1), None, NOW);
 
         assert!(matches!(result, RereadResult::Complete { captured_at_persisted: true, .. }));
         assert_eq!(ls.captured_node(&key()).unwrap().captured_at.as_deref(), Some(NOW));
@@ -490,12 +570,20 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    fn leaf_value(ls: &LayoutState, key: &NodeKey, address: u32) -> Option<String> {
+        let offset = format!("0x{address:08X}");
+        flatten_tree_leaves(ls.config_tree(key)?)
+            .into_iter()
+            .find(|e| e.leaf.offset.as_deref() == Some(offset.as_str()))
+            .map(|e| e.leaf.value)
+    }
+
     #[test]
-    fn differing_complete_read_lists_the_change_and_applies_nothing() {
-        let (dir, mut ls) = saved_layout("bowties_s2b4_differs");
+    fn differing_complete_read_stages_the_fresh_tree_without_touching_the_saved_layer() {
+        let (dir, mut ls) = saved_layout("bowties_s4b1_differs");
         let before = files(&dir);
 
-        let result = apply_reread_read(&mut ls, &key(), NODE, &cdi(), &buffer(ReadOutcome::Complete, 9), NOW);
+        let result = apply_reread_read(&mut ls, &key(), NODE, &cdi(), &buffer(ReadOutcome::Complete, 9), None, NOW);
 
         match result {
             RereadResult::Complete { outcome, staged, captured_at_persisted, node_snapshot } => {
@@ -506,13 +594,58 @@ mod tests {
                 assert_eq!(change.new_value.as_deref(), Some("9"));
                 assert_eq!(change.group, "unmanaged");
                 assert_eq!(change.element_path, change.path.split('/').collect::<Vec<_>>());
-                assert!(!staged && !captured_at_persisted && node_snapshot.is_none());
+                assert!(!change.tree_path.is_empty());
+                assert!(staged && !captured_at_persisted && node_snapshot.is_none());
+                let tree = ls.config_tree(&key()).unwrap();
+                let mode_path = tree.segments[0]
+                    .children
+                    .iter()
+                    .find_map(|n| match n {
+                        bowties_core::node_tree::ConfigNode::Leaf(l) if l.address == 8 => Some(l.path.clone()),
+                        _ => None,
+                    })
+                    .unwrap();
+                assert_eq!(change.tree_path, mode_path);
             }
             other => panic!("expected Complete, got {other:?}"),
         }
         assert_eq!(before, files(&dir));
         assert_eq!(ls.saved_node(&key()).unwrap().snapshot.captured_at, THEN);
-        assert!(ls.captured_node(&key()).map_or(true, |c| c.tree.is_none() && c.captured_at.is_none()));
+        assert!(ls.has_unsaved_capture(&key()));
+        assert_eq!(ls.captured_node(&key()).unwrap().captured_at.as_deref(), Some(NOW));
+        assert_eq!(leaf_value(&ls, &key(), 8).as_deref(), Some("9"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn staged_read_holds_dispositions_and_reports_them_in_the_dto() {
+        use bowties_core::layout::pending_changes::{PendingChange, PendingChangeKind, PendingChangeStatus};
+        let (dir, mut ls) = saved_layout("bowties_s4b1_dispositions");
+        ls.set_pending_changes(vec![PendingChange {
+            change_id: "c1".into(),
+            kind: PendingChangeKind::Config,
+            node_key: Some(key().to_string()),
+            space: Some(253),
+            offset: Some("0x00000008".into()),
+            baseline_value: "1".into(),
+            planned_value: "9".into(),
+            status: PendingChangeStatus::Pending,
+            error: None,
+            updated_at: THEN.into(),
+            origin: None,
+        }]);
+
+        let result = apply_reread_read(&mut ls, &key(), NODE, &cdi(), &buffer(ReadOutcome::Complete, 9), None, NOW);
+
+        let RereadResult::Complete { outcome, staged, .. } = result else { panic!("expected Complete") };
+        assert!(staged);
+        assert_eq!(ls.captured_node(&key()).unwrap().dispositions.len(), 1);
+        let v = serde_json::to_value(&outcome).unwrap();
+        assert_eq!(
+            v["dispositions"],
+            serde_json::json!([{ "changeId": "c1", "status": "alreadyApplied" }])
+        );
+        assert!(v["changes"][0]["treePath"].is_array());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -528,7 +661,7 @@ mod tests {
             let (dir, mut ls) = saved_layout("bowties_s2b4_failed");
             let before = files(&dir);
 
-            let result = apply_reread_read(&mut ls, &key(), NODE, &cdi(), &buffer(outcome, 9), NOW);
+            let result = apply_reread_read(&mut ls, &key(), NODE, &cdi(), &buffer(outcome, 9), None, NOW);
 
             match (expected, result) {
                 (Some(reason), RereadResult::Failed { reason: got, .. }) => assert_eq!(got, reason),
@@ -546,9 +679,11 @@ mod tests {
     fn unsaved_node_unchanged_read_updates_only_in_memory_state() {
         let (dir, mut ls) = saved_layout("bowties_s2b4_unsaved");
         let stranger = NodeKey::parse("05.02.01.02.03.07").unwrap();
+        let tree = bowties_core::node_tree::build_tree_from_values("05.02.01.02.03.07", &cdi(), &raw(1));
+        ls.install_read_tree(&stranger, tree, THEN);
         let before = files(&dir);
 
-        let result = apply_reread_read(&mut ls, &stranger, "05.02.01.02.03.07", &cdi(), &buffer(ReadOutcome::Complete, 1), NOW);
+        let result = apply_reread_read(&mut ls, &stranger, "05.02.01.02.03.07", &cdi(), &buffer(ReadOutcome::Complete, 1), None, NOW);
 
         assert!(matches!(
             result,
@@ -587,7 +722,7 @@ mod tests {
         assert_eq!(failed, serde_json::json!({ "kind": "failed", "reason": "cdiNotCached", "message": "m" }));
 
         let (dir, mut ls) = saved_layout("bowties_s2b4_ser");
-        let result = apply_reread_read(&mut ls, &key(), NODE, &cdi(), &buffer(ReadOutcome::Complete, 1), NOW);
+        let result = apply_reread_read(&mut ls, &key(), NODE, &cdi(), &buffer(ReadOutcome::Complete, 1), None, NOW);
         let v = serde_json::to_value(result).unwrap();
         assert_eq!(v["kind"], "complete");
         assert_eq!(v["staged"], false);

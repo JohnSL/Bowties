@@ -22,6 +22,7 @@ vi.mock('$lib/api/channels', () => ({ listChannels: async () => [] }));
 vi.mock('$lib/api/layout', () => ({
   syncLayoutDrafts: vi.fn(async () => undefined),
   clearLayoutDrafts: vi.fn(async () => undefined),
+  discardCapturedChanges: vi.fn(async () => undefined),
 }));
 vi.mock('$lib/api/signaling', () => ({
   composeBlockSignals: vi.fn(),

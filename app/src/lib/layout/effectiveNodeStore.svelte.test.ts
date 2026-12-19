@@ -291,6 +291,70 @@ describe('effectiveNodeStore.unsavedInMemoryNodeIds', () => {
 
 // ── 6. isDirty — R6 regression contract ──────────────────────────────────────
 
+const leafAt = (address: number) => ({ space: 253, address, elementType: 'int' as const });
+
+describe('effectiveNodeStore.hasUnsavedValueAt', () => {
+  it('is false for a field with no draft and no change read from the node', () => {
+    expect(effectiveNodeStore.hasUnsavedValueAt(LIVE_A_DOTTED, leafAt(16))).toBe(false);
+  });
+
+  it('is true for a field with a configuration draft', () => {
+    configChangesStore.set(`${LIVE_A}:253:16`, { type: 'int', value: 5 });
+    expect(effectiveNodeStore.hasUnsavedValueAt(LIVE_A_DOTTED, leafAt(16))).toBe(true);
+    expect(effectiveNodeStore.hasUnsavedValueAt(LIVE_A_DOTTED, leafAt(17))).toBe(false);
+  });
+
+  it('is true for a field changed by a re-read, only for that field', async () => {
+    const { capturedChangesStore } = await import('$lib/stores/capturedChanges.svelte');
+    capturedChangesStore.recordStaged(LIVE_A, [{ space: 253, address: 16 }]);
+    try {
+      expect(effectiveNodeStore.hasUnsavedValueAt(LIVE_A_DOTTED, leafAt(16))).toBe(true);
+      expect(effectiveNodeStore.hasUnsavedValueAt(LIVE_A_DOTTED, leafAt(17))).toBe(false);
+      expect(effectiveNodeStore.hasUnsavedValueAt(LIVE_B, leafAt(16))).toBe(false);
+    } finally {
+      capturedChangesStore.clear();
+    }
+  });
+});
+
+describe('effectiveNodeStore.fieldChangeLayers', () => {
+  const EDIT_KEY = `${LIVE_A}:253:16`;
+
+  it('appends the saved value under the baseline for a field changed by a re-read', async () => {
+    const { capturedChangesStore } = await import('$lib/stores/capturedChanges.svelte');
+    capturedChangesStore.recordStaged(LIVE_A, [{ space: 253, address: 16, oldValue: '5' }]);
+    try {
+      const layers = effectiveNodeStore.fieldChangeLayers(EDIT_KEY, { elementType: 'int' });
+      expect(layers[layers.length - 1]).toEqual({ type: 'saved', value: { type: 'int', value: 5 } });
+      expect(effectiveNodeStore.hasUnsavedLayer(layers)).toBe(true);
+    } finally {
+      capturedChangesStore.clear();
+    }
+  });
+
+  it('falls back to a string layer when the saved value is missing or unparsable', async () => {
+    const { capturedChangesStore } = await import('$lib/stores/capturedChanges.svelte');
+    capturedChangesStore.recordStaged(LIVE_A, [
+      { space: 253, address: 16, oldValue: 'abc' },
+      { space: 253, address: 20, oldValue: null },
+    ]);
+    try {
+      expect(effectiveNodeStore.fieldChangeLayers(EDIT_KEY, { elementType: 'int' }))
+        .toContainEqual({ type: 'saved', value: { type: 'string', value: 'abc' } });
+      expect(effectiveNodeStore.fieldChangeLayers(`${LIVE_A}:253:20`, { elementType: 'int' }))
+        .toContainEqual({ type: 'saved', value: { type: 'string', value: '' } });
+    } finally {
+      capturedChangesStore.clear();
+    }
+  });
+
+  it('has no saved layer, and is not unsaved, for an unchanged field', () => {
+    const layers = effectiveNodeStore.fieldChangeLayers(EDIT_KEY, { elementType: 'int' });
+    expect(layers.some((l) => l.type === 'saved')).toBe(false);
+    expect(effectiveNodeStore.hasUnsavedLayer(layers)).toBe(false);
+  });
+});
+
 describe('effectiveNodeStore.isDirty', () => {
   it('is false when an unread real node is discovered (R6)', () => {
     nodeTreeStore.setTree(LIVE_A, emptyTree(LIVE_A_DOTTED));
