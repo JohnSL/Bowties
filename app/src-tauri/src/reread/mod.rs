@@ -13,10 +13,12 @@ use bowties_core::layout::pending_changes::DispositionStatus;
 use bowties_core::node_tree::{ConfigNode, NodeConfigTree};
 use bowties_core::layout::state::LayoutState;
 use bowties_core::node_key::NodeKey;
+use bowties_core::facility_check::{CannotCheckReason, PinClashOwner};
 use bowties_core::managed_fields::{
-    check_expectations, derive_layout_mismatches, hidden_leaf_paths, managed_field_expectations, managed_field_summary,
-    ExpectationOwner, ExpectationRule, Mismatch, MismatchKind, Resolution,
+    check_expectations, derive_layout_mismatches, hidden_leaf_paths, layout_expectations, managed_field_summary,
+    ExpectationOwner, ExpectationRule, LayoutCheck, Mismatch, MismatchKind, Resolution,
 };
+use bowties_core::signaling::SignalOutputOwner;
 use bowties_core::node_tree::ConnectorScalarValue;
 use bowties_core::reread::{reconcile_reread, ChangeGroup, RereadOutcome};
 use lcc_rs::cdi::Cdi;
@@ -249,19 +251,116 @@ fn mismatch_dto(
     }
 }
 
-/// Mismatches for every node in the open layout; empty when none is open.
-pub fn layout_mismatch_dtos(ls: Option<&LayoutState>) -> Vec<MismatchDto> {
-    let Some(ls) = ls else { return Vec::new() };
-    derive_layout_mismatches(ls)
-        .iter()
-        .map(|m| {
-            let tree_paths = NodeKey::parse(&m.expectation.node_key)
-                .ok()
-                .and_then(|key| ls.effective_config_tree(&key).map(|t| leaf_tree_paths(&t)))
-                .unwrap_or_default();
-            mismatch_dto(m, &tree_paths)
-        })
-        .collect()
+/// A facility the check could not compile (contract `UncheckedFacilityDto`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UncheckedFacilityDto {
+    pub facility_id: String,
+    pub name: String,
+    pub node_keys: Vec<String>,
+    pub reason: CannotCheckReason,
+    pub detail: String,
+}
+
+/// Who else holds a panel lamp's pin (contract `PinClashOwnerDto`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum PinClashOwnerDto {
+    Mast {
+        mast: u32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        facility_id: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        facility_name: Option<String>,
+    },
+    SamePanel { row: u32 },
+    OutsideRow { row: u32 },
+    Facility { facility_id: String, facility_name: String },
+}
+
+impl From<&PinClashOwner> for PinClashOwnerDto {
+    fn from(owner: &PinClashOwner) -> Self {
+        match owner {
+            PinClashOwner::SamePanel { row } => PinClashOwnerDto::SamePanel { row: *row },
+            PinClashOwner::OutsideRow { row } => PinClashOwnerDto::OutsideRow { row: *row },
+            PinClashOwner::Elsewhere { owner: SignalOutputOwner::Mast(n), facility } => PinClashOwnerDto::Mast {
+                mast: *n,
+                facility_id: facility.as_ref().map(|f| f.facility_id.clone()),
+                facility_name: facility.as_ref().map(|f| f.name.clone()),
+            },
+            PinClashOwner::Elsewhere { owner: SignalOutputOwner::DirectLamp(row), facility } => match facility {
+                Some(f) => PinClashOwnerDto::Facility { facility_id: f.facility_id.clone(), facility_name: f.name.clone() },
+                None => PinClashOwnerDto::OutsideRow { row: *row },
+            },
+        }
+    }
+}
+
+/// A panel lamp whose pin another owner also selects (contract `PinClashDto`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PinClashDto {
+    pub facility_id: String,
+    pub entry_id: String,
+    pub node_key: String,
+    pub pin: u32,
+    pub owner: PinClashOwnerDto,
+}
+
+/// Result of `get_layout_mismatches` (contract `LayoutCheckDto`).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LayoutCheckDto {
+    pub mismatches: Vec<MismatchDto>,
+    pub unchecked: Vec<UncheckedFacilityDto>,
+    pub pin_clashes: Vec<PinClashDto>,
+}
+
+/// Map a derived layout check to its DTO; `ls` supplies each mismatch's tree path.
+pub fn layout_check_dto_from(check: &LayoutCheck, ls: &LayoutState) -> LayoutCheckDto {
+    LayoutCheckDto {
+        mismatches: check
+            .mismatches
+            .iter()
+            .map(|m| {
+                let tree_paths = NodeKey::parse(&m.expectation.node_key)
+                    .ok()
+                    .and_then(|key| ls.effective_config_tree(&key).map(|t| leaf_tree_paths(&t)))
+                    .unwrap_or_default();
+                mismatch_dto(m, &tree_paths)
+            })
+            .collect(),
+        unchecked: check
+            .unchecked
+            .iter()
+            .map(|u| UncheckedFacilityDto {
+                facility_id: u.facility_id.clone(),
+                name: u.name.clone(),
+                node_keys: u.node_keys.clone(),
+                reason: u.reason,
+                detail: u.detail.clone(),
+            })
+            .collect(),
+        pin_clashes: check
+            .pin_clashes
+            .iter()
+            .map(|c| PinClashDto {
+                facility_id: c.facility_id.clone(),
+                entry_id: c.entry_id.clone(),
+                node_key: c.node_key.clone(),
+                pin: c.pin,
+                owner: PinClashOwnerDto::from(&c.owner),
+            })
+            .collect(),
+    }
+}
+
+/// The check for the open layout; empty when none is open.
+pub fn layout_check_dto(ls: Option<&LayoutState>) -> LayoutCheckDto {
+    match ls {
+        Some(ls) => layout_check_dto_from(&derive_layout_mismatches(ls), ls),
+        None => LayoutCheckDto { mismatches: Vec::new(), unchecked: Vec::new(), pin_clashes: Vec::new() },
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -392,7 +491,7 @@ pub fn apply_reread_read(
         .collect();
     // The CDI is unchanged in a re-read, so expectations from the current
     // layout hold for the fresh tree.
-    let expectations = managed_field_expectations(ls, key);
+    let expectations = layout_expectations(ls).for_node(key).to_vec();
     let hidden_paths = hidden_leaf_paths(ls, key);
     let mismatches = check_expectations(&expectations, &fresh_tree);
     let outcome = reconcile_reread(
@@ -963,11 +1062,70 @@ mod tests {
 
     #[test]
     fn no_layout_yields_no_mismatches_or_managed_fields() {
-        assert!(layout_mismatch_dtos(None).is_empty());
+        assert!(layout_check_dto(None).mismatches.is_empty());
         assert!(managed_fields_dto(None, NODE).owners.is_empty());
         let (dir, ls) = saved_layout("bowties_s6b4_none");
-        assert!(layout_mismatch_dtos(Some(&ls)).is_empty());
+        assert!(layout_check_dto(Some(&ls)).mismatches.is_empty());
         assert!(managed_fields_dto(Some(&ls), NODE).owners.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn check_maps_facility_mismatches_unchecked_facilities_and_pin_clashes() {
+        use bowties_core::facility_check::{CannotCheckReason, PinClash, PinClashOwner};
+        use bowties_core::managed_fields::{LayoutCheck, UncheckedFacility};
+        use bowties_core::signaling::{OutputFacility, SignalOutputOwner};
+        let (dir, ls) = saved_layout("bowties_s8b7a_check");
+        let mut drifted = bad_mode_mismatch();
+        drifted.expectation.owner = ExpectationOwner::Facility { facility_id: "f1".into(), name: "Main Line".into() };
+        let clash = |owner| PinClash { facility_id: "p1".into(), entry_id: "e1".into(), node_key: NODE.into(), pin: 4, owner };
+        let check = LayoutCheck {
+            mismatches: vec![drifted],
+            unchecked: vec![UncheckedFacility {
+                facility_id: "f2".into(),
+                name: "Yard".into(),
+                node_keys: vec![NODE.into()],
+                reason: CannotCheckReason::SignalWiringMissing,
+                detail: "no wiring".into(),
+            }],
+            pin_clashes: vec![
+                clash(PinClashOwner::Elsewhere {
+                    owner: SignalOutputOwner::Mast(2),
+                    facility: Some(OutputFacility { facility_id: "f1".into(), name: "Main Line".into() }),
+                }),
+                clash(PinClashOwner::Elsewhere { owner: SignalOutputOwner::Mast(3), facility: None }),
+                clash(PinClashOwner::Elsewhere {
+                    owner: SignalOutputOwner::DirectLamp(5),
+                    facility: Some(OutputFacility { facility_id: "f3".into(), name: "Other".into() }),
+                }),
+                clash(PinClashOwner::SamePanel { row: 1 }),
+                clash(PinClashOwner::OutsideRow { row: 7 }),
+            ],
+        };
+
+        let v = serde_json::to_value(layout_check_dto_from(&check, &ls)).unwrap();
+
+        assert_eq!(v["mismatches"].as_array().unwrap().len(), 1);
+        assert_eq!(v["mismatches"][0]["owner"], serde_json::json!({ "kind": "facility", "facilityId": "f1", "name": "Main Line" }));
+        assert_eq!(
+            v["unchecked"],
+            serde_json::json!([{ "facilityId": "f2", "name": "Yard", "nodeKeys": [NODE], "reason": "signalWiringMissing", "detail": "no wiring" }])
+        );
+        let owners: Vec<_> = v["pinClashes"].as_array().unwrap().iter().map(|c| c["owner"].clone()).collect();
+        assert_eq!(
+            owners,
+            vec![
+                serde_json::json!({ "kind": "mast", "mast": 2, "facilityId": "f1", "facilityName": "Main Line" }),
+                serde_json::json!({ "kind": "mast", "mast": 3 }),
+                serde_json::json!({ "kind": "facility", "facilityId": "f3", "facilityName": "Other" }),
+                serde_json::json!({ "kind": "samePanel", "row": 1 }),
+                serde_json::json!({ "kind": "outsideRow", "row": 7 }),
+            ]
+        );
+        assert_eq!(
+            v["pinClashes"][0],
+            serde_json::json!({ "facilityId": "p1", "entryId": "e1", "nodeKey": NODE, "pin": 4, "owner": owners[0] })
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

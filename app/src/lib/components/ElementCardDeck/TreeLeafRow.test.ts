@@ -1053,7 +1053,7 @@ describe('field that does not match the board', () => {
   afterEach(() => { capturedChangesStore.clear(); mismatchesStore.reset(); });
 
   it('shows the expected value with the explanation as tooltip, without the amber unsaved styling', () => {
-    mismatchesStore.replace([mismatch], 1);
+    mismatchesStore.replace({ mismatches: [mismatch], unchecked: [], pinClashes: [] }, 1);
     mockLayers = [{ type: 'baseline', value: { type: 'int', value: 9 } }];
     render(TreeLeafRow, { props: { leaf: makeLeaf({ value: { type: 'int', value: 9 } }), nodeId: NODE_ID } });
     const chip = screen.getByText("Doesn't match the board: expected 5");
@@ -1062,7 +1062,7 @@ describe('field that does not match the board', () => {
   });
 
   it('Restore beside the chip restores the mismatch through the orchestrator', async () => {
-    mismatchesStore.replace([mismatch], 1);
+    mismatchesStore.replace({ mismatches: [mismatch], unchecked: [], pinClashes: [] }, 1);
     mockLayers = [{ type: 'baseline', value: { type: 'int', value: 9 } }];
     render(TreeLeafRow, { props: { leaf: makeLeaf({ value: { type: 'int', value: 9 } }), nodeId: NODE_ID } });
     await fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
@@ -1070,7 +1070,7 @@ describe('field that does not match the board', () => {
   });
 
   it('has no Restore when the mismatch does not offer restore', () => {
-    mismatchesStore.replace([{ ...mismatch, restoreValue: null, resolutions: ['changeSetup' as const] }], 1);
+    mismatchesStore.replace({ mismatches: [{ ...mismatch, restoreValue: null, resolutions: ['changeSetup' as const] }], unchecked: [], pinClashes: [] }, 1);
     mockLayers = [{ type: 'baseline', value: { type: 'int', value: 9 } }];
     render(TreeLeafRow, { props: { leaf: makeLeaf({ value: { type: 'int', value: 9 } }), nodeId: NODE_ID } });
     expect(screen.getByText("Doesn't match the board: expected 5")).toBeInTheDocument();
@@ -1078,7 +1078,7 @@ describe('field that does not match the board', () => {
   });
 
   it('disables Restore with the re-read tooltip while any re-read runs', async () => {
-    mismatchesStore.replace([mismatch], 1);
+    mismatchesStore.replace({ mismatches: [mismatch], unchecked: [], pinClashes: [] }, 1);
     nodeRereadStore.start('020157000009', 'r1');
     try {
       mockLayers = [{ type: 'baseline', value: { type: 'int', value: 9 } }];
@@ -1097,7 +1097,7 @@ describe('field that does not match the board', () => {
   });
 
   it('shows both chips beside each other when the re-read changed the field and it mismatches', () => {
-    mismatchesStore.replace([mismatch], 1);
+    mismatchesStore.replace({ mismatches: [mismatch], unchecked: [], pinClashes: [] }, 1);
     capturedChangesStore.recordStaged(NODE_ID, [{ space: 253, address: 0, oldValue: '5' }]);
     mockLayers = [{ type: 'baseline', value: { type: 'int', value: 9 } }];
     mockVisible = { type: 'int', value: 9 };

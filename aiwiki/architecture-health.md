@@ -43,6 +43,12 @@ Open candidates:
 
 ## Entries
 
+### Facility expectations recompile every facility on each call (open, 2026-12-20)
+- **Area**: `bowties_core::managed_fields::layout_expectations` → `facility_check::compile_saved_facility` (Spec 022 S8).
+- **Risk**: every mismatch refresh and every re-read recompiles every saved ABS and Panel facility in the layout, and per-node callers (`derive_mismatches(layout, key)`, `apply_reread_read`) still pay the cost of the whole layout. This is cheap at today's layout sizes, but it grows with the number of facilities times their signals and lamps.
+- **Evidence**: `layout_expectations` builds `by_node` for the whole layout; `app/src-tauri/src/reread/mod.rs` calls it once per re-read and filters to the node.
+- **Suggested action**: if profiling shows refresh latency, memoize per `LayoutState.revision` (S6 D2's revision already bumps on every mutator) rather than storing produced values, which ADR-0004 2026-12-13 rejects.
+
 ### svelte-check kept at zero errors (resolved, 2026-12-20)
 - **Area**: frontend type checking (`app/`, `npx svelte-check --threshold error`); `app/run-all-tests.ps1` (a convenience runner) does not run it.
 - **Risk**: vitest does not type-check, so type drift accumulates unseen. It had reached 112 errors: stale test fixtures for retired fields (`connectorSelections`, `bowtieEventId`, `counts.written`), untyped `vi.fn()` mocks, a removed type name, and the layout API types missing the backend's `mergGridConnectSerial` adapter and `xonXoff` flow control.

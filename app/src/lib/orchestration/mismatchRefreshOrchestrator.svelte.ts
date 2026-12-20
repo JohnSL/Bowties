@@ -35,7 +35,7 @@ import {
   listenLayoutStateChanged,
   type LayoutStateChangedPayload,
   type ManagedFieldSummaryDto,
-  type MismatchDto,
+  type LayoutCheckDto,
 } from '$lib/api/reread';
 import { syncLayoutDraftsToBackend } from '$lib/orchestration/facilityOrchestrator';
 
@@ -44,7 +44,7 @@ export const EVENT_COALESCE_MS = 50;
 
 export interface MismatchRefreshDeps {
   push: () => Promise<void>;
-  getLayoutMismatches: () => Promise<MismatchDto[]>;
+  getLayoutMismatches: () => Promise<LayoutCheckDto>;
   getManagedFields: (nodeKey: string) => Promise<ManagedFieldSummaryDto>;
   listenLayoutStateChanged: (handler: (p: LayoutStateChangedPayload) => void) => Promise<() => void>;
 }
@@ -203,9 +203,9 @@ export class MismatchRefreshOrchestrator {
           this.#fetchDue = false;
           const revision = Math.max(this.#latestRevision, mismatchesStore.revision);
           try {
-            const list = await this.#deps.getLayoutMismatches();
+            const check = await this.#deps.getLayoutMismatches();
             if (!current()) return;
-            mismatchesStore.replace(list, revision);
+            mismatchesStore.replace(check, revision);
           } catch {
             if (!current()) return;
           }

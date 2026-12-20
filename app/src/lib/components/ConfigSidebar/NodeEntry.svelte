@@ -40,6 +40,8 @@
   export let rereadSession: NodeRereadSession | undefined = undefined;
   /** Spec 022 / S6: managed fields on this node that do not match the board. A persistent marker, independent of the re-read flash. */
   export let mismatchCount: number = 0;
+  /** True when a facility on this node cannot be checked (Spec 022 / S8). */
+  export let hasUncheckedFacility: boolean = false;
 
   $: statusText = rereadStatusText(rereadSession);
   $: mismatchText = rereadMismatchText(rereadSession);
@@ -173,6 +175,12 @@
       class="mismatch-marker"
       title="Doesn't match the board ({mismatchCount})"
       aria-label="Doesn't match the board ({mismatchCount})"
+    >⚠</span>
+  {:else if hasUncheckedFacility}
+    <span
+      class="mismatch-marker"
+      title="Bowties can't check a facility on this node"
+      aria-label="Bowties can't check a facility on this node"
     >⚠</span>
   {/if}
 

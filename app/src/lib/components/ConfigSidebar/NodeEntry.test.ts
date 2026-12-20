@@ -182,6 +182,18 @@ describe('NodeEntry.svelte – channel mismatches (Spec 022 / S6)', () => {
     expect(screen.queryByTitle(/match the board/i)).not.toBeInTheDocument();
   });
 
+  it('shows a distinct marker when Bowties cannot check a facility on the node', () => {
+    render(NodeEntry, { props: { ...baseProps, mismatchCount: 0, hasUncheckedFacility: true } });
+    expect(screen.getByTitle("Bowties can't check a facility on this node")).toBeInTheDocument();
+    expect(screen.queryByTitle(/match the board/i)).not.toBeInTheDocument();
+  });
+
+  it('shows only the mismatch marker when the node has both mismatches and an unchecked facility', () => {
+    render(NodeEntry, { props: { ...baseProps, mismatchCount: 1, hasUncheckedFacility: true } });
+    expect(screen.getByTitle("Doesn't match the board (1)")).toBeInTheDocument();
+    expect(screen.queryByTitle(/can't check/i)).not.toBeInTheDocument();
+  });
+
   it('keeps the marker when the re-read flash is gone', () => {
     render(NodeEntry, { props: { ...baseProps, mismatchCount: 1, rereadSession: { ...changed({}), flashUntil: undefined } } });
     expect(screen.getByTitle(/match the board/i)).toBeInTheDocument();

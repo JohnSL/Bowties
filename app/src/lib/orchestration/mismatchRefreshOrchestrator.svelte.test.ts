@@ -9,7 +9,7 @@ import { mismatchesStore } from '$lib/stores/mismatches.svelte';
 import { configChangesStore } from '$lib/stores/configChanges.svelte';
 import { layoutStore } from '$lib/stores/layout.svelte';
 import { editKeyForLeaf } from '$lib/utils/editKey';
-import type { MismatchDto, ManagedFieldSummaryDto } from '$lib/api/reread';
+import type { LayoutCheckDto, MismatchDto, ManagedFieldSummaryDto } from '$lib/api/reread';
 
 const NODE = '020157000001';
 const mismatch = (path = 'p'): MismatchDto => ({
@@ -19,11 +19,13 @@ const mismatch = (path = 'p'): MismatchDto => ({
   resolutions: ['restore'], explanations: [],
 });
 
+const check = (...list: MismatchDto[]): LayoutCheckDto => ({ mismatches: list, unchecked: [], pinClashes: [] });
+
 function setup() {
   let onEvent: (p: { revision: number }) => void = () => {};
   const deps = {
     push: vi.fn(async () => {}),
-    getLayoutMismatches: vi.fn(async (): Promise<MismatchDto[]> => []),
+    getLayoutMismatches: vi.fn(async (): Promise<LayoutCheckDto> => check()),
     getManagedFields: vi.fn(async (): Promise<ManagedFieldSummaryDto> => ({ owners: [] })),
     listenLayoutStateChanged: vi.fn(async (h: (p: { revision: number }) => void) => { onEvent = h; return () => {}; }),
   } satisfies MismatchRefreshDeps;
@@ -45,7 +47,7 @@ describe('mismatchRefreshOrchestrator (Spec 022 / S6)', () => {
 
   it('fetches once when a layout is open at start', async () => {
     const { deps, orch } = setup();
-    deps.getLayoutMismatches.mockResolvedValue([mismatch()]);
+    deps.getLayoutMismatches.mockResolvedValue(check(mismatch()));
     await orch.start();
     flushSync();
     await settle(100);
@@ -99,16 +101,16 @@ describe('mismatchRefreshOrchestrator (Spec 022 / S6)', () => {
   it('never runs two fetches at once, and the latest result wins', async () => {
     const { deps, orch, emit } = setup();
     await orch.start(); flushSync(); await settle(100);
-    let release!: (v: MismatchDto[]) => void;
+    let release!: (v: LayoutCheckDto) => void;
     deps.getLayoutMismatches.mockReset();
     deps.getLayoutMismatches.mockImplementationOnce(() => new Promise((r) => { release = r; }));
-    deps.getLayoutMismatches.mockResolvedValue([mismatch('second')]);
+    deps.getLayoutMismatches.mockResolvedValue(check(mismatch('second')));
 
     emit(20); await settle(100);
     emit(21); await settle(100);
     expect(deps.getLayoutMismatches).toHaveBeenCalledTimes(1);
 
-    release([mismatch('first')]);
+    release(check(mismatch('first')));
     await settle(100);
     expect(deps.getLayoutMismatches).toHaveBeenCalledTimes(2);
     expect(mismatchesStore.list.map((m) => m.path)).toEqual(['second']);
@@ -118,12 +120,12 @@ describe('mismatchRefreshOrchestrator (Spec 022 / S6)', () => {
   it('drops results that arrive after a reset', async () => {
     const { deps, orch, emit } = setup();
     await orch.start(); flushSync(); await settle(100);
-    let release!: (v: MismatchDto[]) => void;
+    let release!: (v: LayoutCheckDto) => void;
     deps.getLayoutMismatches.mockImplementationOnce(() => new Promise((r) => { release = r; }));
     emit(30); await settle(100);
 
     orch.resetForNewLayout();
-    release([mismatch()]);
+    release(check(mismatch()));
     await settle(100);
     expect(mismatchesStore.list).toEqual([]);
     orch.stop();

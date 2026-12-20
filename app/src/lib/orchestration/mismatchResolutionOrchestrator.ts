@@ -28,6 +28,12 @@ export function restoreMismatch(mismatch: MismatchDto): boolean {
   const value = parseLeafValue(mismatch.restoreValue, leaf);
   if (!value) return false;
 
-  configEditor.applyEdit(editKeyForLeaf(mismatch.nodeKey, leaf.space, leaf.address), value);
+  const key = editKeyForLeaf(mismatch.nodeKey, leaf.space, leaf.address);
+  // A facility's Restore is staged by that facility, like its other generated edits.
+  if (mismatch.owner.kind === 'facility') {
+    configEditor.applyEdit(key, value, { facilityId: mismatch.owner.facilityId });
+  } else {
+    configEditor.applyEdit(key, value);
+  }
   return true;
 }

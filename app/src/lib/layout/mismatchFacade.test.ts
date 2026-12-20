@@ -1,6 +1,15 @@
 /** Spec 022 / S6 — mismatch reads on the layout facade, against real stores (no mocks). */
 
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { facilitiesStore } from '$lib/stores/facilities.svelte';
+import { behaviorTemplatesStore } from '$lib/stores/behaviorTemplates.svelte';
+import type { BehaviorTemplate } from '$lib/api/behaviorTemplates';
+
+const TEMPLATE: BehaviorTemplate = {
+  templateId: 'block-indicator', displayName: 'Block Indicator', mapping: [],
+  slots: [{ label: 'input', displayLabel: 'block', kind: 'producer', requiredRole: 'block-occupancy', minChannels: 1, maxChannels: 1 }],
+};
+vi.mock('$lib/api/behaviorTemplates', () => ({ listBehaviorTemplates: async () => [TEMPLATE] }));
 import { effectiveLayoutStore } from './effectiveLayoutStore.svelte';
 import { effectiveNodeStore } from './effectiveNodeStore.svelte';
 import { mismatchesStore } from '$lib/stores/mismatches.svelte';
@@ -30,11 +39,11 @@ describe('effectiveLayoutStore mismatch reads (Spec 022 / S6)', () => {
   beforeEach(() => mismatchesStore.reset());
 
   it('lists mismatches for a node and for a channel owner', () => {
-    mismatchesStore.replace([
+    mismatchesStore.replace({ unchecked: [], pinClashes: [], mismatches: [
       mismatch(),
       mismatch({ nodeKey: '020157000002', owner: FACILITY }),
       mismatch({ path: 'seg:0/elem:4', offset: '0x00000011', owner: { ...CHANNEL, channelId: 'ch-2' } }),
-    ], 1);
+    ] }, 1);
 
     expect(effectiveLayoutStore.mismatchesForNode('02.01.57.00.00.01')).toHaveLength(2);
     expect(effectiveLayoutStore.mismatchesForChannel('ch-1').map((m) => m.path)).toEqual(['seg:0/elem:3']);
@@ -42,7 +51,7 @@ describe('effectiveLayoutStore mismatch reads (Spec 022 / S6)', () => {
   });
 
   it('reports a leaf status by space and address, with the expected value, explanations and owner', () => {
-    mismatchesStore.replace([mismatch()], 1);
+    mismatchesStore.replace({ mismatches: [mismatch()], unchecked: [], pinClashes: [] }, 1);
 
     expect(effectiveLayoutStore.mismatchAt(NODE, leaf(253, 16, ['seg:0', 'elem:3']))).toEqual({
       expected: '5', explanations: ['Required by Yard Lamp'], owner: CHANNEL, mismatch: mismatch(),
@@ -52,15 +61,15 @@ describe('effectiveLayoutStore mismatch reads (Spec 022 / S6)', () => {
   });
 
   it('describes a restricted and a not-in rule in the expected text', () => {
-    mismatchesStore.replace([mismatch({ rule: { kind: 'restricted', allowed: ['1', '2'] } })], 1);
+    mismatchesStore.replace({ mismatches: [mismatch({ rule: { kind: 'restricted', allowed: ['1', '2'] } })], unchecked: [], pinClashes: [] }, 1);
     expect(effectiveLayoutStore.mismatchAt(NODE, leaf(253, 16, []))?.expected).toBe('1 or 2');
-    mismatchesStore.replace([mismatch({ rule: { kind: 'notIn', denied: ['0'] } })], 2);
+    mismatchesStore.replace({ mismatches: [mismatch({ rule: { kind: 'notIn', denied: ['0'] } })], unchecked: [], pinClashes: [] }, 2);
     expect(effectiveLayoutStore.mismatchAt(NODE, leaf(253, 16, []))?.expected).toBe('not 0');
   });
 
   it('is not an unsaved layer: a mismatch changes neither isDirty nor the dirty breakdown', () => {
     const before = { ...effectiveNodeStore.dirtyBreakdown };
-    mismatchesStore.replace([mismatch()], 1);
+    mismatchesStore.replace({ mismatches: [mismatch()], unchecked: [], pinClashes: [] }, 1);
 
     expect(effectiveNodeStore.isDirty).toBe(false);
     expect(effectiveNodeStore.dirtyBreakdown).toEqual(before);
@@ -80,5 +89,66 @@ describe('effectiveLayoutStore mismatch reads (Spec 022 / S6)', () => {
     expect(effectiveLayoutStore.managedFieldsForNode(NODE)?.owners).toHaveLength(1);
     expect(asked).toEqual([NODE]);
     mismatchesStore.setDemandHandler(null);
+  });
+
+  it('lists mismatches a facility owns, and includes them in the node reads', () => {
+    mismatchesStore.replace({ unchecked: [], pinClashes: [], mismatches: [
+      mismatch(),
+      mismatch({ path: 'seg:0/elem:5', offset: '0x00000012', owner: FACILITY }),
+      mismatch({ path: 'seg:0/elem:6', offset: '0x00000013', owner: { ...FACILITY, facilityId: 'f-2' } }),
+    ] }, 1);
+
+    expect(effectiveLayoutStore.mismatchesForFacility('f-1').map((m) => m.path)).toEqual(['seg:0/elem:5']);
+    expect(effectiveLayoutStore.mismatchesForFacility('nope')).toEqual([]);
+    expect(effectiveLayoutStore.mismatchesForNode(NODE).map((m) => m.path)).toEqual(['seg:0/elem:3', 'seg:0/elem:5', 'seg:0/elem:6']);
+  });
+
+  const unchecked = (facilityId: string, nodeKeys: string[]) => ({
+    facilityId, name: facilityId, nodeKeys, reason: 'signalWiringMissing' as const, detail: 'd',
+  });
+
+  it('lists the facilities that could not be checked, by node and by facility', () => {
+    mismatchesStore.replace({ mismatches: [], pinClashes: [], unchecked: [
+      unchecked('f-1', ['02.01.57.00.00.01', '020157000009']),
+      unchecked('f-2', ['020157000002']),
+    ] }, 1);
+
+    expect(effectiveLayoutStore.uncheckedForNode(NODE).map((u) => u.facilityId)).toEqual(['f-1']);
+    expect(effectiveLayoutStore.uncheckedForNode('02.01.57.00.00.02').map((u) => u.facilityId)).toEqual(['f-2']);
+    expect(effectiveLayoutStore.uncheckedForNode('020157000077')).toEqual([]);
+    expect(effectiveLayoutStore.uncheckedForFacility('f-2')).toHaveLength(1);
+    expect(effectiveLayoutStore.uncheckedForFacility('nope')).toEqual([]);
+  });
+
+  it('lists the pin clashes of a facility', () => {
+    const clash = (facilityId: string, pin: number) => ({
+      facilityId, entryId: 'e', nodeKey: NODE, pin, owner: { kind: 'samePanel' as const, row: 1 },
+    });
+    mismatchesStore.replace({ mismatches: [], unchecked: [], pinClashes: [clash('f-1', 3), clash('f-2', 4)] }, 1);
+
+    expect(effectiveLayoutStore.pinClashesForFacility('f-1').map((c) => c.pin)).toEqual([3]);
+    expect(effectiveLayoutStore.pinClashesForFacility('nope')).toEqual([]);
+  });
+
+  it('does not change Facility Status: mismatches, unchecked state and pin clashes are not status inputs', async () => {
+    await behaviorTemplatesStore.loadBehaviorTemplates();
+    facilitiesStore.hydrateBaseline([
+      { facilityId: 'f-1', templateId: 'block-indicator', name: 'Panel', slotBindings: { input: ['ch-1'] } },
+      { facilityId: 'f-2', templateId: 'block-indicator', name: 'Empty', slotBindings: { input: [] } },
+    ]);
+    const before = [effectiveLayoutStore.facilityStatus('f-1'), effectiveLayoutStore.facilityStatus('f-2')];
+    const panelBefore = effectiveLayoutStore.panelStatus('f-1');
+
+    mismatchesStore.replace({
+      mismatches: [mismatch({ owner: FACILITY })],
+      unchecked: [unchecked('f-1', [NODE])],
+      pinClashes: [{ facilityId: 'f-1', entryId: 'e', nodeKey: NODE, pin: 3, owner: { kind: 'samePanel', row: 1 } }],
+    }, 1);
+
+    expect(before).toEqual(['Wired', 'Incomplete']);
+    expect([effectiveLayoutStore.facilityStatus('f-1'), effectiveLayoutStore.facilityStatus('f-2')]).toEqual(before);
+    expect(effectiveLayoutStore.panelStatus('f-1')).toEqual(panelBefore);
+    facilitiesStore.reset();
+    behaviorTemplatesStore.reset();
   });
 });

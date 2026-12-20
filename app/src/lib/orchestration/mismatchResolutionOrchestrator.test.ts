@@ -75,6 +75,19 @@ describe('mismatchResolutionOrchestrator.restoreMismatch', () => {
     expect(configChangesStore.visibleValue(editKeyForLeaf(NODE_KEY, 253, 16))).toEqual({ type: 'int', value: 1 });
   });
 
+  it('stages Restore with the facility as the draft origin for a facility mismatch, and none for a channel mismatch', () => {
+    seedTree(makeLeaf());
+
+    expect(restoreMismatch(makeMismatch({ owner: { kind: 'facility', facilityId: 'f-1', name: 'Panel' } }))).toBe(true);
+    expect(configChangesStore.draftEntries()).toEqual([
+      { key: editKeyForLeaf(NODE_KEY, 253, 16), value: { type: 'int', value: 1 }, origin: { facilityId: 'f-1' } },
+    ]);
+
+    configChangesStore.resetForNewLayout();
+    expect(restoreMismatch(makeMismatch({ owner: { kind: 'channel', channelId: 'c', name: 'C', style: 's' } }))).toBe(true);
+    expect(configChangesStore.draftEntries()[0].origin).toBeUndefined();
+  });
+
   it('does nothing while any re-read is running', () => {
     seedTree(makeLeaf());
     nodeRereadStore.start('09.00.99.05.00.01', 'r1');

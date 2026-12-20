@@ -8,6 +8,8 @@ import { channelsStore } from '$lib/stores/channels.svelte';
 import { eventStateStore } from '$lib/stores/eventState.svelte';
 import { pendingChangesStore } from '$lib/stores/pendingChanges.svelte';
 import { nodeRoster, type NodeRosterEntry } from '$lib/stores/nodeRoster.svelte';
+import { mismatchesStore } from '$lib/stores/mismatches.svelte';
+import type { MismatchDto, PinClashDto } from '$lib/api/reread';
 import PanelCard from './PanelCard.svelte';
 
 /** Stubs the node roster the way the Lamp-row tests do; the getter is read-only on the store. */
@@ -75,6 +77,7 @@ beforeEach(() => {
   channelsStore.reset();
   eventStateStore.clear();
   pendingChangesStore.clear();
+  mismatchesStore.reset();
   rosterSpy().mockReturnValue([boardEntry()]);
 });
 
@@ -187,5 +190,73 @@ describe('PanelCard', () => {
     expect(screen.getByText('Waiting')).toBeTruthy();
     expect(screen.getByText(/1 change waiting on Tower Signals: Timed out/)).toBeTruthy();
     expect(screen.getByText(/1 change not yet written to Tower Signals/)).toBeTruthy();
+  });
+});
+
+describe('PanelCard board check (Spec 022 / S8)', () => {
+  const mismatchOf = (path: string, explanation: string): MismatchDto => ({
+    nodeKey: BOARD, path, space: 253, offset: '0x00000010', elementPath: ['seg:0', 'elem:0'],
+    kind: 'valueBreaksRule', effectiveValue: '9', rule: { kind: 'fixed', value: '3' },
+    owner: { kind: 'facility', facilityId: 'p-1', name: 'Eagle Creek fascia' },
+    restoreValue: '3', resolutions: ['restore', 'changeSetup', 'leave'], explanations: [explanation],
+  });
+
+  it('shows the board-check chip with the field count and lists the fields in the tooltip, leaving the status alone', () => {
+    seedWired();
+    mismatchesStore.replace({ unchecked: [], pinClashes: [], mismatches: [
+      mismatchOf('seg:0/elem:0', 'Lamp 1 needs pin 3'), mismatchOf('seg:0/elem:1', 'Lamp 2 needs pin 9'),
+    ] }, 1);
+    show(panel([{ entryId: 'e1', blockId: 'b1', lampChannelId: 'l1' }]));
+    const chip = screen.getByText("Doesn't match the board (2 fields)");
+    expect(chip).toHaveAttribute('title', 'Lamp 1 needs pin 3\nLamp 2 needs pin 9');
+    expect(screen.getByText('Wired')).toBeTruthy();
+  });
+
+  const clashOf = (entryId: string, owner: PinClashDto['owner']): PinClashDto => ({
+    facilityId: 'p-1', entryId, nodeKey: BOARD, pin: 9, owner,
+  });
+
+  it.each([
+    [{ kind: 'mast', mast: 2 } as const, 'Pin 9 is also used by signal mast 2'],
+    [{ kind: 'facility', facilityId: 'f-9', facilityName: 'Yard throat' } as const, 'Pin 9 is also used by Yard throat'],
+    [{ kind: 'samePanel', row: 2 } as const, 'Pin 9 is also used by another lamp on this panel'],
+    [{ kind: 'outsideRow', row: 5 } as const, 'Pin 9 is also used by lamp row 5'],
+  ])('warns on the clashing lamp tile for owner %j, without counting it as a mismatch or changing the status', (owner, text) => {
+    seedWired();
+    mismatchesStore.replace({ mismatches: [], unchecked: [], pinClashes: [clashOf('e1', owner)] }, 1);
+    show(panel([
+      { entryId: 'e1', blockId: 'b1', lampChannelId: 'l1' },
+      { entryId: 'e2', blockId: 'b2', lampChannelId: 'l2' },
+    ]));
+    const tiles = screen.getAllByTestId('panel-tile');
+    expect(within(tiles[0]).getByText(text)).toBeTruthy();
+    expect(within(tiles[1]).queryByText(/is also used by/)).toBeNull();
+    expect(screen.queryByText(/Doesn't match the board/)).toBeNull();
+    expect(screen.getByText('Wired')).toBeTruthy();
+  });
+
+  it('shows only the new pin from the effective tree when it drifted and nothing clashes', () => {
+    seedWired();
+    const entry = boardEntry();
+    // The board now has Lamp Selection 3 on row 1 (was 9 when the lamp was wired).
+    const tree = entry.tree as unknown as { segments: { children: { children: { children: { value: { value: number } }[] }[] }[] }[] };
+    tree.segments[0].children[0].children[0].children[0].value.value = 3;
+    rosterSpy().mockReturnValue([entry]);
+    show(panel([{ entryId: 'e1', blockId: 'b1', lampChannelId: 'l1' }]));
+    const tile = screen.getByTestId('panel-tile');
+    expect(tile).toHaveTextContent('#3 H1-R');
+    expect(tile).not.toHaveTextContent('#9 H3-G');
+    expect(screen.queryByText(/is also used by/)).toBeNull();
+  });
+
+  it("says why the panel could not be checked and leaves the status alone", () => {
+    seedWired();
+    mismatchesStore.replace({ mismatches: [], pinClashes: [], unchecked: [
+      { facilityId: 'p-1', name: 'Eagle Creek fascia', nodeKeys: [BOARD], reason: 'nodeTreeMissing', detail: 'Tower Signals has not been read yet' },
+    ] }, 1);
+    show(panel([{ entryId: 'e1', blockId: 'b1', lampChannelId: 'l1' }]));
+    expect(screen.getByText("Can't check: Tower Signals has not been read yet")).toBeTruthy();
+    expect(screen.queryByText(/Doesn't match the board/)).toBeNull();
+    expect(screen.getByText('Wired')).toBeTruthy();
   });
 });

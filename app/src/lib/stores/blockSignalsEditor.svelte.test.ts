@@ -8,21 +8,20 @@ const statuses = () => store.steps.map((s) => s.status);
 
 function seed(): BlockSignalsEditSeed {
   return {
-    facilityId: 'abs-1',
-    name: 'Cedar Hill',
-    wiring: { 'sig-1': { nodeKey: 'node-a', redOutput: 1, greenOutput: 2 } },
-    record: {
+    line: {
+      facilityId: 'abs-1',
+      facilityName: 'Cedar Hill',
       direction: 'eastward',
       movements: 'oneDirection',
       entranceEnd: { kind: 'noPlant' },
       exitEnd: { kind: 'nothingBeyond' },
       blocks: [{ blockId: 'block:cedar', name: 'Cedar Hill', joinedToPrevious: false, turnouts: [] }],
       settings: { aspects: 3, turnoutNotLined: 'stop', approachLighting: 'alwaysLit' },
-      signals: [{
-        signalId: 'sig-1', name: 'Cedar Hill East', protectedBlock: 'block:cedar', channelId: 'ch-1',
-        resources: { nodeKey: '020157000001', mast: 1, trackCircuits: [] },
-      }],
+      signalOverrides: [],
+      signalNames: { 'sig-1': 'Cedar Hill East' },
+      release: [],
     },
+    wiring: { 'sig-1': { nodeKey: 'node-a', redOutput: 1, greenOutput: 2 } },
   };
 }
 

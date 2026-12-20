@@ -5,19 +5,19 @@ pub mod compose;
 use std::collections::HashMap;
 
 use bowties_core::{
-    layout::channels::{ChannelBinding, ChannelRole, InformationChannel},
-    layout::state::LayoutState,
+    layout::channels::{ChannelRole, InformationChannel},
     node_key::NodeKey,
-    node_tree::{parse_event_id_hex, NodeConfigTree},
+    node_tree::NodeConfigTree,
     profile::StructureProfile,
     signaling::{
         compiler::{BlockOccupancyEvents, CompileIssue, NodeConfigEdit, UntrackedOwnerRelease},
+        detection::{block_occupancy_events, resolved_detection_events},
         facts::{effective_trees, outside_mast_owners, overlay_releases, signal_hardware_facts},
         outputs::attribute_output_facilities,
         preview_block_signals_with_hardware,
         slots::claimed_slots_from_facilities,
         ProposalIssue, ReleaseRequest, SignalHardwareFacts,
-        BlockSignalsPreview, BlockSignalsRequest, SavedSignalIdentity,
+        BlockSignalsPreview, BlockSignalsRequest,
     },
 };
 
@@ -87,7 +87,7 @@ pub fn propose(
         // The layout owns the block's name; the list keeps its order, joins and turnouts.
         selected.name = channel.name.clone();
 
-        let event_ids = resolved_detection_events(facts, channel);
+        let event_ids = resolved_detection_events(channel, |key| facts.trees.get(key));
         let missing_states = ["occupied", "clear"]
             .into_iter()
             .filter(|state| !event_ids.contains_key(*state))
@@ -107,77 +107,12 @@ pub fn propose(
     Ok(preview)
 }
 
-/// The saved signals of an existing facility, so editing keeps their IDs.
-/// Empty when the facility is new or has no Automatic Block Signals record.
-pub(crate) fn saved_signals_from_layout(
-    layout: &LayoutState,
-    facility_id: &str,
-) -> Vec<SavedSignalIdentity> {
-    layout
-        .effective_facilities()
-        .facilities
-        .iter()
-        .find(|f| f.facility_id == facility_id)
-        .and_then(|f| f.block_signals.as_ref())
-        .map(|record| {
-            record
-                .signals
-                .iter()
-                .map(|s| SavedSignalIdentity {
-                    signal_id: s.signal_id.clone(),
-                    protected_block: s.protected_block.clone(),
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-}
+pub(crate) use bowties_core::facility_check::saved_signals_from_layout;
 
 /// A block's occupied/clear events as resolved from the effective trees; each
 /// is `None` when the block has no occupancy channel or the event is unknown.
 pub(crate) fn occupancy_events(facts: &ProposalFacts, block_id: &str) -> BlockOccupancyEvents {
-    let events = facts
-        .channels
-        .iter()
-        .find(|c| c.id == block_id && c.role == ChannelRole::BlockOccupancy)
-        .map(|channel| resolved_detection_events(facts, channel))
-        .unwrap_or_default();
-    let event = |state: &str| events.get(state).and_then(|hex| parse_event_id_hex(hex));
-    BlockOccupancyEvents { block_id: block_id.to_string(), occupied: event("occupied"), clear: event("clear") }
-}
-
-fn resolved_detection_events(
-    facts: &ProposalFacts,
-    channel: &InformationChannel,
-) -> HashMap<String, String> {
-    let ChannelBinding::ConnectorInput {
-        node_key,
-        connector,
-        input,
-    } = &channel.binding
-    else {
-        return HashMap::new();
-    };
-    let Ok(node_key) = NodeKey::parse(node_key) else {
-        return HashMap::new();
-    };
-    let Some(tree) = facts.trees.get(&node_key) else {
-        return HashMap::new();
-    };
-    let Some(mapping) = detection_event_mapping(&channel.style) else {
-        return HashMap::new();
-    };
-
-    bowties_core::channel_events::resolve_channel_event_ids(tree, connector, *input, &mapping)
-}
-
-fn detection_event_mapping(style: &str) -> Option<HashMap<String, u32>> {
-    match style {
-        "bod-block-detector-input" => Some(HashMap::from([
-            ("occupied".to_string(), 0),
-            ("clear".to_string(), 1),
-        ])),
-        _ => None,
-    }
+    block_occupancy_events(&facts.channels, block_id, |key| facts.trees.get(key))
 }
 
 /// Index the effective trees of the named nodes by the caller's node-key string,

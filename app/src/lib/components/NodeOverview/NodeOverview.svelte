@@ -9,6 +9,7 @@
   import { REREAD_IN_PROGRESS_MESSAGE } from '$lib/utils/rereadEligibility';
   import Button from '$lib/components/Dialog/Button.svelte';
   import type { MismatchDto, ManagedFieldSummaryDto } from '$lib/layout';
+  import type { UncheckedFacilityDto } from '$lib/api/reread';
 
   interface Props {
     nodeId: NodeKeyInput;
@@ -20,12 +21,16 @@
     onCancel?: () => void;
     /** Stage the mismatch's expected value as an unsaved edit; the route owns the workflow. */
     onRestore?: (mismatch: MismatchDto) => void;
+    /** Open the editor of the facility that owns a mismatch; the route owns the workflow. */
+    onEditFacility?: (facilityId: string) => void;
     /** True while any node re-read runs; Restore is unavailable then. */
     anyReading?: boolean;
     /** Managed fields on this node whose value breaks their owner's rule (Spec 022 / S6). */
     mismatches?: MismatchDto[];
     /** The node's managed fields by owner; undefined while loading. */
     managedFields?: ManagedFieldSummaryDto;
+    /** Facilities on this node that Bowties cannot check, with why (Spec 022 / S8). */
+    unchecked?: UncheckedFacilityDto[];
   }
 
   let {
@@ -35,9 +40,11 @@
     onReread,
     onCancel,
     onRestore,
+    onEditFacility,
     anyReading = false,
     mismatches = [],
     managedFields,
+    unchecked = [],
   }: Props = $props();
 
   const FAILURE_MESSAGES: Record<RereadFailure, string> = {
@@ -105,6 +112,8 @@
         explanations: m.explanations,
         canRestore: m.resolutions.includes('restore'),
         showDaughterboardHint: m.owner.kind === 'channel' && m.resolutions.includes('changeSetup'),
+        editFacilityId:
+          m.owner.kind === 'facility' && m.resolutions.includes('changeSetup') ? m.owner.facilityId : null,
         mismatch: m,
       };
     }),
@@ -229,6 +238,9 @@
                 {#if row.showDaughterboardHint}
                   <div class="mismatch-explanation">To change the setup, select a different daughterboard for this connector.</div>
                 {/if}
+                {#if row.editFacilityId}
+                  <Button appearance="subtle" onclick={() => onEditFacility?.(row.editFacilityId!)}>Edit facility</Button>
+                {/if}
               </td>
               <td class="change-values">{row.actual}</td>
               <td class="change-values">{row.expected}</td>
@@ -246,6 +258,14 @@
           {/each}
         </tbody>
       </table>
+    </section>
+  {/if}
+
+  {#if unchecked.length > 0}
+    <section class="unchecked" aria-label="Can't check">
+      {#each unchecked as item (item.facilityId)}
+        <p class="unchecked-notice">Bowties can't check {item.name}: {item.detail}</p>
+      {/each}
     </section>
   {/if}
 
@@ -289,6 +309,15 @@
   .mismatch-owner {
     font-size: var(--fluent-fontSizeBase200, 12px);
     color: var(--fluent-neutralForeground3, #616161);
+  }
+
+  .unchecked {
+    margin-top: 20px;
+  }
+
+  .unchecked-notice {
+    margin: 0 0 4px;
+    color: var(--fluent-warningGlyph, #bc4b09);
   }
 
   .managed-empty {

@@ -24,6 +24,23 @@ vi.mock('$lib/api/layout', () => ({
   clearLayoutDrafts: vi.fn(async () => undefined),
   discardCapturedChanges: vi.fn(async () => undefined),
 }));
+vi.mock('$lib/api/facilitySeed', () => ({
+  getFacilityEditSeed: vi.fn(async () => ({
+    kind: 'blockSignals',
+    line: {
+      facilityId: 'abs-1', facilityName: 'Cedar Hill', direction: 'eastward', movements: 'oneDirection',
+      blocks: [
+        { blockId: 'b1', name: 'Cedar', joinedToPrevious: false, turnouts: [] },
+        { blockId: 'b2', name: 'Mill', joinedToPrevious: false, turnouts: [] },
+        { blockId: 'b3', name: 'Quarry', joinedToPrevious: false, turnouts: [] },
+      ],
+      entranceEnd: { kind: 'noPlant' }, exitEnd: { kind: 'nothingBeyond' },
+      settings: { aspects: 3, turnoutNotLined: 'stop', approachLighting: 'alwaysLit' },
+      signalOverrides: [], signalNames: { s1: 'Cedar East' }, release: [],
+    },
+    wiring: [{ signalId: 's1', nodeKey: '050101018800', redOutput: 1, greenOutput: 2 }],
+  })),
+}));
 vi.mock('$lib/api/signaling', () => ({
   composeBlockSignals: vi.fn(),
   previewBlockSignals: vi.fn(),

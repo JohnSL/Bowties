@@ -410,7 +410,7 @@ describe('registry-based dispatch', () => {
     const { mismatchesStore } = await import('$lib/stores/mismatches.svelte');
     expect(layoutScopedParticipants).toContain(mismatchRefreshOrchestrator);
 
-    mismatchesStore.replace([{ nodeKey: 'A' } as any], 4);
+    mismatchesStore.replace({ mismatches: [{ nodeKey: 'A' } as any], unchecked: [], pinClashes: [] }, 4);
     await layoutLifecycleOrchestrator.resetForNewLayout({ connected: false });
     expect(mismatchesStore.list).toEqual([]);
   });

@@ -24,7 +24,7 @@ Bench setup:
    - Unplug the node mid-read: the row shows the failure reason and Retry.
 6. **Queue (FR-005a).** Re-read node A, then node B at once. B shows "Waiting…". Cancel B while it waits. Re-read B again after A finishes.
 7. **Restricted change (US3-2).** In JMRI, set a restricted channel field to another allowed value. Re-read: the change is listed as a managed field, with no mismatch.
-8. **Mismatch (US3-1, US3-5).** In JMRI, change a field the facility produces, such as a Logic conditional or Lamp Selection. Re-read.
+8. **Mismatch (US3-1, US3-5).** In JMRI, change a field the facility produces, such as a Logic conditional or an ABS mast's appearance Lamp Selection. Re-read. (A Panel lamp's pin is the node's: changing it is an ordinary change, not a mismatch. If the new pin clashes with another owner, the Panel card warns.)
    - The mismatch shows on the overview, as a row marker, and on the facility card or channel row.
    - Facility Status is unchanged.
    - Save, close and reopen: the mismatch is still shown.

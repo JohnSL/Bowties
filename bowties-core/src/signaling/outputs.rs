@@ -8,74 +8,120 @@
 //! conflict. The number of replicated Direct Lamp rows is the authoritative
 //! output capacity.
 
-use std::collections::HashMap;
 
 use super::{OutputFacility, SignalHardwareHost, SignalOutput, SignalOutputOwner};
 use crate::layout::channels::ChannelsDocument;
-use crate::layout::facilities::FacilitiesDocument;
+use crate::layout::facilities::{FacilitiesDocument, Facility};
 use crate::panel::panel_lamp_rows;
 use crate::node_key::NodeKey;
 use crate::node_tree::{
     replication_instances, ConfigNode, ConfigValue, NodeConfigTree,
 };
 
-/// Interpret the configuration into one [`SignalOutput`] per physical output.
-pub fn signal_outputs_from_configuration(tree: &NodeConfigTree) -> Result<Vec<SignalOutput>, String> {
-    let direct_lamp_segment = tree
-        .segments
-        .iter()
-        .find(|segment| segment.name == "Direct Lamp Control")
-        .ok_or_else(|| "Direct Lamp Control configuration is unavailable.".to_string())?;
-    let lamps = replication_instances(&direct_lamp_segment.children, "Lamp");
-    if lamps.is_empty() {
-        return Err("Direct Lamp Control has no authoritative output rows.".to_string());
-    }
-    let output_count = lamps.len() as u32;
-    let mut owners = HashMap::<u32, SignalOutputOwner>::new();
-    for lamp in lamps {
-        let selection = required_int_leaf(&lamp.children, "Lamp Selection")?;
-        record_output_owner(
-            &mut owners,
-            selection,
-            output_count,
-            SignalOutputOwner::DirectLamp(lamp.instance),
-        )?;
+/// Every owner that selects each physical output, read leniently from the
+/// configuration. A pin selected by two owners lists both, so a caller can
+/// name a clash that [`signal_outputs_from_configuration`] reports as an error.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OutputClaimants {
+    /// Replicated Direct Lamp rows: the board's output capacity.
+    pub output_count: u32,
+    /// Owners per output ordinal, in reading order; an owner is listed once
+    /// per output (a mast reusing a lamp across rules counts once).
+    by_output: std::collections::BTreeMap<u32, Vec<SignalOutputOwner>>,
+    /// What could not be read or does not add up, in reading order. The first
+    /// is the error the strict interpretation returns.
+    problems: Vec<String>,
+}
+
+impl OutputClaimants {
+    /// The owners selecting `ordinal`, in reading order.
+    pub fn on_output(&self, ordinal: u32) -> &[SignalOutputOwner] {
+        self.by_output.get(&ordinal).map(Vec::as_slice).unwrap_or(&[])
     }
 
-    let mast_segment = tree
-        .segments
-        .iter()
-        .find(|segment| segment.name == "Rule to Aspect")
-        .ok_or_else(|| "Rule to Aspect configuration is unavailable.".to_string())?;
+    fn claim(&mut self, selection: i64, owner: SignalOutputOwner) {
+        if selection == 0 {
+            return;
+        }
+        let Some(ordinal) = u32::try_from(selection).ok().filter(|o| (1..=self.output_count).contains(o)) else {
+            self.problems.push(format!("{owner} selects invalid output {selection}."));
+            return;
+        };
+        let owners = self.by_output.entry(ordinal).or_default();
+        if owners.contains(&owner) {
+            return;
+        }
+        if let Some(previous) = owners.last() {
+            self.problems.push(format!("Output {ordinal} is claimed by both {previous} and {owner}."));
+        }
+        owners.push(owner);
+    }
+}
+
+/// Read every output's claimants from the configuration. Pure over the tree.
+pub fn output_claimants(tree: &NodeConfigTree) -> OutputClaimants {
+    let mut out = OutputClaimants::default();
+    let Some(direct_lamp_segment) = tree.segments.iter().find(|segment| segment.name == "Direct Lamp Control")
+    else {
+        out.problems.push("Direct Lamp Control configuration is unavailable.".to_string());
+        return out;
+    };
+    let lamps = replication_instances(&direct_lamp_segment.children, "Lamp");
+    if lamps.is_empty() {
+        out.problems.push("Direct Lamp Control has no authoritative output rows.".to_string());
+        return out;
+    }
+    out.output_count = lamps.len() as u32;
+    for lamp in lamps {
+        match required_int_leaf(&lamp.children, "Lamp Selection") {
+            Ok(selection) => out.claim(selection, SignalOutputOwner::DirectLamp(lamp.instance)),
+            Err(problem) => out.problems.push(problem),
+        }
+    }
+
+    let Some(mast_segment) = tree.segments.iter().find(|segment| segment.name == "Rule to Aspect") else {
+        out.problems.push("Rule to Aspect configuration is unavailable.".to_string());
+        return out;
+    };
     for mast in replication_instances(&mast_segment.children, "Mast") {
-        let processing = required_int_leaf(&mast.children, "Mast Processing")?;
+        let processing = match required_int_leaf(&mast.children, "Mast Processing") {
+            Ok(processing) => processing,
+            Err(problem) => {
+                out.problems.push(problem);
+                continue;
+            }
+        };
         if processing == 0 {
             continue;
         }
         if !(1..=2).contains(&processing) {
-            return Err(format!(
-                "Mast {} has an unknown Mast Processing value {}.",
-                mast.instance, processing
-            ));
+            out.problems.push(format!("Mast {} has an unknown Mast Processing value {}.", mast.instance, processing));
+            continue;
         }
         for rule in replication_instances(&mast.children, "Rule") {
             for appearance in replication_instances(&rule.children, "Appearance") {
-                let selection = required_int_leaf(&appearance.children, "Lamp Selection")?;
-                record_output_owner(
-                    &mut owners,
-                    selection,
-                    output_count,
-                    SignalOutputOwner::Mast(mast.instance),
-                )?;
+                match required_int_leaf(&appearance.children, "Lamp Selection") {
+                    Ok(selection) => out.claim(selection, SignalOutputOwner::Mast(mast.instance)),
+                    Err(problem) => out.problems.push(problem),
+                }
             }
         }
     }
+    out
+}
 
-    Ok((1..=output_count)
+/// Interpret the configuration into one [`SignalOutput`] per physical output.
+/// Strict: the first problem [`output_claimants`] reads is the error.
+pub fn signal_outputs_from_configuration(tree: &NodeConfigTree) -> Result<Vec<SignalOutput>, String> {
+    let claimants = output_claimants(tree);
+    if let Some(problem) = claimants.problems.into_iter().next() {
+        return Err(problem);
+    }
+    Ok((1..=claimants.output_count)
         .map(|ordinal| SignalOutput {
             ordinal,
             label: signal_lcc_output_label(ordinal),
-            owner: owners.remove(&ordinal),
+            owner: claimants.by_output.get(&ordinal).and_then(|owners| owners.first().copied()),
             facility: None,
         })
         .collect())
@@ -90,31 +136,37 @@ pub fn attribute_output_facilities(
     facilities: &FacilitiesDocument,
     channels: &ChannelsDocument,
 ) {
-    let same_node = |key: &str, host_key: &NodeKey| NodeKey::parse(key).is_ok_and(|key| &key == host_key);
     for host in hosts {
         let Ok(host_key) = NodeKey::parse(&host.node_key) else { continue };
         for output in &mut host.outputs {
-            let claimant = match output.owner {
-                Some(SignalOutputOwner::Mast(mast)) => facilities.facilities.iter().find(|facility| {
-                    facility.block_signals.as_ref().is_some_and(|record| {
-                        record
-                            .signals
-                            .iter()
-                            .any(|s| s.resources.mast == mast && same_node(&s.resources.node_key, &host_key))
-                    })
-                }),
-                Some(SignalOutputOwner::DirectLamp(row)) => facilities.facilities.iter().find(|facility| {
-                    panel_lamp_rows(facility, channels)
-                        .iter()
-                        .any(|(node_key, lamp_row)| *lamp_row == row && same_node(node_key, &host_key))
-                }),
-                None => continue,
-            };
-            output.facility = claimant.map(|facility| OutputFacility {
+            let Some(owner) = output.owner else { continue };
+            output.facility = owning_facility(owner, &host_key, facilities, channels).map(|facility| OutputFacility {
                 facility_id: facility.facility_id.clone(),
                 name: facility.name.clone(),
             });
         }
+    }
+}
+
+/// The Bowties facility that holds `owner` on the board `node_key`: the one
+/// with a signal whose resources name the mast, or the panel whose lamp channel
+/// is bound to the Direct Lamp row. Node keys are compared canonically.
+pub fn owning_facility<'a>(
+    owner: SignalOutputOwner,
+    node_key: &NodeKey,
+    facilities: &'a FacilitiesDocument,
+    channels: &ChannelsDocument,
+) -> Option<&'a Facility> {
+    let same_node = |key: &str| NodeKey::parse(key).is_ok_and(|key| &key == node_key);
+    match owner {
+        SignalOutputOwner::Mast(mast) => facilities.facilities.iter().find(|facility| {
+            facility.block_signals.as_ref().is_some_and(|record| {
+                record.signals.iter().any(|s| s.resources.mast == mast && same_node(&s.resources.node_key))
+            })
+        }),
+        SignalOutputOwner::DirectLamp(row) => facilities.facilities.iter().find(|facility| {
+            panel_lamp_rows(facility, channels).iter().any(|(key, lamp_row)| *lamp_row == row && same_node(key))
+        }),
     }
 }
 
@@ -142,31 +194,6 @@ fn find_int_leaf(children: &[ConfigNode], name: &str) -> Option<Result<i64, Stri
         }
     }
     None
-}
-
-fn record_output_owner(
-    owners: &mut HashMap<u32, SignalOutputOwner>,
-    selection: i64,
-    output_count: u32,
-    owner: SignalOutputOwner,
-) -> Result<(), String> {
-    if selection == 0 {
-        return Ok(());
-    }
-    let ordinal = u32::try_from(selection)
-        .ok()
-        .filter(|ordinal| (1..=output_count).contains(ordinal))
-        .ok_or_else(|| format!("{owner} selects invalid output {selection}."))?;
-    if let Some(previous_owner) = owners.insert(ordinal, owner) {
-        if previous_owner == owner {
-            return Ok(());
-        }
-        return Err(format!(
-            "Output {} is claimed by both {} and {}.",
-            ordinal, previous_owner, owner
-        ));
-    }
-    Ok(())
 }
 
 fn signal_lcc_output_label(ordinal: u32) -> String {
@@ -375,6 +402,29 @@ mod tests {
         set_int(&mut tree, "Direct Lamp Control/Lamp[2]/Lamp Selection", 3);
         let err = signal_outputs_from_configuration(&tree).unwrap_err();
         assert_eq!(err, "Output 3 is claimed by both Direct lamp 1 and Direct lamp 2.");
+    }
+
+    #[test]
+    fn claimants_list_every_owner_of_a_contested_output() {
+        let mut two_masts = tree();
+        set_int(&mut two_masts, &mast_processing(1), 1);
+        set_int(&mut two_masts, &mast_processing(2), 1);
+        set_int(&mut two_masts, &mast_lamp(1, 1, 1), 3);
+        set_int(&mut two_masts, &mast_lamp(2, 1, 1), 3);
+        let mut lamp_and_mast = tree();
+        set_int(&mut lamp_and_mast, "Direct Lamp Control/Lamp[1]/Lamp Selection", 3);
+        set_int(&mut lamp_and_mast, &mast_processing(1), 1);
+        set_int(&mut lamp_and_mast, &mast_lamp(1, 1, 1), 3);
+        let mut two_lamps = tree();
+        set_int(&mut two_lamps, "Direct Lamp Control/Lamp[1]/Lamp Selection", 3);
+        set_int(&mut two_lamps, "Direct Lamp Control/Lamp[2]/Lamp Selection", 3);
+
+        let claimants_of = |tree: &NodeConfigTree| output_claimants(tree).on_output(3).to_vec();
+
+        assert_eq!(claimants_of(&two_masts), vec![SignalOutputOwner::Mast(1), SignalOutputOwner::Mast(2)]);
+        assert_eq!(claimants_of(&lamp_and_mast), vec![SignalOutputOwner::DirectLamp(1), SignalOutputOwner::Mast(1)]);
+        assert_eq!(claimants_of(&two_lamps), vec![SignalOutputOwner::DirectLamp(1), SignalOutputOwner::DirectLamp(2)]);
+        assert_eq!(output_claimants(&two_lamps).output_count, 16);
     }
 
     #[test]

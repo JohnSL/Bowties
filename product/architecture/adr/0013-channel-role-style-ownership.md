@@ -228,3 +228,9 @@ combining rules a second time, unaligned, and Restore could choose a value
 another rule forbids); expectations built from channel records through the
 styles catalog (a second reader of the catalog that cannot see the CDI-signature
 check or the daughterboard selection).
+
+## 2026-12-20 note: the lamp pin under re-read, and pin clashes (Spec 022 S8)
+
+The 2026-11-25 decision holds: a panel lamp's pin is its row's Lamp Selection and belongs to the node. A re-read that finds a new pin takes it in as an ordinary change. The Panel card shows the new pin and Save keeps it, exactly as a pin change made in Bowties would. The pin never produces a facility expectation (ADR-0004 2026-12-20).
+
+What an outside tool can do that the Panel editor would refuse is select a pin another owner already uses. The PanelCard therefore warns about pin clashes: a mast output, another lamp, or an outside Direct Lamp row on the same pin. The warning comes from one lenient claimant scan (`output_claimants`), which the strict owner view the proposal uses is built on, so both name owners the same way. Clashes are checked on every board a panel lamp is bound to (a structural gate); no structure profile is needed. A clash is a warning only: it is not a mismatch, does not change Facility Status, and does not stop the facility from being checked.

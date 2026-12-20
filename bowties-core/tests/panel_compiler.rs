@@ -252,3 +252,23 @@ fn saved_rows_of_removed_or_lampless_entries_are_released_and_kept_rows_are_not(
     assert!(out.issues.is_empty() && out.edits.is_empty() && out.assignments.is_empty());
     assert_eq!(out.released, i.saved_rows);
 }
+
+#[test]
+fn emit_panel_writes_the_compiled_edits_and_declares_lamp_selections_as_node_reads() {
+    use bowties_core::panel::emit::{emit_panel, LampEmit, PanelEmitInput};
+    let compiled = compile_panel(&input(vec![lamp("e1", 9), lamp("e2", 3)]));
+    let emit = emit_panel(&PanelEmitInput {
+        lamps: vec![
+            LampEmit { node_key: NODE.into(), row: 9, pin: Some(9), on: occ(1), off: clr(1), name: "Lamp e1".into() },
+            LampEmit { node_key: NODE.into(), row: 3, pin: Some(3), on: occ(2), off: clr(2), name: "Lamp e2".into() },
+        ],
+    });
+    assert_eq!(emit.edits, compiled.edits);
+    assert_eq!(
+        emit.node_read,
+        vec![
+            (NODE.to_string(), "Direct Lamp Control/Lamp[9]/Lamp Selection".to_string()),
+            (NODE.to_string(), "Direct Lamp Control/Lamp[3]/Lamp Selection".to_string()),
+        ]
+    );
+}

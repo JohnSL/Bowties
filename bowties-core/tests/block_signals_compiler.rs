@@ -1649,3 +1649,52 @@ fn two_signals_choosing_the_same_output_on_one_board_each_name_the_other_and_blo
     other_boards.wiring[1].green_output = 9;
     assert_eq!(compile_block_signals(&other_boards).issues, vec![]);
 }
+
+/// The emit stage is a pure function of resolved per-signal data: handed the
+/// slots, circuit and events the plan stage would resolve for a two-signal line
+/// on one board, it writes exactly the edits `compile_block_signals` does.
+#[test]
+fn emit_stage_writes_the_edits_of_a_resolved_two_signal_line_without_any_board_facts() {
+    use bowties_core::signaling::emit::{emit_block_signals, BlockSignalsEmitInput, NextSignalEmit, SignalEmit};
+
+    let compiled = compile_block_signals(&two_block_input());
+    assert_eq!(compiled.issues, vec![]);
+
+    let aspects = |mast: u8| (set_aspect(mast, 1), set_aspect(mast, 2), set_aspect(mast, 3));
+    let (stop1, approach1, clear1) = aspects(1);
+    let (stop2, _, clear2) = aspects(2);
+    let emit = BlockSignalsEmitInput {
+        signals: vec![
+            SignalEmit {
+                name: "First signal".into(),
+                node_key: NODE.into(),
+                red_output: 10,
+                green_output: 9,
+                mast: 1,
+                first_logic: 1,
+                occupancy: vec![(OCC, CLR)],
+                stop: stop1,
+                clear: clear1,
+                next: Some(NextSignalEmit {
+                    name: "Second signal".into(),
+                    circuit: 1,
+                    link: LINK_B,
+                    approach: approach1,
+                }),
+            },
+            SignalEmit {
+                name: "Second signal".into(),
+                node_key: NODE.into(),
+                red_output: 12,
+                green_output: 11,
+                mast: 2,
+                first_logic: 3,
+                occupancy: vec![(OCC_B, CLR_B)],
+                stop: stop2,
+                clear: clear2,
+                next: None,
+            },
+        ],
+    };
+    assert_eq!(emit_block_signals(&emit), compiled.edits);
+}

@@ -69,10 +69,35 @@ Amended in S2 (D2): `invoke('cancel_config_reading', { readId: string })`. It ca
 ### `get_layout_mismatches`
 
 ```ts
-invoke<MismatchDto[]>('get_layout_mismatches')
+invoke<LayoutCheckDto>('get_layout_mismatches')
 ```
 
-Derived on demand (R10). An empty list is returned when no layout is open.
+Derived on demand (R10). Amended in S8 (D2, D3, D5): the result is a check, not a bare list. All three lists are empty when no layout is open.
+
+```ts
+interface LayoutCheckDto {
+  mismatches: MismatchDto[];          // Channel- and facility-owned
+  unchecked: UncheckedFacilityDto[];  // saved facilities whose expectations could not be built
+  pinClashes: PinClashDto[];          // panel lamps whose pin another owner also selects (informational)
+}
+
+interface UncheckedFacilityDto {
+  facilityId: string; name: string;
+  nodeKeys: string[];                 // the nodes the facility's saved inputs name
+  reason: 'recordInconsistent' | 'signalWiringMissing' | 'logicGroupMissing' | 'blockChannelMissing'
+        | 'occupancyEventsMissing' | 'aspectEventsMissing' | 'linkAddressMissing' | 'nodeTreeMissing' | 'unsupportedScope';
+  detail: string;
+}
+
+interface PinClashDto {
+  facilityId: string; entryId: string; nodeKey: string; pin: number;
+  owner:
+    | { kind: 'mast'; mast: number; facilityId?: string; facilityName?: string }
+    | { kind: 'samePanel'; row: number }
+    | { kind: 'outsideRow'; row: number }
+    | { kind: 'facility'; facilityId: string; facilityName: string };  // a Direct Lamp row another facility owns
+}
+```
 
 ```ts
 interface MismatchDto {
@@ -90,6 +115,24 @@ interface MismatchDto {
 type OwnerDto =
   | { kind: 'facility'; facilityId: string; name: string }
   | { kind: 'channel'; channelId: string; name: string; style: string };
+```
+
+### `get_facility_edit_seed`
+
+```ts
+invoke<FacilityEditSeed>('get_facility_edit_seed', { facilityId: string })
+```
+
+Added in S8. Read-only. What the facility editor opens on for a saved facility, over the effective view, so the editor shows what it shows today. The JSON is the compose request shape, so the frontend seeds without mapping. A missing layout, a missing facility or a missing record is rejected with an error string.
+
+```ts
+type FacilityEditSeed =
+  | { kind: 'blockSignals'; line: BlockSignalsRequest; wiring: SignalWiring[] }
+  | { kind: 'panel'; entries: {
+      entryId: string; blockId: string; blockName: string;
+      litWhen?: 'occupied' | 'clear';             // the entry's own override
+      lamp?: { nodeKey: string; output: number }; // omitted when the row's Lamp Selection is unset or unreadable
+    }[] };
 ```
 
 ### `get_managed_fields`

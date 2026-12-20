@@ -10,6 +10,8 @@
 
 mod chain;
 pub mod compiler;
+pub mod detection;
+pub mod emit;
 pub mod facts;
 pub mod logic_placement;
 pub mod outputs;
@@ -553,6 +555,13 @@ pub struct BlockSignalsPreview {
 /// hardware evidence.
 pub fn preview_block_signals(request: BlockSignalsRequest) -> BlockSignalsPreview {
     preview_block_signals_with_hardware(request, SignalHardwareFacts::default())
+}
+
+/// The signals a Line derives, in chain order, with no hardware facts or
+/// proposal issues. The saved-facility compile reads each signal's protected
+/// blocks and successor from it.
+pub fn derive_line_signals(request: &BlockSignalsRequest) -> Vec<SignalPreview> {
+    chain::derive_signals(request, &mut Vec::new())
 }
 
 /// Derive a preview from supplied, read-only hardware facts without allocating

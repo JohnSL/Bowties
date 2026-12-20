@@ -26,6 +26,9 @@ vi.mock('$lib/api/layout', () => ({
   clearLayoutDrafts: vi.fn(async () => undefined),
 }));
 
+const getFacilityEditSeedMock = vi.fn();
+vi.mock('$lib/api/facilitySeed', () => ({ getFacilityEditSeed: getFacilityEditSeedMock }));
+
 const composeBlockSignalsMock = vi.fn<(request: ComposeBlockSignalsRequest) => Promise<ComposeBlockSignalsResponse>>();
 
 vi.mock('$lib/api/signaling', () => ({
@@ -551,6 +554,40 @@ describe('blockSignalsEditor edit mode (E2a B5b)', () => {
       binding: { kind: 'signalLccRgOutputs', nodeKey: HOST.nodeKey, redOutput: 1, greenOutput: 3 },
     } as never]);
     facilitiesStore.hydrateBaseline([SAVED as never]);
+    getFacilityEditSeedMock.mockReset();
+    getFacilityEditSeedMock.mockResolvedValue(savedSeed([{ signalId: 's1', nodeKey: HOST.nodeKey, redOutput: 1, greenOutput: 3 }]));
+  });
+
+  const savedSeed = (wiring: unknown[]) => ({
+    kind: 'blockSignals',
+    line: {
+      facilityId: 'abs-1', facilityName: 'Saved line', direction: 'westward', movements: 'oneDirection',
+      blocks: SAVED.blockSignals.blocks, entranceEnd: SAVED.blockSignals.entranceEnd, exitEnd: SAVED.blockSignals.exitEnd,
+      settings: SAVED.blockSignals.settings, signalOverrides: [], signalNames: { s1: 'Saved signal' }, release: [],
+    },
+    wiring,
+  });
+
+  it('takes its wiring from the backend seed, not the channels store', async () => {
+    channelsStore.hydrateBaseline([]);
+    getFacilityEditSeedMock.mockResolvedValue(savedSeed([{ signalId: 's1', nodeKey: HOST.nodeKey, redOutput: 7, greenOutput: 8 }]));
+
+    await startEditBlockSignalsEditor('abs-1');
+
+    expect(syncLayoutDrafts).toHaveBeenCalled();
+    expect(getFacilityEditSeedMock).toHaveBeenCalledWith('abs-1');
+    expect(store.wiringFor('s1')).toEqual({ nodeKey: HOST.nodeKey, redOutput: 7, greenOutput: 8 });
+  });
+
+  it('opens nothing when cancelled while the seed is in flight', async () => {
+    let resolveSeed!: (value: unknown) => void;
+    getFacilityEditSeedMock.mockReturnValue(new Promise((resolve) => { resolveSeed = resolve; }));
+    const opening = startEditBlockSignalsEditor('abs-1');
+    await vi.waitFor(() => expect(getFacilityEditSeedMock).toHaveBeenCalled());
+    cancelBlockSignalsEditor();
+    resolveSeed(savedSeed([]));
+    await opening;
+    expect(store.open).toBe(false);
   });
 
   it('starts in create mode for a new facility', () => {

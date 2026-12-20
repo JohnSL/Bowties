@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { mismatchesStore } from './mismatches.svelte';
-import type { MismatchDto } from '$lib/api/reread';
+import type { LayoutCheckDto, MismatchDto } from '$lib/api/reread';
 
 const m = (nodeKey: string): MismatchDto => ({
   nodeKey, path: 'p', space: 253, offset: '0x00000010', elementPath: ['seg:0', 'elem:1'],
@@ -9,18 +9,39 @@ const m = (nodeKey: string): MismatchDto => ({
   resolutions: ['restore'], explanations: [],
 });
 
+const emptyCheck: LayoutCheckDto = { mismatches: [], unchecked: [], pinClashes: [] };
+const withList = (list: MismatchDto[]): LayoutCheckDto => ({ ...emptyCheck, mismatches: list });
+
 describe('mismatchesStore', () => {
   beforeEach(() => mismatchesStore.reset());
 
   it('replaces the list and records the applied revision', () => {
-    expect(mismatchesStore.replace([m('A')], 3)).toBe(true);
+    expect(mismatchesStore.replace(withList([m('A')]), 3)).toBe(true);
     expect(mismatchesStore.list).toHaveLength(1);
     expect(mismatchesStore.revision).toBe(3);
   });
 
+  it('holds mismatches, unchecked facilities and pin clashes together under one revision, and an empty check clears all three', () => {
+    const check: LayoutCheckDto = {
+      mismatches: [m('A')],
+      unchecked: [{ facilityId: 'f1', name: 'F', nodeKeys: ['A'], reason: 'signalWiringMissing', detail: 'd' }],
+      pinClashes: [{ facilityId: 'f1', entryId: 'e1', nodeKey: 'A', pin: 3, owner: { kind: 'samePanel', row: 2 } }],
+    };
+    expect(mismatchesStore.replace(check, 7)).toBe(true);
+    expect(mismatchesStore.list).toHaveLength(1);
+    expect(mismatchesStore.unchecked).toEqual(check.unchecked);
+    expect(mismatchesStore.pinClashes).toEqual(check.pinClashes);
+    expect(mismatchesStore.revision).toBe(7);
+
+    mismatchesStore.replace(emptyCheck, 8);
+    expect(mismatchesStore.list).toEqual([]);
+    expect(mismatchesStore.unchecked).toEqual([]);
+    expect(mismatchesStore.pinClashes).toEqual([]);
+  });
+
   it('ignores a stale revision (latest wins)', () => {
-    mismatchesStore.replace([m('A')], 5);
-    expect(mismatchesStore.replace([], 4)).toBe(false);
+    mismatchesStore.replace(withList([m('A')]), 5);
+    expect(mismatchesStore.replace(emptyCheck, 4)).toBe(false);
     expect(mismatchesStore.list).toHaveLength(1);
     expect(mismatchesStore.revision).toBe(5);
   });
@@ -33,7 +54,7 @@ describe('mismatchesStore', () => {
   });
 
   it('reset clears the list, summaries and revision', () => {
-    mismatchesStore.replace([m('A')], 5);
+    mismatchesStore.replace(withList([m('A')]), 5);
     mismatchesStore.setManagedFields('A', { owners: [] });
     mismatchesStore.resetForNewLayout();
     expect(mismatchesStore.list).toEqual([]);

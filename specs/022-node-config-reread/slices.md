@@ -2,7 +2,7 @@
 
 Branch: 022-node-config-reread
 Generated: 2026-12-13
-Status: 7/11 slices complete
+Status: 8/12 slices complete
 
 Slice IDs match the Architecture Assessment in [plan.md](plan.md). The roadmap lists them in build order: S3 comes before S2, so the captured layer contract and the meaning of `capturedAt` are settled before the read stage is split.
 
@@ -94,6 +94,7 @@ Spec 022 has no mockups, so every UI slice and every worker brief carries this v
 | S6: Channel mismatches | "Doesn't match the board" on overview, row, ChannelRow; survives reopen | Yes |
 | S7: Resolve channel mismatches and document the rule | Restore, unbind, leave; user docs | Yes |
 | S8: Facility mismatches | Drifted facility fields shown on FacilityCard; Restore or Edit facility | Yes |
+| S8b: Editors survive a pin clash | A board with a pin clash keeps its pin map in both editors; boards use their display names | Yes |
 | S9: CDI change | Firmware change reported; added/removed fields; conflicts | Yes |
 | S10: Catalog reads event usage from effective trees | Invariant preserved: catalog identical | No (REFACTOR) |
 | S11: Bowtie effects and orphan names | Summary reports bowtie effects; orphaned names removed with the re-read | Yes |
@@ -111,7 +112,8 @@ Spec 022 has no mockups, so every UI slice and every worker brief carries this v
 | S5 | Re-read guards and tidier results | AFK | S4 | done |
 | S6 | Channel mismatches | HITL | S4 | done |
 | S7 | Resolve channel mismatches and document the rule | AFK | S6 | done |
-| S8 | Facility mismatches | HITL | S6 | sketched |
+| S8 | Facility mismatches | HITL | S6 | done |
+| S8b | Editors survive a pin clash | AFK | S8 | sketched |
 | S9 | CDI change | AFK | S4, S6 | sketched |
 | S10 | Catalog reads event usage from the effective trees | REFACTOR | None | sketched |
 | S11 | Bowtie effects and orphan names | AFK | S4, S10 | sketched |
@@ -496,7 +498,7 @@ Spec 022 has no mockups, so every UI slice and every worker brief carries this v
 **Intent**: A facility field drifted on the node shows on the facility card, the overview and the row, and can be restored or the facility edited.
 **Boundary**: Orchestrator (editor `startEdit`) → API → Backend command → Backend domain (core)
 **Blocked by**: S6
-**Status**: sketched
+**Status**: done
 
 **Acceptance criteria**:
 - [ ] A drifted ABS or Panel field shows on the FacilityCard, in the overview's mismatch list and as the row marker.
@@ -511,6 +513,92 @@ Spec 022 has no mockups, so every UI slice and every worker brief carries this v
 **Architecture note** *(HITL: new owner)*: This adds `compile_saved_facility` in core as the single owner of the mapping from a facility record and its bindings to the values it produces. It does no allocation or release and detects no outside owners, so drift cannot erase the expectations (F1, F2). The ABS and Panel editors' `startEdit` moves onto it. Storing the produced values was rejected (ADR-0004 extension).
 
 **Re-cut note (after S7, 2026-12-20)**: facility Restore goes through the S7 owner, `mismatchResolutionOrchestrator.restoreMismatch`, which can pass the facility as the draft's `PendingChangeOrigin` (`{ facilityId }`) so the Pending Change is tied to the facility. Do not add a second Restore path. `NodeOverview` shows the change-the-setup hint only for channel owners: add the facility wording ("Edit facility") there. `REREAD_IN_PROGRESS_MESSAGE` (`utils/rereadEligibility.ts`) is the tooltip string to reuse.
+
+**Re-cut at tasking (2026-12-20)**:
+- Panels render on `Panel/PanelCard.svelte`, not `FacilityCard`. "Shows on the facility card" means FacilityCard for ABS and PanelCard for Panel.
+- Every ABS and Panel compile issue empties all edits, including issues from drift on unrelated slots (an outside Logic slot with an undefined Function, an outside row on a panel pin). F2 covers those as well as drift on the facility's own fields.
+- The Panel lamp pin is not stored: it is the row's Lamp Selection (ADR-0013 2026-11-25). See D4.
+- Acceptance changes: criterion 4 is narrowed for the lamp pin (D4); criteria 9 and 10 are new (D4, and the pin-clash warning the user added).
+
+**Acceptance criteria (re-cut 2026-12-20; supersedes the list above)**:
+- [x] 1. A drifted ABS or Panel field shows on the facility's card (FacilityCard for ABS, PanelCard for Panel), in the overview's mismatch list and as the row marker.
+- [x] 2. Restore stages a draft tied to the facility (`origin: { facilityId }`), which Save turns into Pending Changes. "Edit facility" opens the facility's editor.
+- [x] 3. No "accept the node's value" choice is offered for a facility field.
+- [x] 4. A drifted claimed row or mast still produces the original expectation for every field the facility produces. Drift elsewhere on the board (an outside Logic slot, an outside row) does not hide it.
+- [x] 5. A facility that cannot be compiled shows a "can't check" notice on the overview and on its card, instead of silently showing no mismatches.
+- [x] 6. Opening the ABS and Panel editors shows exactly what it showed before.
+- [x] 7. The overview's "Managed by Bowties" list names the owning facilities.
+- [x] 8. Facility Status does not change.
+- [x] 9. A Panel lamp's pin belongs to the node. A pin changed outside Bowties is an ordinary change (listed in the summary, shown on the PanelCard, kept by Save), never a mismatch.
+- [x] 10. A PanelCard warns when one of its lamp pins clashes with another owner on the board (a mast output, another lamp or an outside Direct Lamp row), whatever made the change. The warning is not a mismatch, does not change Facility Status, and does not affect the facility check.
+
+**HITL decisions (approved 2026-12-20)**:
+- **D1 (A) Plan and emit.** `compile_block_signals` and `compile_panel` are split into a plan stage (signal derivation against facts, free-slot pick, `plan_logic_placement`, binding and owner checks, in-use and claimed checks, release and reset; for Panel the row allocator and the `check_lamp` owner checks) and a pure emit stage (typed emit input → `NodeConfigEdit`s). Proposal compile = plan, then emit, then the release edits, so its output is unchanged (parity on the existing compiler fixtures). `compile_saved_facility` runs emit over the saved record, resources, Logic placement and `lampRow` rows. The emit input has no field for slot flags, output owners, Logic Function values or hardware evidence.
+  - Legitimate inputs: the record, the bindings, this facility's Logic placement, the block-channel occupancy events, and the mast set-aspect events and Link Address (read and never written at their own path).
+  - "Can't check" reasons: a missing occupancy event or block channel; an unread aspect event or Link Address, or a node with no tree; an inconsistent record (a signal without resources or wiring, a group missing from the placement, a lamp not bound to `lampRow`, unsupported scope). Outside owners and slots in use are proposal issues only. A CDI path that does not resolve is `FieldMissing` (S9).
+- **D2 (A) One mapping owner.** Core owns the mapping from a saved record and its bindings to compile input. `compile_saved_facility` calls it, and a seed IPC calls it for the editors' `startEdit` after the existing draft sync. The seed reads the full effective view, so the editors show what they show today. Panel `startEdit` becomes async with a stale-response guard. `previewRequestFromRecord` shrinks or goes, and `facilityDiagramOrchestrator` moves onto the same mapping, so no second copy is left.
+- **D3 (A) One check result.** One layout-level expectation source returns the channel and facility expectations plus `unchecked: [{ facilityId, name, nodeKeys, reason }]`. `derive_layout_mismatches`, `managed_field_summary` and `reconcile_reread` all read it. `get_layout_mismatches` returns `{ mismatches, unchecked }` under one revision, and `MismatchDto` is unchanged. `mismatchesStore` holds both, and `mismatchRefreshOrchestrator` stays the only caller and writer. Facade: `mismatchesForFacility`, `uncheckedForNode`, `uncheckedForFacility`. An unchecked facility is reported against the nodes its saved inputs name (ABS: the saved resources' nodes and placement boards; Panel: the `lampRow` binding nodes). The card shows the notice too. A Block Indicator produces no config fields and is never unchecked.
+- **D4 (B) The lamp pin is a node-read input.** The saved compile declares the paths it reads from the node. No expectation is ever derived from a path it reads, because such an expectation turns into "accept" on Save. The Panel Lamp Selection gets no facility expectation and is left out of the saved compile's pin checks, so one drifted pin cannot empty the panel's other expectations. Lamp On, Lamp Off and Lamp Description keep Fixed expectations. The ABS mast's Lamp Selection comes from the stored `signalLccRgOutputs` outputs and keeps a Fixed expectation. Rejected: an intent view (saved, then Pending Changes, then drafts, without captured), because Save commits the captured pin and the mismatch would vanish; persisting the pin in `lampRow` (reverses ADR-0013, and the user wants pin changes outside Bowties accepted).
+- **Pin-clash warning (user addition).** Core computes each Panel's pin clashes from the board's output owners, using the plan stage's owner check (the logic behind `check_lamp`'s DuplicatePin, PinOwnedElsewhere and PinOutsideNotReleased), not a new frontend derivation. The clashes travel in the same check result as `pinClashes: [{ facilityId, entryId, nodeKey, pin, owner }]`, read through `effectiveLayoutStore.pinClashesForFacility`, and are shown on the PanelCard. They are separate from the expectations, so the D1/F2 rule (no owner facts in expectations) still holds.
+
+**Mid-slice decision (approved 2026-12-20)**:
+- **D5 (A) One lenient claimant scan.** The Panel owner check cannot see a clash already on the board: `signal_outputs_from_configuration` keeps one owner per pin and fails on a second, so the board becomes Invalid with no outputs and `check_lamp` reports BoardUnavailable. Fix at the root: `signaling/outputs.rs` gets `output_claimants(tree)` (every claimant per pin), and `signal_outputs_from_configuration` becomes a strict wrapper over it with the same Ok/Err results and messages, so the proposal, wiring facts and both composers are unchanged. The owner classification inside `check_lamp` is extracted, and the plan stage and the warning both use it. `owning_facility` is extracted from `attribute_output_facilities`. `panel_pin_clashes(layout)` (in `facility_check/panel.rs`) fills `LayoutCheck.pin_clashes`. No profiles are needed: a panel's `lampRow` binding gates which boards are checked (structural gate; record it in the ADR-0013 note). Rejected: profiles passed into the core check (it still cannot see existing clashes); a separate clash helper (a second owner derivation); computing the clashes in the backend (splits the check result, against D3). `bowties-core/src/signaling/outputs.rs` joins the expected surface.
+
+**Complexity**: XL. **User stories**: 3 (facility mismatches), FR-011 to FR-022, FR-029, SC-005.
+
+**Expected surface**: core `signaling/compiler.rs`, `panel/compiler.rs`, a new saved-facility module (`bowties-core/src/facility_check/` or beside the compilers), `managed_fields/mod.rs`, `reread/mod.rs`, and core tests; backend `reread/mod.rs`, `commands/reread.rs`, `signaling/compose.rs`, `panel/mod.rs`, a seed command, `lib.rs`; frontend `api/reread.ts`, a seed API wrapper, `stores/mismatches.svelte.ts`, `mismatchRefreshOrchestrator`, `layout/effectiveLayoutStore.svelte.ts`, `layout/index.ts`, `mismatchResolutionOrchestrator`, `blockSignalsEditorOrchestrator`, `panelEditorOrchestrator`, `facilityDiagramOrchestrator`, `utils/blockSignalsPreviewRequest.ts`, `NodeOverview`, `NodeEntry`, `FacilityCard`, `Panel/PanelCard`, `+page.svelte` wiring, and their tests; docs (ADR-0004 amendment, ADR-0013 note, aiwiki, user docs, IPC contract, quickstart step 8).
+
+**Tasks**:
+- [x] T1 Integration test (route, Vitest, IPC mocked, `page.route.test.ts`): with `get_layout_mismatches` returning one ABS facility mismatch and one unchecked Panel facility on the selected node, the overview lists the facility mismatch with Restore and "Edit facility" and no accept choice; shows the can't-check notice naming the Panel; "Managed by Bowties" names both facilities; the sidebar row keeps its marker. Restore stages a draft with `origin: { facilityId }`. Facility Status is unchanged.
+- [x] T2 Core: split `compile_block_signals` into plan and emit; proposal output is unchanged (existing `block_signals_compiler.rs` fixtures green, plus an emit-level test). (`bowties-core/src/signaling/compiler.rs` + tests)
+- [x] T3 Core: split `compile_panel` into plan and emit; proposal output unchanged; the emit result declares node-read paths (Lamp Selection). (`bowties-core/src/panel/compiler.rs` + tests)
+- [x] T4 Core: saved-facility compile input mapping (record + effective channels → ABS line and wiring / Panel entries with a pin resolver) and `compile_saved_facility` (produced edits, node-read paths, typed can't-check reasons). Tests: equality with the editors' previous rebuild for ABS and Panel; a drifted own mast field, an outside Logic slot with an undefined Function and an outside row on a panel pin still give the original edits; a drifted pin gives no pin expectation and leaves the panel's other edits intact.
+- [x] T5 Core: layout expectation source (channels + facilities + unchecked); `derive_layout_mismatches` returns mismatches and unchecked; `managed_field_summary` includes facility owners; `reconcile_reread` reads the same source (a non-compiling facility's fields are never classified Unmanaged); Panel pin clashes computed from the plan-stage owner check. (`managed_fields/mod.rs`, `reread/mod.rs`, panel module + tests)
+- [x] T6 Backend: `get_layout_mismatches` returns `{ mismatches, unchecked, pinClashes }`; the seed IPC for editors; `compose.rs` and `panel/mod.rs` use the split compilers. (`app/src-tauri/src/reread/mod.rs`, `commands/reread.rs`, `signaling/compose.rs`, `panel/mod.rs`, `lib.rs` + tests)
+- [x] T7 Frontend data: API types and wrappers; `mismatchesStore` holds the check result under one revision; `mismatchRefreshOrchestrator` fetch shape; facade `mismatchesForFacility`, `uncheckedForNode`, `uncheckedForFacility`, `pinClashesForFacility` via `$lib/layout`; `restoreMismatch` passes `{ facilityId }` for a facility owner. (+ tests, `facadeBoundary.test.ts`)
+- [x] T8 Frontend editors: ABS and Panel `startEdit` seed from the core mapping (Panel async with a stale-response guard); `facilityDiagramOrchestrator` uses the same mapping; `previewRequestFromRecord` shrinks or goes. Existing editor tests keep showing the same draft. (+ tests)
+- [x] T9 Components: `NodeOverview` facility rows (Restore, "Edit facility", no accept), can't-check notice, facility owners in "Managed by Bowties"; `NodeEntry` marker also for unchecked facilities; `FacilityCard` and `PanelCard` mismatch warning, can't-check notice, PanelCard pin-clash warning; Facility Status pill unchanged. Fluent tokens and the shared `Button` per the UI conventions. (+ tests)
+- [x] T10 Docs: ADR-0004 amendment (plan/emit, can't check, node-read inputs, pin clashes), ADR-0013 dated note (the pin stays node-owned; a clash is a warning), user docs, IPC contract, quickstart step 8 (the "Lamp Selection" example is the ABS mast), aiwiki.
+- [x] T11 Validation: complete runner (`app/run-all-tests.ps1`), `svelte-check --threshold error`, the changed-file set matches, and a running-app check: ABS field drifted on the node (card, overview, row, Restore, Edit facility); Panel Lamp On drifted (PanelCard); Panel pin changed (no mismatch, new pin shown, Save keeps it); a pin clash warning; a can't-check facility; editors open unchanged; Facility Status unchanged.
+  - [x] Complete runner, 2026-12-20: 3563 passed, 0 failed (Vitest 2175, bowties-core 737, tauri-backend 190, lcc-rs 461).
+  - [x] `svelte-check --threshold error`: 0 errors, 2 warnings.
+  - [x] Changed-file set matches the slice:
+    - core: `signaling/{compiler,emit,detection,outputs,mod}.rs`, `panel/{compiler,emit,mod}.rs`, `facility_check/` (new), `managed_fields/mod.rs`, `lib.rs`, and tests `block_signals_compiler.rs`, `panel_compiler.rs`, `facility_check.rs` (new);
+    - backend: `reread/mod.rs`, `commands/{reread,facility_seed (new),mod}.rs`, `signaling/mod.rs` (calls the lifted helpers), `lib.rs`;
+    - frontend: `api/{reread,facilitySeed (new)}.ts`, `stores/{mismatches,blockSignalsEditor}.svelte.ts`, the `mismatchRefresh`, `mismatchResolution`, `blockSignalsEditor`, `panelEditor`, `facilityDiagram` and `facilityEditorEntry` (new) orchestrators, `layout/effectiveLayoutStore.svelte.ts`, `NodeOverview`, `NodeEntry`, `ConfigSidebar`, `FacilityCard`, `PanelCard`, `BoardCheckNotice` (new), `+page.svelte`, and their tests (plus `railroadPanelTestSupport.ts` and `facilityMaintenance.integration.test.ts` for the seed IPC mock); `utils/blockSignalsPreviewRequest.ts` and its test removed;
+    - docs: ADR-0004 and ADR-0013 dated sections, `docs/user/using.md`, the IPC contract, quickstart step 8, and `aiwiki/{owners,seams,flows,architecture-health}.md`.
+    No formatter ran.
+  - [x] Running-app check (user, 2026-12-20): the ABS mismatch and the PanelCard pin-clash warning ("Pin 8 is also used by signal mast 1") show as intended; Facility Status stays Wired. Two findings moved to [S8b](#s8b-editors-survive-a-pin-clash-afk): a board with a pin clash loses its pin map in both editors (the ABS editor says the node may be offline), and the editors label boards "model · Node ID" instead of the display name. Both predate S8.
+  - Refactor: `BoardCheckNotice.svelte` replaces the copies in the two cards; `LampEmit.pin` is `Option<u32>` (no emit-then-delete); `managed_field_expectations` is private to `managed_fields`.
+- Implementation notes:
+  - **Plan and emit (T2, T3).** `signaling/emit.rs` (`emit_block_signals`) and `panel/emit.rs` (`emit_panel`, which returns `node_read`) are the pure recipes. The proposal compilers call them after the plan stage; their output is unchanged.
+  - **Saved compile (T4).** `bowties_core::facility_check` holds `compile_saved_facility`, `saved_block_signals_input` and `saved_panel_input`. Both mappings are lenient, matching the editors: a signal with no RG binding is left out of the wiring, and a Panel entry with no pin keeps no lamp. `compile_saved_facility` is what reports the gap (`SignalWiringMissing`, `RecordInconsistent`). A Panel entry with no lamp channel is skipped: that is the structural "needs a lamp" status. A Panel lamp with no readable pin keeps its other edits and drops its pin edit.
+  - **Lifts.** The detector occupancy-event helpers moved to `signaling/detection.rs`, `saved_signals_from_layout` moved to `facility_check`, and `scope_issues` / `aspect_events_of` were extracted in `compiler.rs`. The app calls the core versions.
+  - **Facility expectations (T5).** `managed_fields::layout_expectations` is the one source (channels, then facilities, plus `unchecked`). Facility expectations are Fixed, take their restore value from the produced edit, and skip `node_read` paths, `FreshEventId` edits and leaves with no value yet. Facility mismatches offer Restore, ChangeSetup and Leave (Leave keeps the warning, FR-021); there is no accept resolution for any owner (FR-022). `derive_layout_mismatches` returns `LayoutCheck { mismatches, unchecked }`. `reconcile_reread`'s expectations come from the same source, so a facility field changed on the node is Mismatch or ManagedCompatible, and a drifted Panel pin is Unmanaged.
+  - **Unchecked facilities in the re-read summary.** A facility that cannot be checked produces no edits, so its field paths are unknown and its changed fields stay Unmanaged in the summary. There is no per-field marker. The overview's can't-check notice sits beside the summary and covers it (criterion 5).
+  - **Cost.** `layout_expectations` recompiles every facility on each call (once per refresh and once per re-read). This is fine at current layout sizes; it is noted in `aiwiki/architecture-health.md`.
+  - **Pin clashes (D5).** `signaling/outputs.rs` `output_claimants` is the lenient scan, and `signal_outputs_from_configuration` is its strict wrapper (same errors). `panel/compiler.rs` `classify_pin_claim` is shared by `check_lamp` and `facility_check::panel_pin_clashes`. Clashes are reported per panel lamp: two entries of one panel on one pin give two clashes. `PinClashOwner::OutsideRow` carries only the row number; its description text still comes from the app's `pin_owner`.
+  - **Evidence.** In batches 3 and 4 the workers wrote several tests ahead of the code. Every one of those tests without a recorded RED run was then mutation-checked and seen to fail, and the code was restored. In batch 5, the B5c re-read tests passed on their first run, because they pin behavior that switching the source already gave. In batch 6 the B6b owner-kind tests are characterization tests over B6a's general classifier and passed on their first run.
+
+### S8b: Editors survive a pin clash [AFK]
+
+**Intent**: A board with a pin clash stays usable in the ABS and Panel editors, so the clash the PanelCard warns about can be fixed where it is reported. Boards are labelled with their display names.
+**Boundary**: Backend domain (core facts) → Backend command → Component
+**Blocked by**: S8
+**Status**: sketched
+
+**Origin**: S8 running-app check, 2026-12-20. Both problems predate S8, but S8 accepts pin changes made outside Bowties and warns about clashes, so the editors must be able to show and fix them.
+
+**Decisions (approved 2026-12-20)**:
+- **Pin clash (A).** The editors' board facts come from the lenient `output_claimants` scan (D5), not the strict `signal_outputs_from_configuration`. A clashing pin shows in the pin map as used by every claimant, and the board stays usable. The plan stage treats a clashing pin as taken; the user resolves it by moving their own lamp or signal or by releasing the outside owner. "Check that the node is online" is kept only for a board that has really not been read. Prevents: one board-level clash removing a whole board from both editors; the editors, the PanelCard warning and the facility check all derive ownership from one scan.
+- **Board names (A).** The editors label boards with the shared frontend display-name rule (`resolveNodeNameForKey`), not the backend's `model · Node ID` string (`signaling/facts.rs`). Prevents: a second copy of the naming rule.
+
+**Acceptance criteria**:
+- [ ] A Signal LCC with two owners on one pin shows its pin map in the Panel wiring step and the ABS wiring dialog; the clashing pin shows all its claimants.
+- [ ] Neither editor says the node may be offline for a board that was read but has a clash.
+- [ ] A new lamp or signal cannot be placed on a clashing pin; moving an existing claimant off it clears the clash after Save.
+- [ ] Both editors label boards with the display name (user name first), the same as the rest of the app.
+- [ ] Proposal output for boards without a clash is unchanged (existing compiler fixtures green).
 
 ### S9: CDI change [AFK]
 

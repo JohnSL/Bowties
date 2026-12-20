@@ -121,9 +121,51 @@ export async function listenRereadProgress(
   return await listen<RereadProgressPayload>('node-reread-progress', (event) => handler(event.payload));
 }
 
-/** Every managed-field mismatch in the open layout; empty when none is open. */
-export async function getLayoutMismatches(): Promise<MismatchDto[]> {
-  return await invoke<MismatchDto[]>('get_layout_mismatches');
+/** A saved facility whose expectations could not be built, so it was not checked. */
+export interface UncheckedFacilityDto {
+  facilityId: string;
+  name: string;
+  /** The nodes the facility's saved inputs name. */
+  nodeKeys: string[];
+  reason:
+    | 'recordInconsistent'
+    | 'signalWiringMissing'
+    | 'logicGroupMissing'
+    | 'blockChannelMissing'
+    | 'occupancyEventsMissing'
+    | 'aspectEventsMissing'
+    | 'linkAddressMissing'
+    | 'nodeTreeMissing'
+    | 'unsupportedScope';
+  detail: string;
+}
+
+/** Who else holds a panel lamp's pin. */
+export type PinClashOwnerDto =
+  | { kind: 'mast'; mast: number; facilityId?: string; facilityName?: string }
+  | { kind: 'samePanel'; row: number }
+  | { kind: 'outsideRow'; row: number }
+  | { kind: 'facility'; facilityId: string; facilityName: string };
+
+/** A panel lamp whose pin another owner also selects (informational). */
+export interface PinClashDto {
+  facilityId: string;
+  entryId: string;
+  nodeKey: string;
+  pin: number;
+  owner: PinClashOwnerDto;
+}
+
+/** The layout check: mismatches, facilities that could not be checked, and pin clashes. */
+export interface LayoutCheckDto {
+  mismatches: MismatchDto[];
+  unchecked: UncheckedFacilityDto[];
+  pinClashes: PinClashDto[];
+}
+
+/** The layout check for the open layout; all lists empty when none is open. */
+export async function getLayoutMismatches(): Promise<LayoutCheckDto> {
+  return await invoke<LayoutCheckDto>('get_layout_mismatches');
 }
 
 /** The node's managed fields grouped by owner. */

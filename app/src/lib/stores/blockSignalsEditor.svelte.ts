@@ -14,14 +14,12 @@ import type {
   SignalWiring,
   TravelDirection,
 } from '$lib/api/signaling';
-import type { BlockSignalsRecord } from '$lib/api/facilities';
 import type { TurnoutShape } from '$lib/components/BlockSignals/trackGeometry';
 import { canonicalizeNodeId } from '$lib/utils/nodeRoster';
 import { withReleasedOwner } from '$lib/utils/releasedOwners';
 import { generateUuidV4 } from '$lib/utils/uuid';
 import { seatPin } from '$lib/utils/pinSeat';
 import { moveItem, moveItemTo } from '$lib/utils/moveInList';
-import { previewRequestFromRecord } from '$lib/utils/blockSignalsPreviewRequest';
 
 export type BlockSignalsStep = 'blocks' | 'aspects' | 'appearance' | 'wiring';
 
@@ -69,9 +67,8 @@ export type BlockSignalsEditorMode = 'create' | 'edit';
 
 /** A saved facility's effective state, as the orchestrator reads it for editing. */
 export interface BlockSignalsEditSeed {
-  facilityId: string;
-  name: string;
-  record: BlockSignalsRecord;
+  /** The saved facility as a preview request, mapped by core (get_facility_edit_seed). */
+  line: BlockSignalsPreviewRequest;
   /** Wiring per signal ID, from each signal channel's effective binding. */
   wiring: Record<string, SignalWiringChoice>;
 }
@@ -369,17 +366,17 @@ class BlockSignalsEditorStore implements BlockSignalsEditorView {
   /** Open the editor on a saved facility, seeding all input from its effective state. */
   startEdit(seed: BlockSignalsEditSeed): void {
     this.clear();
-    const request = previewRequestFromRecord(seed.facilityId, seed.name, seed.record);
+    const request = seed.line;
     this._open = true;
     this._mode = 'edit';
     this._facilityId = request.facilityId;
     this._facilityName = request.facilityName;
     this._direction = request.direction;
     this._movements = request.movements;
-    this._blocks = request.blocks;
+    this._blocks = request.blocks.map((block) => ({ ...block, turnouts: block.turnouts.map((t) => ({ ...t })) }));
     this._entranceEnd = request.entranceEnd;
     this._exitEnd = request.exitEnd;
-    this._settings = request.settings;
+    this._settings = { ...request.settings };
     this._signalNames = request.signalNames;
     this._wiring = Object.fromEntries(Object.entries(seed.wiring).map(([id, w]) => [id, { ...w }]));
   }

@@ -2,7 +2,7 @@ import { panelWiringFacts, type PanelWiringPin } from '$lib/api/panels';
 import type { SelectedDetectedBlock } from '$lib/api/signaling';
 import type { LitWhen } from '$lib/api/facilities';
 import { createPanelFacility, syncDraftsForComposition, updatePanelFacility } from '$lib/orchestration/facilityOrchestrator';
-import { effectiveLayoutStore } from '$lib/layout';
+import { getFacilityEditSeed } from '$lib/api/facilitySeed';
 import { facilitiesStore } from '$lib/stores/facilities.svelte';
 import { panelEditorStore as store, type PanelEditorStep } from '$lib/stores/panelEditor.svelte';
 
@@ -22,27 +22,20 @@ class PanelEditorOrchestrator {
     store.start(name);
   }
 
-  /** Open the editor on a saved panel's effective state (each lamp's pin is its row's Lamp Selection). */
-  startEdit(facilityId: string): void {
+  /** Open the editor on a saved panel's effective state, as core maps it (the backend seed). */
+  async startEdit(facilityId: string): Promise<void> {
     const facility = facilitiesStore.facilities.find((f) => f.facilityId === facilityId);
     const record = facility?.panel;
     if (!facility || !record) return;
-    this.requestGeneration += 1;
-    store.startEdit({
-      facilityId,
-      name: facility.name,
-      litWhen: record.litWhen,
-      entries: effectiveLayoutStore.panelCardEntries(facilityId).map((e) => {
-        const litWhen = record.entries.find((entry) => entry.entryId === e.entryId)?.litWhen;
-        return {
-          entryId: e.entryId,
-          blockId: e.blockId,
-          blockName: e.blockName,
-          ...(litWhen ? { litWhen } : {}),
-          ...(e.lamp && e.lamp.pin !== null ? { lamp: { nodeKey: e.lamp.nodeKey, output: e.lamp.pin } } : {}),
-        };
-      }),
-    });
+    const generation = ++this.requestGeneration;
+    try {
+      await syncDraftsForComposition();
+      const seed = await getFacilityEditSeed(facilityId);
+      if (generation !== this.requestGeneration || seed.kind !== 'panel') return;
+      store.startEdit({ facilityId, name: facility.name, litWhen: record.litWhen, entries: seed.entries });
+    } catch (error) {
+      if (generation === this.requestGeneration) console.error('Could not open the Panel editor', error);
+    }
   }
 
   addBlock(block: SelectedDetectedBlock): void {
@@ -201,7 +194,7 @@ const o = panelEditorOrchestrator;
 /** The intents the Panel editor components emit. */
 export const panelEditorActions = {
   startPanelEditor: (name: string): void => o.start(name),
-  startPanelEdit: (facilityId: string): void => o.startEdit(facilityId),
+  startPanelEdit: (facilityId: string): Promise<void> => o.startEdit(facilityId),
   addBlock: (block: SelectedDetectedBlock): void => o.addBlock(block),
   addBlocks: (blocks: SelectedDetectedBlock[]): void => o.addBlocks(blocks),
   moveEntry: (entryId: string, direction: -1 | 1): void => o.moveEntry(entryId, direction),

@@ -6,8 +6,9 @@
 use serde::{Deserialize, Serialize};
 
 use crate::layout::facilities::{canonical_node_key, LitWhen, PanelRecord};
-use crate::signaling::compiler::{direct_lamp_path, BlockOccupancyEvents, EditValue, NodeConfigEdit};
-use crate::signaling::{SignalOutput, SignalOutputOwner};
+use super::emit::{emit_panel, LampEmit, PanelEmitInput};
+use crate::signaling::compiler::{BlockOccupancyEvents, NodeConfigEdit};
+use crate::signaling::{OutputFacility, SignalOutput, SignalOutputOwner};
 
 /// A lamp the panel wants lit for one entry: the board pin it drives.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
@@ -120,20 +121,14 @@ pub fn compile_panel(input: &PanelCompileInput) -> PanelCompilation {
     if !out.issues.is_empty() {
         return out;
     }
+    let mut emit = PanelEmitInput::default();
     for (lamp, row) in input.lamps.iter().zip(assigned) {
         let Some(row) = row else { continue };
         let (on, off) = lamp_events(input, lamp).expect("validated lamp has events");
-        let path = direct_lamp_path(row);
-        let mut push = |leaf: &str, value: EditValue| {
-            out.edits.push(NodeConfigEdit { node_key: lamp.node_key.clone(), path: format!("{path}/{leaf}"), value });
-        };
-        push("Lamp Selection", EditValue::Int { value: i64::from(lamp.output) });
-        push("Lamp On", EditValue::EventId { bytes: on });
-        push("Lamp Off", EditValue::EventId { bytes: off });
-        push("Lamp Description", EditValue::String { value: lamp.name.clone() });
+        emit.lamps.push(LampEmit { node_key: lamp.node_key.clone(), row, pin: Some(lamp.output), on, off, name: lamp.name.clone() });
         out.assignments.push(PanelRowAssignment { entry_id: lamp.entry_id.clone(), node_key: lamp.node_key.clone(), row });
     }
-    group_edits_by_node(&mut out.edits);
+    out.edits = emit_panel(&emit).edits;
     out.released = input
         .saved_rows
         .iter()
@@ -199,31 +194,21 @@ fn check_lamp(input: &PanelCompileInput, index: usize, issues: &mut Vec<PanelIss
         issues.push(lamp_issue(PanelIssueCode::DuplicatePin, lamp, "Another lamp of this panel uses the same output."));
     }
     if let Some(output) = board.outputs.iter().find(|o| o.ordinal == lamp.output) {
-        let own_row = matches!(output.owner, Some(SignalOutputOwner::DirectLamp(row)) if saved_row(input, lamp) == Some(row));
-        let own_facility = output.facility.as_ref().is_some_and(|f| f.facility_id == input.facility_id);
-        if output.owner.is_some() && !own_row && !own_facility {
-            let (code, detail) = match (output.owner, &output.facility) {
-                (Some(SignalOutputOwner::DirectLamp(_)), None) => (
+        if let Some(owner) = output.owner {
+            match classify_pin_claim(owner, output.facility.as_ref(), saved_row(input, lamp), &input.facility_id) {
+                PinClaim::Own | PinClaim::SamePanelOtherRow => {}
+                PinClaim::OutsideRow => issues.push(lamp_issue(
                     PanelIssueCode::PinOutsideNotReleased,
+                    lamp,
                     "A Direct Lamp row configured outside Bowties uses this output; release it first.",
-                ),
-                _ => (PanelIssueCode::PinOwnedElsewhere, "Another facility or mast uses this output."),
-            };
-            issues.push(lamp_issue(code, lamp, detail));
+                )),
+                PinClaim::Elsewhere => {
+                    issues.push(lamp_issue(PanelIssueCode::PinOwnedElsewhere, lamp, "Another facility or mast uses this output."))
+                }
+            }
         }
     }
     issues.len() == before
-}
-
-/// Stable-group edits so each node's edits are contiguous, nodes in order of first appearance.
-fn group_edits_by_node(edits: &mut [NodeConfigEdit]) {
-    let mut order: Vec<String> = Vec::new();
-    for edit in edits.iter() {
-        if !order.contains(&edit.node_key) {
-            order.push(edit.node_key.clone());
-        }
-    }
-    edits.sort_by_key(|e| order.iter().position(|k| *k == e.node_key));
 }
 
 /// Tracks which Direct Lamp rows are taken on each board while rows are chosen.
@@ -272,5 +257,37 @@ impl<'a> RowAllocator<'a> {
         }?;
         self.reserve(node_key, row);
         Some(row)
+    }
+}
+
+/// How another claimant of a lamp's pin relates to that lamp.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PinClaim {
+    /// The lamp's own Direct Lamp row.
+    Own,
+    /// Another row of the same panel.
+    SamePanelOtherRow,
+    /// A mast, or a row or mast of another facility.
+    Elsewhere,
+    /// A Direct Lamp row configured outside Bowties.
+    OutsideRow,
+}
+
+/// The one rule for who may hold a panel lamp's pin: `owner` (with its
+/// attributed `facility`) against the lamp's own row and panel. The proposal
+/// compile and the saved-layout clash check both call it.
+pub fn classify_pin_claim(
+    owner: SignalOutputOwner,
+    facility: Option<&OutputFacility>,
+    own_row: Option<u32>,
+    own_facility_id: &str,
+) -> PinClaim {
+    if matches!(owner, SignalOutputOwner::DirectLamp(row) if own_row == Some(row)) {
+        return PinClaim::Own;
+    }
+    match (owner, facility) {
+        (_, Some(f)) if f.facility_id == own_facility_id => PinClaim::SamePanelOtherRow,
+        (SignalOutputOwner::DirectLamp(_), None) => PinClaim::OutsideRow,
+        _ => PinClaim::Elsewhere,
     }
 }

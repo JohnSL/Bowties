@@ -155,7 +155,7 @@ Bowties keeps a copy of each board's configuration in the layout. If you change 
 ### Who decides which value is right
 
 - For most fields, **the board is right**. A re-read takes in the board's values.
-- For fields that **Bowties manages**, **the layout is right**. A managed field is one that a channel or facility relies on. For example, a detector daughterboard allows only certain settings on its input lines. When a managed field holds a value its rule does not allow, Bowties reports a **mismatch** and leaves the decision to you. Bowties never writes to a board just because you re-read it.
+- For fields that **Bowties manages**, **the layout is right**. A managed field is one that a channel or facility relies on. For example, a detector daughterboard allows only certain settings on its input lines, and an Automatic Block Signals facility sets up the board's masts and Logic. When a managed field holds a value its rule does not allow, Bowties reports a **mismatch** and leaves the decision to you. Bowties never writes to a board just because you re-read it.
 
 ### The board overview
 
@@ -166,7 +166,8 @@ Select a board's row in the **Config** sidebar without selecting a segment. The 
 - the **Re-read Configuration** button,
 - what the last re-read changed,
 - any fields that **Don't match the board**,
-- what Bowties manages on this board, and which channels own those fields.
+- a **can't check** notice for any facility Bowties cannot check right now, with the reason,
+- what Bowties manages on this board, and which channels and facilities own those fields.
 
 ### Re-read
 
@@ -178,13 +179,21 @@ Select a board's row in the **Config** sidebar without selecting a segment. The 
 
 ### Resolve a mismatch
 
-A mismatch shows in four places: on the overview, as a ⚠ marker on the board's sidebar row, as **Doesn't match the board** on the channel in **Railroad**, and on the field itself in Config. You can resolve it in one of three ways:
+A mismatch shows in four places: on the overview, as a ⚠ marker on the board's sidebar row, as **Doesn't match the board** on the channel or facility card in **Railroad**, and on the field itself in Config. You can resolve it in one of three ways:
 
 - **Restore**: click **Restore** on the overview's mismatch row or on the field. Bowties stages the expected value as an unsaved edit, and the mismatch goes away. Click **Save** to write it to the board. If you are offline, it stays a pending change until you apply it through Sync. Restore is not available while any re-read is running.
-- **Change the setup**: if the board really is wired differently, change the setup so Bowties expects the board's value. For a detector input, select a different daughterboard for that connector. The mismatch clears when the rule no longer applies.
+- **Change the setup**: if the board really is wired differently, change the setup so Bowties expects the board's value. For a detector input, select a different daughterboard for that connector. For a facility, click **Edit facility**, which opens its editor in **Railroad**. The mismatch clears when the rule no longer applies. There is no way to simply accept the board's value for a facility field: the facility decides it.
 - **Leave it**: if you do nothing, the warning stays. It is still shown after you close and reopen the layout.
 
 Some mismatches cannot be restored, for example when the rule only rules out some values without naming a correct one. For those, the overview offers only changing the setup.
+
+### Panel lamp pins
+
+Which output pin a Panel lamp uses belongs to the board. If you move a lamp to another pin with another tool, a re-read takes in the new pin as an ordinary change: the Panel card shows the new pin, and **Save** keeps it, as if you had changed it in Bowties. If the new pin is already used by a signal mast, another lamp or another lamp row, the Panel card warns about the clash until you fix it.
+
+### When Bowties can't check a facility
+
+If a facility's saved setup is incomplete, for example a signal with no outputs chosen or a block whose detector events are not read yet, Bowties cannot work out what the facility expects. The overview and the facility card then say **can't check** with the reason, instead of showing no mismatches. Fixing the setup, or reading the missing board, brings the check back.
 
 ## Work with railroad facilities
 

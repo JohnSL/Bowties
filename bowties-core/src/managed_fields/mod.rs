@@ -11,16 +11,19 @@
 //! reconciler uses. A leaf with no value yet has no snapshot path and is
 //! therefore not reported.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
 
 use crate::channel_events::resolve_connector_input_path_prefix;
+use crate::facility_check::{compile_saved_facility, panel_pin_clashes, CannotCheckReason, PinClash, SavedFacilityCompile};
 use crate::layout::capture::flatten_tree_leaves;
 use crate::layout::channels::{ChannelBinding, InformationChannel};
 use crate::layout::state::LayoutState;
 use crate::node_key::NodeKey;
 use crate::node_tree::{ConfigNode, ConfigValue, ConnectorScalarValue, LeafNode, NodeConfigTree};
+use crate::signaling::compiler::{EditValue, NodeConfigEdit};
+use crate::signaling::slots::LeafPathIndex;
 use crate::profile::constraint_state::{
     evaluate_connector_constraints_for_path, is_value_compatible, ConnectorConstraintState,
 };
@@ -35,8 +38,8 @@ pub enum ExpectationRule {
     NotIn { denied: Vec<ConnectorScalarValue> },
 }
 
-/// Who requires the expectation. `Facility` is declared for S8; only
-/// `Channel` is produced today.
+/// Who requires the expectation: a saved facility (its produced values) or a
+/// hardware-owned Channel.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ExpectationOwner {
@@ -215,7 +218,7 @@ fn binds_node(binding_node_key: &str, key: &NodeKey) -> bool {
 /// Expectations the node's hardware-owned Channels place on its fields, from
 /// the effective Channels, effective node-mode selections and effective tree.
 /// Channel order, then tree order within each bound line.
-pub fn managed_field_expectations(layout: &LayoutState, node_key: &NodeKey) -> Vec<Expectation> {
+fn managed_field_expectations(layout: &LayoutState, node_key: &NodeKey) -> Vec<Expectation> {
     let Some(tree) = layout.effective_config_tree(node_key) else { return Vec::new() };
     let Some(profile) = tree.connector_profile.as_ref() else { return Vec::new() };
     let selections = layout.effective_node_mode_selections(node_key);
@@ -248,6 +251,125 @@ pub fn managed_field_expectations(layout: &LayoutState, node_key: &NodeKey) -> V
         }
     }
     out
+}
+
+/// A saved facility whose expectations could not be built (S8): reported, never
+/// silently treated as having none.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UncheckedFacility {
+    pub facility_id: String,
+    pub name: String,
+    /// The nodes the facility's saved inputs name.
+    pub node_keys: Vec<String>,
+    pub reason: CannotCheckReason,
+    pub detail: String,
+}
+
+/// Every expectation the layout places on its nodes (Channels and saved
+/// facilities), by node key, and the facilities that could not be checked.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct LayoutExpectations {
+    by_node: BTreeMap<String, Vec<Expectation>>,
+    pub unchecked: Vec<UncheckedFacility>,
+}
+
+impl LayoutExpectations {
+    /// The node's expectations: Channels first, then facilities in layout order.
+    pub fn for_node(&self, node_key: &NodeKey) -> &[Expectation] {
+        self.by_node.get(&node_key.to_string()).map(Vec::as_slice).unwrap_or(&[])
+    }
+}
+
+/// Mismatches, the facilities that could not be checked, and the panel pin clashes.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct LayoutCheck {
+    pub mismatches: Vec<Mismatch>,
+    pub unchecked: Vec<UncheckedFacility>,
+    /// Panel lamps whose pin another owner also selects. Informational only.
+    pub pin_clashes: Vec<PinClash>,
+}
+
+/// The one layout-level expectation source. Channel expectations come from
+/// `managed_field_expectations`. Each produced facility edit becomes a
+/// `Fixed` expectation owned by the facility, resolved to its leaf through
+/// [`LeafPathIndex`] and reported by the same snapshot path and address the
+/// Channel expectations use.
+///
+/// Left out on purpose: every path in the facility's `node_read` (a path the
+/// compile reads from the node is an input, not a requirement: D4), and any
+/// edit whose value the record does not fix (`FreshEventId`, a value for the
+/// caller to generate), because nothing can be required of it.
+pub fn layout_expectations(layout: &LayoutState) -> LayoutExpectations {
+    let mut out = LayoutExpectations::default();
+    let mut keys = layout.all_tree_keys();
+    keys.sort();
+    for key in &keys {
+        let channel = managed_field_expectations(layout, key);
+        if !channel.is_empty() {
+            out.by_node.insert(key.to_string(), channel);
+        }
+    }
+    for facility in &layout.effective_facilities().facilities {
+        match compile_saved_facility(layout, &facility.facility_id) {
+            SavedFacilityCompile::NotApplicable => {}
+            SavedFacilityCompile::CannotCheck { facility_id, name, node_keys, reason, detail } => {
+                out.unchecked.push(UncheckedFacility { facility_id, name, node_keys, reason, detail });
+            }
+            SavedFacilityCompile::Produced { facility_id, name, edits, node_read } => {
+                let owner = ExpectationOwner::Facility { facility_id, name };
+                add_facility_expectations(layout, &owner, &edits, &node_read, &mut out.by_node);
+            }
+        }
+    }
+    out
+}
+
+fn fixed_value_of(value: &EditValue) -> Option<ConnectorScalarValue> {
+    match value {
+        EditValue::Int { value } => Some(ConnectorScalarValue::Integer(*value)),
+        EditValue::String { value } => Some(ConnectorScalarValue::String(value.clone())),
+        EditValue::EventId { bytes } => Some(ConnectorScalarValue::String(lcc_rs::EventID::new(*bytes).to_canonical())),
+        EditValue::FreshEventId => None,
+    }
+}
+
+fn add_facility_expectations(
+    layout: &LayoutState,
+    owner: &ExpectationOwner,
+    edits: &[NodeConfigEdit],
+    node_read: &[(String, String)],
+    by_node: &mut BTreeMap<String, Vec<Expectation>>,
+) {
+    let mut per_node: BTreeMap<NodeKey, Vec<&NodeConfigEdit>> = BTreeMap::new();
+    for edit in edits {
+        if let Ok(key) = NodeKey::parse(&edit.node_key) {
+            per_node.entry(key).or_default().push(edit);
+        }
+    }
+    for (key, node_edits) in per_node {
+        let Some(tree) = layout.effective_config_tree(&key) else { continue };
+        let index = LeafPathIndex::new(&tree);
+        let leaves = indexed_leaves(&tree);
+        for edit in node_edits {
+            let is_read = node_read
+                .iter()
+                .any(|(read_key, path)| *path == edit.path && binds_node(read_key, &key));
+            let Some(value) = fixed_value_of(&edit.value).filter(|_| !is_read) else { continue };
+            let Some(at) = index.leaf(&edit.path).map(|l| (l.space, l.address)) else { continue };
+            let Some(indexed) = leaves.iter().find(|l| (l.leaf.space, l.leaf.address) == at) else { continue };
+            by_node.entry(key.to_string()).or_default().push(Expectation {
+                node_key: key.to_string(),
+                path: indexed.path.clone(),
+                space: indexed.leaf.space,
+                offset: indexed.leaf.address,
+                rule: ExpectationRule::Fixed(value.clone()),
+                owner: owner.clone(),
+                restore_value: Some(value),
+                explanations: Vec::new(),
+            });
+        }
+    }
 }
 
 fn owner_of(channel: &InformationChannel) -> ExpectationOwner {
@@ -300,6 +422,8 @@ pub fn check_expectations(expectations: &[Expectation], tree: &NodeConfigTree) -
                 )
             }
         };
+        // Leave means "keep the warning" (FR-021) and applies to every owner. There is
+        // no "accept the node's value" resolution for any owner (FR-022).
         out.push(Mismatch { expectation: expectation.clone(), kind, resolutions });
     }
     out
@@ -308,18 +432,25 @@ pub fn check_expectations(expectations: &[Expectation], tree: &NodeConfigTree) -
 /// The node's mismatches: its expectations judged against the effective tree
 /// (captured or saved, then waiting Pending Changes, then config drafts).
 pub fn derive_mismatches(layout: &LayoutState, node_key: &NodeKey) -> Vec<Mismatch> {
-    let Some(tree) = layout.effective_config_tree(node_key) else { return Vec::new() };
-    check_expectations(&managed_field_expectations(layout, node_key), &tree)
+    mismatches_of(layout, &layout_expectations(layout), node_key)
 }
 
-/// Mismatches for every node with a tree, in node-key order.
-pub fn derive_layout_mismatches(layout: &LayoutState) -> Vec<Mismatch> {
+fn mismatches_of(layout: &LayoutState, expectations: &LayoutExpectations, node_key: &NodeKey) -> Vec<Mismatch> {
+    let Some(tree) = layout.effective_config_tree(node_key) else { return Vec::new() };
+    check_expectations(expectations.for_node(node_key), &tree)
+}
+
+/// Mismatches for every node with a tree, in node-key order, and the saved
+/// facilities that could not be checked.
+pub fn derive_layout_mismatches(layout: &LayoutState) -> LayoutCheck {
+    let expectations = layout_expectations(layout);
     let mut keys = layout.all_tree_keys();
     keys.sort();
-    keys.iter().flat_map(|key| derive_mismatches(layout, key)).collect()
+    let mismatches = keys.iter().flat_map(|key| mismatches_of(layout, &expectations, key)).collect();
+    LayoutCheck { mismatches, unchecked: expectations.unchecked, pin_clashes: panel_pin_clashes(layout) }
 }
 
-/// The node's expectations grouped by owner, in first-seen owner order. A
+/// The node's expectations (Channels and facilities) grouped by owner, in first-seen owner order. A
 /// field's label is its CDI leaf name.
 pub fn managed_field_summary(layout: &LayoutState, node_key: &NodeKey) -> ManagedFieldSummary {
     let Some(tree) = layout.effective_config_tree(node_key) else {
@@ -328,7 +459,7 @@ pub fn managed_field_summary(layout: &LayoutState, node_key: &NodeKey) -> Manage
     let labels: HashMap<String, String> =
         indexed_leaves(&tree).into_iter().map(|l| (l.path, l.leaf.name.clone())).collect();
     let mut groups: Vec<ManagedFieldGroup> = Vec::new();
-    for expectation in managed_field_expectations(layout, node_key) {
+    for expectation in layout_expectations(layout).for_node(node_key).iter().cloned() {
         let field = ManagedField {
             label: labels.get(&expectation.path).cloned().unwrap_or_else(|| expectation.path.clone()),
             path: expectation.path,
@@ -604,6 +735,21 @@ mod tests {
     }
 
     #[test]
+    fn only_values_the_record_fixes_can_be_facility_expectations() {
+        assert_eq!(fixed_value_of(&EditValue::Int { value: 4 }), Some(int(4)));
+        assert_eq!(
+            fixed_value_of(&EditValue::String { value: "x".to_string() }),
+            Some(ConnectorScalarValue::String("x".to_string()))
+        );
+        assert_eq!(
+            fixed_value_of(&EditValue::EventId { bytes: [1, 2, 3, 4, 5, 6, 7, 8] }),
+            Some(ConnectorScalarValue::String("0102030405060708".to_string()))
+        );
+        // A fresh event ID is generated by the caller: nothing can be required of it.
+        assert_eq!(fixed_value_of(&EditValue::FreshEventId), None);
+    }
+
+    #[test]
     fn expectations_cover_line_one_leaves_with_rules_and_owner() {
         let state = layout_with(&[], vec![channel("c1", 1)]);
         let all = managed_field_expectations(&state, &key());
@@ -830,7 +976,7 @@ mod tests {
             .contains(&ManagedField { path: line1("Mode"), label: "Mode".to_string() }));
         assert!(summary.groups[1].fields.iter().all(|f| f.path.starts_with("Port I/O/Line(1)/")));
 
-        let all = derive_layout_mismatches(&state);
+        let all = derive_layout_mismatches(&state).mismatches;
         assert_eq!(all.len(), 2);
     }
 

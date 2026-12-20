@@ -100,12 +100,12 @@ describe('ConfigSidebar.svelte', () => {
 
   it('marks the node row that has mismatches (spec 022 S6)', () => {
     setNodeInfo([['02.01.57.00.00.01', MOCK_NODE as any]]);
-    mismatchesStore.replace([{
+    mismatchesStore.replace({ unchecked: [], pinClashes: [], mismatches: [{
       nodeKey: '020157000001', path: 'seg:0/elem:3', space: 253, offset: '0x00000010', elementPath: ['seg:0', 'elem:3'],
       kind: 'valueBreaksRule', effectiveValue: '9', rule: { kind: 'fixed', value: '5' },
       owner: { kind: 'channel', channelId: 'ch-1', name: 'Yard Lamp', style: 'output' },
       restoreValue: '5', resolutions: ['restore'], explanations: [],
-    }], 1);
+    }] }, 1);
     render(ConfigSidebar);
     expect(screen.getByTitle("Doesn't match the board (1)")).toBeInTheDocument();
     mismatchesStore.reset();

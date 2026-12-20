@@ -2,7 +2,7 @@
 //! error translation only; sequencing lives in `crate::reread`.
 
 use crate::reread::{
-    layout_mismatch_dtos, managed_fields_dto, ManagedFieldSummaryDto, MismatchDto, RereadFailure, RereadResult,
+    layout_check_dto, managed_fields_dto, LayoutCheckDto, ManagedFieldSummaryDto, RereadFailure, RereadResult,
 };
 use crate::state::AppState;
 
@@ -25,11 +25,12 @@ pub async fn reread_node_config(
     Ok(crate::reread::run_reread(&state, &app_handle, node_id.trim(), read_id, timeout_ms).await)
 }
 
-/// Every managed-field mismatch in the open layout; empty when none is open.
+/// The layout check: managed-field mismatches, facilities that could not be
+/// checked, and panel pin clashes; empty when no layout is open.
 #[tauri::command]
-pub async fn get_layout_mismatches(state: tauri::State<'_, AppState>) -> Result<Vec<MismatchDto>, String> {
+pub async fn get_layout_mismatches(state: tauri::State<'_, AppState>) -> Result<LayoutCheckDto, String> {
     let guard = state.layout_state.read().await;
-    Ok(layout_mismatch_dtos(guard.as_ref()))
+    Ok(layout_check_dto(guard.as_ref()))
 }
 
 /// The node's managed fields grouped by owner (node overview list).

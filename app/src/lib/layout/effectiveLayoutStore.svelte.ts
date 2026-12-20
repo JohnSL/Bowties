@@ -56,7 +56,7 @@ import type { ChannelRole, InformationChannel } from '$lib/api/channels';
 import { editKeyForLeaf, offsetHexToAddress } from '$lib/utils/editKey';
 import { formatSnapshotValue } from '$lib/utils/formatters';
 import { toCanonicalNodeKey } from '$lib/utils/nodeKey';
-import type { ManagedFieldSummaryDto, MismatchDto, OwnerDto } from '$lib/api/reread';
+import type { ManagedFieldSummaryDto, MismatchDto, OwnerDto, PinClashDto, UncheckedFacilityDto } from '$lib/api/reread';
 import { isPlaceholderEventId } from '$lib/utils/eventIds';
 import { makeValueResolver } from '$lib/utils/displayResolution';
 import { resolveNodePartsFromSnip, type NodeDisplayParts } from '$lib/utils/nodeDisplayName';
@@ -460,6 +460,27 @@ class EffectiveLayoutStore {
   /** Mismatches whose rule the given channel owns. */
   mismatchesForChannel(channelId: string): MismatchDto[] {
     return mismatchesStore.list.filter((m) => m.owner.kind === 'channel' && m.owner.channelId === channelId);
+  }
+
+  /** Mismatches whose rule the given facility owns. */
+  mismatchesForFacility(facilityId: string): MismatchDto[] {
+    return mismatchesStore.list.filter((m) => m.owner.kind === 'facility' && m.owner.facilityId === facilityId);
+  }
+
+  /** Saved facilities that name this node but could not be checked. */
+  uncheckedForNode(nodeKey: string): UncheckedFacilityDto[] {
+    const key = toCanonicalNodeKey(nodeKey);
+    return mismatchesStore.unchecked.filter((u) => u.nodeKeys.some((k) => toCanonicalNodeKey(k) === key));
+  }
+
+  /** The facility's could-not-be-checked state; empty when it was checked. */
+  uncheckedForFacility(facilityId: string): UncheckedFacilityDto[] {
+    return mismatchesStore.unchecked.filter((u) => u.facilityId === facilityId);
+  }
+
+  /** Panel lamps of this facility whose pin another owner also selects (informational). */
+  pinClashesForFacility(facilityId: string): PinClashDto[] {
+    return mismatchesStore.pinClashes.filter((c) => c.facilityId === facilityId);
   }
 
   /** The mismatch on this leaf, matched by space and address; `null` when the field is fine. */

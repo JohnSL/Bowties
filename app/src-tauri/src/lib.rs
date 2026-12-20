@@ -454,6 +454,7 @@ pub fn run() {
             commands::compose_facility_removal,
             panel_wiring_facts,
             compose_panel,
+            commands::get_facility_edit_seed,      // Spec 022 S8: saved facility -> editor seed
             commands::list_facilities,             // Spec 018 / S1: facility inventory (read-only; CRUD via delta save)
             commands::sync_layout_drafts,          // Spec 018 / S6 bugfix: mirror frontend drafts into LayoutState
             commands::clear_layout_drafts,         // Spec 018 / S6 bugfix: drop LayoutState drafts on Discard / after Save

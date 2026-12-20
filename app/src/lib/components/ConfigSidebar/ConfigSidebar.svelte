@@ -189,6 +189,7 @@
             isSelected={isNodeSelected}
             rereadSession={nodeRereadStore.get(nodeId)}
             mismatchCount={effectiveLayoutStore.mismatchesForNode(nodeId).length}
+            hasUncheckedFacility={effectiveLayoutStore.uncheckedForNode(nodeId).length > 0}
             hasPendingEdits={nodePending.hasPendingEdits || isFullyCapturedUnsavedAddition}
             hasPendingApply={nodePending.hasPendingApply}
             isUnsavedNew={entry.isUnsavedNew}

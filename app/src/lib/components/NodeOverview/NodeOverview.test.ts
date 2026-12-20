@@ -281,6 +281,47 @@ describe('NodeOverview channel mismatches (Spec 022 / S6)', () => {
     expect(screen.queryByText(/select a different daughterboard/)).not.toBeInTheDocument();
   });
 
+  it('offers an Edit facility action for a facility-owned mismatch that emits the facility id', async () => {
+    const facility = {
+      ...MISMATCH,
+      owner: { kind: 'facility' as const, facilityId: 'f1', name: 'Signal Mast' },
+      resolutions: ['restore' as const, 'changeSetup' as const, 'leave' as const],
+    };
+    const onEditFacility = vi.fn();
+    render(NodeOverview, { nodeId: NODE_KEY, mismatches: [facility], managedFields: MANAGED, onEditFacility });
+    expect(screen.queryByRole('button', { name: /accept/i })).not.toBeInTheDocument();
+    await fireEvent.click(screen.getByRole('button', { name: 'Edit facility' }));
+    expect(onEditFacility).toHaveBeenCalledWith('f1');
+  });
+
+  it('offers no Edit facility action for a channel mismatch', () => {
+    render(NodeOverview, { nodeId: NODE_KEY, mismatches: [MISMATCH], managedFields: MANAGED });
+    expect(screen.queryByRole('button', { name: 'Edit facility' })).not.toBeInTheDocument();
+  });
+
+  it('lists each facility Bowties cannot check, with the reason detail', () => {
+    const unchecked = [
+      { facilityId: 'p1', name: 'Yard Panel', nodeKeys: [NODE_KEY], reason: 'occupancyEventsMissing' as const, detail: 'a block has no occupancy event' },
+      { facilityId: 'p2', name: 'Main Signals', nodeKeys: [NODE_KEY], reason: 'signalWiringMissing' as const, detail: 'a signal has no wiring' },
+    ];
+    render(NodeOverview, { nodeId: NODE_KEY, mismatches: [], managedFields: { owners: [] }, unchecked });
+    expect(screen.getByText("Bowties can't check Yard Panel: a block has no occupancy event")).toBeInTheDocument();
+    expect(screen.getByText("Bowties can't check Main Signals: a signal has no wiring")).toBeInTheDocument();
+  });
+
+  it('shows no can\'t-check notice when every facility can be checked', () => {
+    render(NodeOverview, { nodeId: NODE_KEY, mismatches: [], managedFields: { owners: [] }, unchecked: [] });
+    expect(screen.queryByText(/can't check/)).not.toBeInTheDocument();
+  });
+
+  it('names a facility owner under Managed by Bowties with its kind', () => {
+    const managed = { owners: [{ owner: { kind: 'facility' as const, facilityId: 'f1', name: 'Yard Panel' }, fields: [{ path: 'seg:0/elem:3', label: 'Lamp On' }] }] };
+    render(NodeOverview, { nodeId: NODE_KEY, mismatches: [], managedFields: managed });
+    const region = within(screen.getByRole('region', { name: 'Managed by Bowties' }));
+    expect(region.getByText('Yard Panel')).toBeInTheDocument();
+    expect(region.getByText('Facility')).toBeInTheDocument();
+  });
+
   it('shows no mismatch section when there are none', () => {
     render(NodeOverview, { nodeId: NODE_KEY, mismatches: [], managedFields: { owners: [] } });
     expect(screen.queryByRole('region', { name: 'Doesn\'t match the board' })).not.toBeInTheDocument();

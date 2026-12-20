@@ -134,6 +134,7 @@ import { layoutNodeSnapshotsStore } from '$lib/stores/layoutNodeSnapshots.svelte
   import { isPlaceholderInput } from '$lib/utils/nodeKey';
   import { nodeRereadStore } from '$lib/stores/nodeReread.svelte';
   import { restoreMismatch } from '$lib/orchestration/mismatchResolutionOrchestrator';
+  import { openFacilityEditor } from '$lib/orchestration/facilityEditorEntry';
   import { rereadEligibility, rereadBlockMessage } from '$lib/utils/rereadEligibility';
   import { nodeRereadOrchestrator } from '$lib/orchestration/nodeRereadOrchestrator';
   import { mismatchRefreshOrchestrator } from '$lib/orchestration/mismatchRefreshOrchestrator.svelte';
@@ -1765,6 +1766,8 @@ import { layoutNodeSnapshotsStore } from '$lib/stores/layoutNodeSnapshots.svelte
                 {rereadDisabledReason}
                 mismatches={effectiveLayoutStore.mismatchesForNode(overviewNodeId)}
                 managedFields={effectiveLayoutStore.managedFieldsForNode(overviewNodeId)}
+                unchecked={effectiveLayoutStore.uncheckedForNode(overviewNodeId)}
+                onEditFacility={(facilityId) => { activeTab = 'railroad'; void openFacilityEditor(facilityId); }}
                 onReread={() => void nodeRereadOrchestrator.startReread(overviewNodeId)}
                 onCancel={() => void nodeRereadOrchestrator.cancelReread(overviewNodeId)}
                 anyReading={nodeRereadStore.anyReading}

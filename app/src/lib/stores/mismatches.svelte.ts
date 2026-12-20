@@ -1,5 +1,5 @@
 /**
- * mismatchesStore — the layout's managed-field mismatches and the per-node
+ * mismatchesStore — the layout's managed-field mismatches, the facilities that could not be checked, the pin clashes, and the per-node
  * managed-field summaries (Spec 022 S6), as the backend derives them.
  *
  * Holds data only. `mismatchRefreshOrchestrator` is the sole writer; it
@@ -9,24 +9,36 @@
  * Lifecycle: cleared on `resetForNewLayout`.
  */
 
-import type { ManagedFieldSummaryDto, MismatchDto } from '$lib/api/reread';
+import type {
+  LayoutCheckDto,
+  ManagedFieldSummaryDto,
+  MismatchDto,
+  PinClashDto,
+  UncheckedFacilityDto,
+} from '$lib/api/reread';
 import { toCanonicalNodeKey, type NodeKeyInput } from '$lib/utils/nodeKey';
 
 class MismatchesStore {
   private _list = $state<MismatchDto[]>([]);
+  private _unchecked = $state<UncheckedFacilityDto[]>([]);
+  private _pinClashes = $state<PinClashDto[]>([]);
   private _managed = $state<Record<string, ManagedFieldSummaryDto>>({});
   private _revision = $state(-1);
   /** Set by `mismatchRefreshOrchestrator`; asks it to load a node's summary. */
   private _demandHandler: ((key: string) => void) | null = null;
 
   get list(): MismatchDto[] { return this._list; }
+  get unchecked(): UncheckedFacilityDto[] { return this._unchecked; }
+  get pinClashes(): PinClashDto[] { return this._pinClashes; }
   /** Last applied revision; -1 before any. */
   get revision(): number { return this._revision; }
 
-  /** Install the list unless `revision` is older than the one applied. Returns whether it applied. */
-  replace(list: MismatchDto[], revision: number): boolean {
+  /** Install the whole check unless `revision` is older than the one applied. Returns whether it applied. */
+  replace(check: LayoutCheckDto, revision: number): boolean {
     if (revision < this._revision) return false;
-    this._list = list;
+    this._list = check.mismatches;
+    this._unchecked = check.unchecked;
+    this._pinClashes = check.pinClashes;
     this._revision = revision;
     return true;
   }
@@ -54,6 +66,8 @@ class MismatchesStore {
 
   reset(): void {
     this._list = [];
+    this._unchecked = [];
+    this._pinClashes = [];
     this._managed = {};
     this._revision = -1;
   }
