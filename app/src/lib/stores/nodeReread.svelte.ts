@@ -27,7 +27,7 @@ export interface NodeRereadChange {
 
 export type NodeRereadResult =
   | { kind: 'noChanges'; valuesRead: number }
-  | { kind: 'changed'; count: number; valuesRead: number; changes: NodeRereadChange[] };
+  | { kind: 'changed'; count: number; /** Changes whose new value breaks a managed rule. */ mismatchCount?: number; valuesRead: number; changes: NodeRereadChange[] };
 
 export interface NodeRereadSession {
   status: 'reading' | 'succeeded' | 'failed';

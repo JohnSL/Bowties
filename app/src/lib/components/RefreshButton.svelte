@@ -20,7 +20,7 @@
 		error = null;
 
 		try {
-			const nodes = await refreshAllNodes(500); // 500ms timeout per node
+			const nodes = await refreshAllNodes();
 			onRefreshComplete?.(nodes);
 		} catch (e) {
 			console.error('Failed to refresh nodes:', e);

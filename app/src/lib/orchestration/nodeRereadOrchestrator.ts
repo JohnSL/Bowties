@@ -100,7 +100,7 @@ export class NodeRereadOrchestrator {
               oldValue,
             })));
           }
-          nodeRereadStore.succeed(key, readId, { kind: 'changed', count: changes.length, valuesRead: result.outcome.valuesRead, changes }, this.#flashDeadline());
+          nodeRereadStore.succeed(key, readId, { kind: 'changed', count: changes.length, mismatchCount: result.outcome.changes.filter((c) => c.group === 'mismatch').length, valuesRead: result.outcome.valuesRead, changes }, this.#flashDeadline());
         } else {
           if (result.nodeSnapshot) layoutNodeSnapshotsStore.replaceOne(result.nodeSnapshot);
           nodeRereadStore.succeed(key, readId, { kind: 'noChanges', valuesRead: result.outcome.valuesRead }, this.#flashDeadline());

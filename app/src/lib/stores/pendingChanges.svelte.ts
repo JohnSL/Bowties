@@ -142,7 +142,7 @@ class PendingChangesStore {
       change.baselineValue,
     );
 
-    const nextRow: DraftPendingChangeRow = {
+    const nextRow: PendingChangeRow = {
       changeId:
         existingDraft?.changeId ??
         `local-${Date.now()}-${Math.random().toString(16).slice(2)}`,

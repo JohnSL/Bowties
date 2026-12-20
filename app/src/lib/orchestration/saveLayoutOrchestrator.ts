@@ -21,6 +21,7 @@ import type { SaveLayoutResult, SaveWithBusWriteResult, SaveWriteCounts, Offline
 import type { ActiveLayoutContext } from '$lib/stores/layout.svelte';
 import { normalizeLayoutTitle } from '$lib/utils/layoutPath';
 import { capturedChangesStore } from '$lib/stores/capturedChanges.svelte';
+import { nodeRereadStore } from '$lib/stores/nodeReread.svelte';
 import { facilitiesStore } from '$lib/stores/facilities.svelte';
 import { layoutNodeSnapshotsStore } from '$lib/stores/layoutNodeSnapshots.svelte';
 
@@ -226,7 +227,11 @@ export async function saveLayoutOrchestrated({
   // 5. Clear pending state
   clearMetadata();
   markClean();
+  // Saved re-read changes are no longer unsaved, so their summary goes too,
+  // as it does on Discard (`layoutEditParticipants.capturedChanges`). Mismatches
+  // are derived separately and stay while they hold (Spec 022 S7).
   capturedChangesStore.clear();
+  nodeRereadStore.clearChangedResults();
   facilitiesStore.acknowledgeMigration();
 
   // 5b. The backend committed the written values to its trees. Reload those

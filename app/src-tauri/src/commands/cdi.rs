@@ -393,7 +393,7 @@ pub async fn download_cdi(
     // (ADR-0015; ADR-0009's 2026-06-28 amendment). Best-effort: silent when
     // no layout is open.
     {
-        let mut layout_guard = state.layout_state.write().await;
+        let mut layout_guard = state.layout_write().await;
         if let Some(ls) = layout_guard.as_mut() {
             let key = crate::node_key::NodeKey::from_node_id(parsed_node_id);
             ls.record_captured(
@@ -546,7 +546,7 @@ pub async fn get_cdi_xml(
             // Mirror into LayoutState.captured. Slice 3a: the proxy no
             // longer holds CDI bytes; `LayoutState` is the in-memory home.
             {
-                let mut layout_guard = state.layout_state.write().await;
+                let mut layout_guard = state.layout_write().await;
                 if let Some(ls) = layout_guard.as_mut() {
                     let key = crate::node_key::NodeKey::from_node_id(parsed_node_id);
                     ls.record_captured(
@@ -1856,7 +1856,7 @@ pub async fn get_node_tree(
                 None
             };
 
-            let mut layout_guard = state.layout_state.write().await;
+            let mut layout_guard = state.layout_write().await;
             if let Some(ls) = layout_guard.as_mut() {
                 if let Some(existing) = ls.config_tree(&parsed_key) {
                     let needs_annotation = !existing.profile_applied;
@@ -1970,7 +1970,7 @@ pub async fn get_node_tree(
 
     // Store in LayoutState captured layer
     {
-        let mut layout_guard = state.layout_state.write().await;
+        let mut layout_guard = state.layout_write().await;
         if let Some(ls) = layout_guard.as_mut() {
             ls.set_config_tree(parsed_key, tree.clone());
         }
@@ -2708,7 +2708,7 @@ pub async fn read_all_config_values(
         // (get_node_tree does the same; load_profile may touch disk).
         let profile_inputs = load_profile_inputs(&cdi, &node_id, &app_handle, &state).await;
 
-        let mut layout_guard = state.layout_state.write().await;
+        let mut layout_guard = state.layout_write().await;
         if let Some(ls) = layout_guard.as_mut() {
             let ctx = profile_inputs
                 .as_ref()
@@ -2789,7 +2789,7 @@ pub async fn read_all_config_values(
 
         // Spec 007: merge protocol-level event roles into every node tree via LayoutState.
         {
-            let mut layout_guard = state.layout_state.write().await;
+            let mut layout_guard = state.layout_write().await;
             if let Some(ls) = layout_guard.as_mut() {
                 for key in ls.all_tree_keys() {
                     let nid = key.to_string();
@@ -2832,7 +2832,7 @@ pub async fn read_all_config_values(
                             &app_handle,
                             &state.profiles,
                         ).await {
-                            let mut layout_guard = state.layout_state.write().await;
+                            let mut layout_guard = state.layout_write().await;
                             if let Some(ls) = layout_guard.as_mut() {
                                 if ls.config_tree(key).is_some() {
                                     let selections = active_node_mode_selections(&state, &nid).await;
@@ -2912,7 +2912,7 @@ pub async fn read_all_config_values(
         // so the save flow can persist them without reading the stale catalog.
         {
             let resolved_roles = crate::commands::bowties::extract_catalog_role_classifications(&catalog);
-            let mut layout_guard = state.layout_state.write().await;
+            let mut layout_guard = state.layout_write().await;
             if let Some(layout_state) = layout_guard.as_mut() {
                 layout_state.record_discovered_roles(resolved_roles);
             }

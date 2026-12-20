@@ -23,6 +23,7 @@ import { configChangesStore } from '$lib/stores/configChanges.svelte';
 import { editKeyForLeaf } from '$lib/utils/editKey';
 import { clearConfigReadStatus, markNodeConfigRead } from '$lib/stores/configReadStatus';
 import { nodeRereadStore } from '$lib/stores/nodeReread.svelte';
+import { mismatchesStore } from '$lib/stores/mismatches.svelte';
 import ConfigSidebar from './ConfigSidebar.svelte';
 
 /**
@@ -95,6 +96,19 @@ describe('ConfigSidebar.svelte', () => {
     render(ConfigSidebar);
     expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '55');
     nodeRereadStore.resetForNewLayout();
+  });
+
+  it('marks the node row that has mismatches (spec 022 S6)', () => {
+    setNodeInfo([['02.01.57.00.00.01', MOCK_NODE as any]]);
+    mismatchesStore.replace([{
+      nodeKey: '020157000001', path: 'seg:0/elem:3', space: 253, offset: '0x00000010', elementPath: ['seg:0', 'elem:3'],
+      kind: 'valueBreaksRule', effectiveValue: '9', rule: { kind: 'fixed', value: '5' },
+      owner: { kind: 'channel', channelId: 'ch-1', name: 'Yard Lamp', style: 'output' },
+      restoreValue: '5', resolutions: ['restore'], explanations: [],
+    }], 1);
+    render(ConfigSidebar);
+    expect(screen.getByTitle("Doesn't match the board (1)")).toBeInTheDocument();
+    mismatchesStore.reset();
   });
 
   it('renders a node name for each discovered node', async () => {
@@ -605,16 +619,11 @@ describe('ConfigSidebar.svelte', () => {
       segments: [],
     } as any);
     connectorSelectionsStore.hydrateFromLayout({
-      connectorSelections: {
-        '020157000001': {
-          carrierKey: 'rr-cirkits::tower-lcc',
-          slotSelections: {
-            'connector-a': {
-              selectedDaughterboardId: 'BOD4-CP',
-              status: 'selected',
-            },
-          },
-        },
+      schemaVersion: '1.0',
+      bowties: {},
+      roleClassifications: {},
+      nodeModeSelections: {
+        '020157000001': { 'connector-a': 'BOD4-CP' },
       },
     });
     configSidebarStore.toggleNodeExpanded(nodeId);

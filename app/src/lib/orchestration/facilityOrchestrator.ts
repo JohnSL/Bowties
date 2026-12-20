@@ -4,6 +4,7 @@ import type { InformationChannel } from '$lib/api/channels';
 import { behaviorTemplatesStore } from '$lib/stores/behaviorTemplates.svelte';
 import { channelsStore } from '$lib/stores/channels.svelte';
 import { facilitiesStore } from '$lib/stores/facilities.svelte';
+import { connectorSelectionsStore } from '$lib/stores/connectorSelections.svelte';
 import { configEditor } from '$lib/stores/configEditor.svelte';
 import { configChangesStore, type ConfigDraftEntry } from '$lib/stores/configChanges.svelte';
 import { nodeTreeStore } from '$lib/stores/nodeTree.svelte';
@@ -33,24 +34,32 @@ export class UnknownReferenceError extends Error {
 }
 
 /**
- * Push the current facility + channel draft deltas into
- * `LayoutState.drafts` so the compose IPC — which reads through
- * `LayoutState.effective_*` — observes the frontend's pending edits.
+ * Push the complete current draft set (facility, channel and node-mode
+ * selection deltas, plus unsaved config edits) into `LayoutState.drafts`, so
+ * backend views built through `LayoutState.effective_*` (compose previews,
+ * managed-field mismatches) observe the frontend's pending edits.
  *
- * The frontend still owns the draft layer per ADR-0012; this call is
- * the on-demand mirror described in ADR-0015. Callers send the
- * complete current delta set (idempotent w.r.t. re-sync).
+ * The frontend still owns the draft layer per ADR-0012; this call is the
+ * on-demand mirror described in ADR-0015. Drafts are read when the call
+ * runs, and the set sent is always complete (idempotent w.r.t. re-sync).
+ * This is the one push function; `mismatchRefreshOrchestrator` calls it too.
  */
-export async function syncDraftsForComposition(): Promise<void> {
+export async function syncLayoutDraftsToBackend(): Promise<void> {
   const deltas = [
     ...facilitiesStore.collectDeltas(),
     ...channelsStore.collectDeltas(),
+    ...connectorSelectionsStore.collectDeltas(),
   ];
   const configDrafts = configChangesStore.draftEntries().map(({ key, value }) => {
     const { normalizedNodeId, space, address } = parseEditKey(key);
     return { nodeKey: normalizedNodeId, space, address, value };
   });
   await syncLayoutDrafts(deltas, configDrafts);
+}
+
+/** Compose-time push: the compose IPC reads drafts through the backend's effective view. */
+export async function syncDraftsForComposition(): Promise<void> {
+  await syncLayoutDraftsToBackend();
 }
 
 /** User-owned channel IDs bound to the facility's slots (snapshot before delete). */

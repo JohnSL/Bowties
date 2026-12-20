@@ -6,7 +6,9 @@
   import { isPlaceholderInput, toCanonicalNodeKey, type NodeKeyInput } from '$lib/utils/nodeKey';
   import type { NodeRereadChange, NodeRereadSession } from '$lib/stores/nodeReread.svelte';
   import type { RereadFailure } from '$lib/api/reread';
+  import { REREAD_IN_PROGRESS_MESSAGE } from '$lib/utils/rereadEligibility';
   import Button from '$lib/components/Dialog/Button.svelte';
+  import type { MismatchDto, ManagedFieldSummaryDto } from '$lib/layout';
 
   interface Props {
     nodeId: NodeKeyInput;
@@ -16,6 +18,14 @@
     rereadDisabledReason?: string | null;
     onReread?: () => void;
     onCancel?: () => void;
+    /** Stage the mismatch's expected value as an unsaved edit; the route owns the workflow. */
+    onRestore?: (mismatch: MismatchDto) => void;
+    /** True while any node re-read runs; Restore is unavailable then. */
+    anyReading?: boolean;
+    /** Managed fields on this node whose value breaks their owner's rule (Spec 022 / S6). */
+    mismatches?: MismatchDto[];
+    /** The node's managed fields by owner; undefined while loading. */
+    managedFields?: ManagedFieldSummaryDto;
   }
 
   let {
@@ -24,6 +34,10 @@
     rereadDisabledReason = null,
     onReread,
     onCancel,
+    onRestore,
+    anyReading = false,
+    mismatches = [],
+    managedFields,
   }: Props = $props();
 
   const FAILURE_MESSAGES: Record<RereadFailure, string> = {
@@ -70,6 +84,36 @@
 
   function shown(value: string | null): string {
     return value === null || value === '' ? '—' : value;
+  }
+
+  const mismatchRows = $derived(
+    mismatches.map((m) => {
+      const described = m.elementPath
+        ? describeChangedField(nodeId, m.elementPath, m.effectiveValue, m.restoreValue)
+        : null;
+      const managedLabel = managedFields?.owners
+        .flatMap((o) => o.fields)
+        .find((f) => f.path === m.path)?.label;
+      return {
+        key: `${m.path}`,
+        treePath: m.elementPath ?? [],
+        link: described !== null,
+        label: described?.label ?? managedLabel ?? m.path,
+        actual: described?.was ?? shown(m.effectiveValue),
+        expected: described?.now ?? shown(m.restoreValue ?? expectedFromRule(m)),
+        ownerName: m.owner.name,
+        explanations: m.explanations,
+        canRestore: m.resolutions.includes('restore'),
+        showDaughterboardHint: m.owner.kind === 'channel' && m.resolutions.includes('changeSetup'),
+        mismatch: m,
+      };
+    }),
+  );
+
+  function expectedFromRule(m: MismatchDto): string {
+    if (m.rule.kind === 'fixed') return m.rule.value;
+    if (m.rule.kind === 'restricted') return m.rule.allowed.join(' or ');
+    return `not ${m.rule.denied.join(', ')}`;
   }
 
   const EMPTY = '—';
@@ -161,11 +205,112 @@
       <p class="reread-result reread-error" role="alert">{failureMessage}</p>
     {/if}
   </div>
+
+  {#if mismatchRows.length > 0}
+    <section class="mismatches" aria-label="Doesn't match the board">
+      <h3 class="section-title mismatch-title">Doesn't match the board</h3>
+      <table class="reread-changes">
+        <thead>
+          <tr><th>Field</th><th>On the node</th><th>Expected</th><th></th></tr>
+        </thead>
+        <tbody>
+          {#each mismatchRows as row (row.key)}
+            <tr>
+              <td class="change-field">
+                {#if row.link}
+                  <ElementLink nodeKey={canonicalKey} elementPath={row.treePath} label={row.label} />
+                {:else}
+                  {row.label}
+                {/if}
+                <div class="mismatch-owner">{row.ownerName}</div>
+                {#each row.explanations as explanation}
+                  <div class="mismatch-explanation">{explanation}</div>
+                {/each}
+                {#if row.showDaughterboardHint}
+                  <div class="mismatch-explanation">To change the setup, select a different daughterboard for this connector.</div>
+                {/if}
+              </td>
+              <td class="change-values">{row.actual}</td>
+              <td class="change-values">{row.expected}</td>
+              <td class="mismatch-action">
+                {#if row.canRestore}
+                  <Button
+                    appearance="secondary"
+                    disabled={anyReading}
+                    title={anyReading ? REREAD_IN_PROGRESS_MESSAGE : undefined}
+                    onclick={() => { if (!anyReading) onRestore?.(row.mismatch); }}
+                  >Restore</Button>
+                {/if}
+              </td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    </section>
+  {/if}
+
+  {#if managedFields}
+    <section class="managed" aria-label="Managed by Bowties">
+      <h3 class="section-title">Managed by Bowties</h3>
+      {#if managedFields.owners.length === 0}
+        <p class="managed-empty">Nothing on this node is managed by Bowties</p>
+      {:else}
+        <ul class="managed-owners">
+          {#each managedFields.owners as entry}
+            <li>
+              <span class="managed-owner">{entry.owner.name}</span>
+              <span class="managed-kind">{entry.owner.kind === 'channel' ? 'Channel' : 'Facility'}</span>
+              <span class="managed-count">{entry.fields.length === 1 ? '1 field' : `${entry.fields.length} fields`}</span>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </section>
+  {/if}
 </section>
 
 <style>
+  .section-title {
+    margin: 20px 0 8px;
+    font-size: var(--fluent-fontSizeBase300, 14px);
+    font-weight: var(--fluent-fontWeightSemibold, 600);
+    color: var(--fluent-neutralForeground1, #242424);
+  }
+
+  .mismatch-title {
+    color: var(--fluent-warningGlyph, #bc4b09);
+  }
+
+  .mismatch-explanation {
+    font-size: var(--fluent-fontSizeBase200, 12px);
+    color: var(--fluent-neutralForeground3, #616161);
+  }
+
+  .mismatch-owner {
+    font-size: var(--fluent-fontSizeBase200, 12px);
+    color: var(--fluent-neutralForeground3, #616161);
+  }
+
+  .managed-empty {
+    margin: 0;
+    color: var(--fluent-neutralForeground3, #616161);
+  }
+
+  .managed-owners {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  .managed-kind,
+  .managed-count {
+    margin-left: 8px;
+    color: var(--fluent-neutralForeground3, #616161);
+  }
+
   .node-overview {
     padding: 24px 32px;
+    font-size: var(--fluent-fontSizeBase300, 14px);
   }
 
   .overview-title {
@@ -180,7 +325,6 @@
     grid-template-columns: max-content 1fr;
     gap: 8px 24px;
     margin: 0;
-    font-size: 14px;
   }
 
   .overview-fields dt {
@@ -189,7 +333,6 @@
 
   .reread {
     margin-top: 20px;
-    font-size: 14px;
   }
 
   .reread-actions {

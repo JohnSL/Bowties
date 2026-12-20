@@ -405,6 +405,16 @@ describe('registry-based dispatch', () => {
     expect(layoutScopedParticipants).toContain(panelEditorOrchestrator);
   });
 
+  it('registers the mismatch refresher so a layout reset clears mismatches', async () => {
+    const { mismatchRefreshOrchestrator } = await import('./mismatchRefreshOrchestrator.svelte');
+    const { mismatchesStore } = await import('$lib/stores/mismatches.svelte');
+    expect(layoutScopedParticipants).toContain(mismatchRefreshOrchestrator);
+
+    mismatchesStore.replace([{ nodeKey: 'A' } as any], 4);
+    await layoutLifecycleOrchestrator.resetForNewLayout({ connected: false });
+    expect(mismatchesStore.list).toEqual([]);
+  });
+
   it('registers the re-read store so a layout reset forgets re-read sessions', async () => {
     const { nodeRereadStore } = await import('$lib/stores/nodeReread.svelte');
     expect(layoutScopedParticipants).toContain(nodeRereadStore);
@@ -425,8 +435,7 @@ describe('registry-based dispatch', () => {
 
   it('resetForNewLayout dispatches to all registered participants', async () => {
     const spies = layoutScopedParticipants
-      .filter((p: { resetForNewLayout?: unknown }) => typeof p.resetForNewLayout === 'function')
-      .map((p: { resetForNewLayout: () => void }) => vi.spyOn(p, 'resetForNewLayout'));
+      .flatMap((p) => (typeof p.resetForNewLayout === 'function' ? [vi.spyOn(p, 'resetForNewLayout')] : []));
 
     await layoutLifecycleOrchestrator.resetForNewLayout({ connected: false });
 
@@ -439,8 +448,7 @@ describe('registry-based dispatch', () => {
 
   it('resetForFreshLiveSession dispatches to all registered participants', () => {
     const spies = layoutScopedParticipants
-      .filter((p: { resetForFreshLiveSession?: unknown }) => typeof p.resetForFreshLiveSession === 'function')
-      .map((p: { resetForFreshLiveSession: () => void }) => vi.spyOn(p, 'resetForFreshLiveSession'));
+      .flatMap((p) => (typeof p.resetForFreshLiveSession === 'function' ? [vi.spyOn(p, 'resetForFreshLiveSession')] : []));
 
     layoutLifecycleOrchestrator.resetForFreshLiveSession();
 

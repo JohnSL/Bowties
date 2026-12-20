@@ -49,6 +49,7 @@ import { connectorSlotFocusStore } from '$lib/stores/connectorSlotFocus.svelte';
 import { facilityCascadeOrchestrator } from '$lib/orchestration/facilityCascadeOrchestrator.svelte';
 import { blockSignalsEditorOrchestrator } from '$lib/orchestration/blockSignalsEditorOrchestrator';
 import { panelEditorOrchestrator } from '$lib/orchestration/panelEditorOrchestrator';
+import { mismatchRefreshOrchestrator } from '$lib/orchestration/mismatchRefreshOrchestrator.svelte';
 import { facilityDiagramOrchestrator } from '$lib/orchestration/facilityDiagramOrchestrator';
 
 import type { CloseLayoutResult } from '$lib/api/layout';
@@ -96,6 +97,7 @@ export const layoutScopedParticipants: LayoutScopedParticipant[] = [
   blockSignalsEditorOrchestrator,
   panelEditorOrchestrator,
   facilityDiagramOrchestrator,
+  mismatchRefreshOrchestrator,
   configReadStatusParticipant,
 ];
 

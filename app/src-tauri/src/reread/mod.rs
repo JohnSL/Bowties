@@ -13,7 +13,12 @@ use bowties_core::layout::pending_changes::DispositionStatus;
 use bowties_core::node_tree::{ConfigNode, NodeConfigTree};
 use bowties_core::layout::state::LayoutState;
 use bowties_core::node_key::NodeKey;
-use bowties_core::reread::{reconcile_reread, RereadOutcome};
+use bowties_core::managed_fields::{
+    check_expectations, derive_layout_mismatches, hidden_leaf_paths, managed_field_expectations, managed_field_summary,
+    ExpectationOwner, ExpectationRule, Mismatch, MismatchKind, Resolution,
+};
+use bowties_core::node_tree::ConnectorScalarValue;
+use bowties_core::reread::{reconcile_reread, ChangeGroup, RereadOutcome};
 use lcc_rs::cdi::Cdi;
 use serde::Serialize;
 
@@ -32,8 +37,29 @@ pub enum RereadFailure {
     NoLayout,
 }
 
-/// One changed field in the outcome DTO. Later slices fill `group`/`hidden`
-/// from the layout's managed fields; until then every change is `unmanaged`.
+/// Who requires a managed field's value (contract `OwnerDto`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum OwnerDto {
+    Channel { channel_id: String, name: String, style: String },
+    Facility { facility_id: String, name: String },
+}
+
+impl From<&ExpectationOwner> for OwnerDto {
+    fn from(owner: &ExpectationOwner) -> Self {
+        match owner {
+            ExpectationOwner::Channel { channel_id, name, style } => {
+                OwnerDto::Channel { channel_id: channel_id.clone(), name: name.clone(), style: style.clone() }
+            }
+            ExpectationOwner::Facility { facility_id, name } => {
+                OwnerDto::Facility { facility_id: facility_id.clone(), name: name.clone() }
+            }
+        }
+    }
+}
+
+/// One changed field in the outcome DTO, grouped against the node's managed
+/// fields (`group`, `hidden`, `owner`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GroupedChangeDto {
@@ -42,8 +68,10 @@ pub struct GroupedChangeDto {
     pub offset: Option<String>,
     pub old_value: Option<String>,
     pub new_value: Option<String>,
-    pub group: String,
+    pub group: ChangeGroup,
     pub hidden: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner: Option<OwnerDto>,
     pub element_path: Vec<String>,
     pub tree_path: Vec<String>,
 }
@@ -143,6 +171,139 @@ fn leaf_tree_paths(tree: &NodeConfigTree) -> std::collections::HashMap<(u8, u32)
     out
 }
 
+/// One managed-field mismatch (contract `MismatchDto`).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MismatchDto {
+    pub node_key: String,
+    pub path: String,
+    pub space: u8,
+    pub offset: String,
+    pub element_path: Option<Vec<String>>,
+    pub kind: &'static str,
+    pub effective_value: Option<String>,
+    pub rule: RuleDto,
+    pub owner: OwnerDto,
+    pub restore_value: Option<String>,
+    pub resolutions: Vec<&'static str>,
+    pub explanations: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum RuleDto {
+    Fixed { value: String },
+    Restricted { allowed: Vec<String> },
+    NotIn { denied: Vec<String> },
+}
+
+fn scalar_string(value: &ConnectorScalarValue) -> String {
+    match value {
+        ConnectorScalarValue::String(s) => s.clone(),
+        ConnectorScalarValue::Integer(n) => n.to_string(),
+    }
+}
+
+fn scalars(values: &[ConnectorScalarValue]) -> Vec<String> {
+    values.iter().map(scalar_string).collect()
+}
+
+fn mismatch_dto(
+    m: &Mismatch,
+    tree_paths: &std::collections::HashMap<(u8, u32), Vec<String>>,
+) -> MismatchDto {
+    let e = &m.expectation;
+    let (kind, effective_value, element_path) = match &m.kind {
+        MismatchKind::ValueBreaksRule { effective_value } => (
+            "valueBreaksRule",
+            Some(effective_value.clone()),
+            tree_paths.get(&(e.space, e.offset)).cloned(),
+        ),
+        MismatchKind::FieldMissing => ("fieldMissing", None, None),
+    };
+    MismatchDto {
+        node_key: e.node_key.clone(),
+        path: e.path.clone(),
+        space: e.space,
+        offset: format!("0x{:08X}", e.offset),
+        element_path,
+        kind,
+        effective_value,
+        rule: match &e.rule {
+            ExpectationRule::Fixed(v) => RuleDto::Fixed { value: scalar_string(v) },
+            ExpectationRule::Restricted { allowed } => RuleDto::Restricted { allowed: scalars(allowed) },
+            ExpectationRule::NotIn { denied } => RuleDto::NotIn { denied: scalars(denied) },
+        },
+        owner: OwnerDto::from(&e.owner),
+        restore_value: e.restore_value.as_ref().map(scalar_string),
+        resolutions: m
+            .resolutions
+            .iter()
+            .map(|r| match r {
+                Resolution::Restore => "restore",
+                Resolution::ChangeSetup => "changeSetup",
+                Resolution::Leave => "leave",
+            })
+            .collect(),
+        explanations: e.explanations.clone(),
+    }
+}
+
+/// Mismatches for every node in the open layout; empty when none is open.
+pub fn layout_mismatch_dtos(ls: Option<&LayoutState>) -> Vec<MismatchDto> {
+    let Some(ls) = ls else { return Vec::new() };
+    derive_layout_mismatches(ls)
+        .iter()
+        .map(|m| {
+            let tree_paths = NodeKey::parse(&m.expectation.node_key)
+                .ok()
+                .and_then(|key| ls.effective_config_tree(&key).map(|t| leaf_tree_paths(&t)))
+                .unwrap_or_default();
+            mismatch_dto(m, &tree_paths)
+        })
+        .collect()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ManagedFieldDto {
+    pub path: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OwnerFieldsDto {
+    pub owner: OwnerDto,
+    pub fields: Vec<ManagedFieldDto>,
+}
+
+/// Contract `ManagedFieldSummaryDto`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ManagedFieldSummaryDto {
+    pub owners: Vec<OwnerFieldsDto>,
+}
+
+/// The node's managed fields grouped by owner; empty without a layout or for
+/// a node key that does not parse.
+pub fn managed_fields_dto(ls: Option<&LayoutState>, node_key: &str) -> ManagedFieldSummaryDto {
+    let (Some(ls), Ok(key)) = (ls, NodeKey::parse(node_key)) else {
+        return ManagedFieldSummaryDto { owners: Vec::new() };
+    };
+    ManagedFieldSummaryDto {
+        owners: managed_field_summary(ls, &key)
+            .groups
+            .iter()
+            .map(|g| OwnerFieldsDto {
+                owner: OwnerDto::from(&g.owner),
+                fields: g
+                    .fields
+                    .iter()
+                    .map(|f| ManagedFieldDto { path: f.path.clone(), label: f.label.clone() })
+                    .collect(),
+            })
+            .collect(),
+    }
+}
+
 fn outcome_dto(key: &NodeKey, outcome: RereadOutcome, fresh_tree: &NodeConfigTree) -> RereadOutcomeDto {
     let tree_paths = leaf_tree_paths(fresh_tree);
     RereadOutcomeDto {
@@ -168,8 +329,9 @@ fn outcome_dto(key: &NodeKey, outcome: RereadOutcome, fresh_tree: &NodeConfigTre
                     offset: c.offset,
                     old_value: c.old_value,
                     new_value: c.new_value,
-                    group: "unmanaged".to_string(),
-                    hidden: false,
+                    group: c.group,
+                    hidden: c.hidden,
+                    owner: c.owner.as_ref().map(OwnerDto::from),
                     tree_path,
                 }
             })
@@ -228,7 +390,19 @@ pub fn apply_reread_read(
         .filter(|c| c.node_key.as_deref().and_then(|k| NodeKey::parse(k).ok()).as_ref() == Some(key))
         .cloned()
         .collect();
-    let outcome = reconcile_reread(&previous, &flatten_tree_leaves(&fresh_tree), &node_pending);
+    // The CDI is unchanged in a re-read, so expectations from the current
+    // layout hold for the fresh tree.
+    let expectations = managed_field_expectations(ls, key);
+    let hidden_paths = hidden_leaf_paths(ls, key);
+    let mismatches = check_expectations(&expectations, &fresh_tree);
+    let outcome = reconcile_reread(
+        &previous,
+        &flatten_tree_leaves(&fresh_tree),
+        &node_pending,
+        &expectations,
+        &mismatches,
+        &hidden_paths,
+    );
 
     if outcome.has_layout_changes {
         let annotated = crate::config_read::build_annotated_tree(node_id, cdi, &buffer.raw, profile_ctx);
@@ -348,7 +522,7 @@ pub async fn run_reread(
     let profile_inputs = crate::commands::cdi::load_profile_inputs(&cdi, node_id, app_handle, state.inner()).await;
 
     let result = {
-        let mut guard = state.layout_state.write().await;
+        let mut guard = state.layout_write().await;
         let Some(ls) = guard.as_mut() else {
             return failed(RereadFailure::NoLayout, "No layout is open.");
         };
@@ -592,7 +766,8 @@ mod tests {
                 let change = &outcome.changes[0];
                 assert_eq!(change.old_value.as_deref(), Some("1"));
                 assert_eq!(change.new_value.as_deref(), Some("9"));
-                assert_eq!(change.group, "unmanaged");
+                assert_eq!(change.group, ChangeGroup::Unmanaged);
+                assert!(!change.hidden && change.owner.is_none());
                 assert_eq!(change.element_path, change.path.split('/').collect::<Vec<_>>());
                 assert!(!change.tree_path.is_empty());
                 assert!(staged && !captured_at_persisted && node_snapshot.is_none());
@@ -737,6 +912,87 @@ mod tests {
             assert_eq!(o[field], serde_json::json!([]), "{field}");
         }
         assert_eq!(o["hasLayoutChanges"], false);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn bad_mode_mismatch() -> Mismatch {
+        use bowties_core::managed_fields::Expectation;
+        Mismatch {
+            expectation: Expectation {
+                node_key: NODE.to_string(),
+                path: "Config/Mode".to_string(),
+                space: 253,
+                offset: 8,
+                rule: ExpectationRule::Fixed(ConnectorScalarValue::Integer(1)),
+                owner: ExpectationOwner::Channel {
+                    channel_id: "ch1".into(),
+                    name: "Signal".into(),
+                    style: "bod4".into(),
+                },
+                restore_value: Some(ConnectorScalarValue::Integer(1)),
+                explanations: vec!["because".into()],
+            },
+            kind: MismatchKind::ValueBreaksRule { effective_value: "9".into() },
+            resolutions: [Resolution::Restore, Resolution::ChangeSetup, Resolution::Leave].into(),
+        }
+    }
+
+    #[test]
+    fn mismatch_maps_to_the_contract_dto() {
+        let (dir, ls) = saved_layout("bowties_s6b4_dto");
+        let tree = ls.config_tree(&key()).unwrap();
+        let dto = mismatch_dto(&bad_mode_mismatch(), &leaf_tree_paths(tree));
+        let v = serde_json::to_value(&dto).unwrap();
+        assert_eq!(v["nodeKey"], NODE);
+        assert_eq!(v["path"], "Config/Mode");
+        assert_eq!(v["space"], 253);
+        assert_eq!(v["offset"], "0x00000008");
+        assert!(v["elementPath"].as_array().is_some_and(|a| !a.is_empty()));
+        assert_eq!(v["kind"], "valueBreaksRule");
+        assert_eq!(v["effectiveValue"], "9");
+        assert_eq!(v["rule"], serde_json::json!({ "kind": "fixed", "value": "1" }));
+        assert_eq!(
+            v["owner"],
+            serde_json::json!({ "kind": "channel", "channelId": "ch1", "name": "Signal", "style": "bod4" })
+        );
+        assert_eq!(v["restoreValue"], "1");
+        assert_eq!(v["resolutions"], serde_json::json!(["restore", "changeSetup", "leave"]));
+        assert_eq!(v["explanations"], serde_json::json!(["because"]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn no_layout_yields_no_mismatches_or_managed_fields() {
+        assert!(layout_mismatch_dtos(None).is_empty());
+        assert!(managed_fields_dto(None, NODE).owners.is_empty());
+        let (dir, ls) = saved_layout("bowties_s6b4_none");
+        assert!(layout_mismatch_dtos(Some(&ls)).is_empty());
+        assert!(managed_fields_dto(Some(&ls), NODE).owners.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mismatch_change_dto_carries_group_and_owner() {
+        let (dir, ls) = saved_layout("bowties_s6b4_change");
+        let outcome = RereadOutcome {
+            values_read: 1,
+            changes: vec![bowties_core::reread::FieldChange {
+                path: "Config/Mode".into(),
+                space: Some(253),
+                offset: Some("0x00000008".into()),
+                old_value: Some("1".into()),
+                new_value: Some("9".into()),
+                group: ChangeGroup::Mismatch,
+                hidden: false,
+                owner: Some(bad_mode_mismatch().expectation.owner),
+            }],
+            dispositions: Vec::new(),
+            has_layout_changes: true,
+        };
+        let dto = outcome_dto(&key(), outcome, ls.config_tree(&key()).unwrap());
+        let v = serde_json::to_value(&dto).unwrap();
+        assert_eq!(v["changes"][0]["group"], "mismatch");
+        assert_eq!(v["changes"][0]["owner"]["kind"], "channel");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

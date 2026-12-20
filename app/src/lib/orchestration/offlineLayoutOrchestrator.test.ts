@@ -76,7 +76,7 @@ function makeLayout(overrides: Partial<LayoutFile> = {}): LayoutFile {
       },
     },
     roleClassifications: {},
-    connectorSelections: {},
+    nodeModeSelections: {},
     ...overrides,
   };
 }
@@ -457,7 +457,7 @@ describe('offline snapshot helpers', () => {
     );
 
     expect(nodes).toHaveLength(1);
-    expect(nodes[0].snip_data.user_name).toBe('East Panel');
+    expect(nodes[0].snip_data?.user_name).toBe('East Panel');
   });
 
   it('S9: buildOfflineTreesFromSnapshots skips placeholder snapshots', async () => {

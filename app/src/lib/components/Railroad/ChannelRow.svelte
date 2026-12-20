@@ -36,6 +36,7 @@
     channel,
     channelState = DEFAULT_STATE,
     usedBy,
+    mismatches = [],
     onRename,
     nodeTree,
   }: {
@@ -49,6 +50,8 @@
      * scenarios (e.g. ABS) supply more than one entry.
      */
     usedBy?: ReadonlyArray<{ facilityName: string; slotLabel: string }>;
+    /** Spec 022 / S6: mismatches whose rule this channel owns; non-empty shows the chip. */
+    mismatches?: ReadonlyArray<{ explanations: string[] }>;
     onRename?: (id: string, newName: string) => void;
     nodeTree?: (nodeKey: string) => NodeConfigTree | undefined;
   } = $props();
@@ -110,6 +113,7 @@
     const tree = nodeTree?.(channel.binding.nodeKey);
     return `${signalOutputLabel(tree, channel.binding.redOutput)} / ${signalOutputLabel(tree, channel.binding.greenOutput)}`;
   });
+  let mismatchTooltip = $derived(mismatches.flatMap((m) => m.explanations).join('\n'));
   let usedByText = $derived.by(() => {
     if (!usedBy || usedBy.length === 0) return '—';
     return usedBy.map((b) => `${b.facilityName} / ${b.slotLabel}`).join('; ');
@@ -157,6 +161,9 @@
         class:user={channel.ownership === 'user-owned'}
         title={ownershipTitle}
       >{ownershipLabel}</span>
+      {#if mismatches.length > 0}
+        <span class="mismatch-chip" title={mismatchTooltip}>Doesn't match the board</span>
+      {/if}
     </div>
   </td>
   <td class="role-style-cell">
@@ -234,6 +241,13 @@
     cursor: pointer;
     text-align: left;
     color: var(--text-primary, #222);
+  }
+  .mismatch-chip {
+    font-size: 0.75rem;
+    color: var(--fluent-warningGlyph, #bc4b09);
+    border: 1px solid var(--fluent-warningGlyph, #bc4b09);
+    border-radius: 4px;
+    padding: 0 0.35rem;
   }
   .channel-name:hover {
     text-decoration: underline;

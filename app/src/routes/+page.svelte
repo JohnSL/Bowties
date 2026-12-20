@@ -101,7 +101,7 @@
   } from '$lib/orchestration/configReadOrchestrator';
   import {
     applyConnectorSelectionChange,
-    recomputeConnectorCompatibility,
+    refreshConnectorCompatibilityWarnings,
   } from '$lib/orchestration/connectorSelectionOrchestrator';
   import { ConfigAcquisitionOrchestrator } from '$lib/orchestration/configAcquisitionOrchestrator.svelte';
   import { CdiInspectionOrchestrator } from '$lib/orchestration/cdiInspectionOrchestrator.svelte';
@@ -133,8 +133,10 @@ import { layoutNodeSnapshotsStore } from '$lib/stores/layoutNodeSnapshots.svelte
   import { deletePlaceholderBoard } from '$lib/orchestration/placeholderBoardOrchestrator';
   import { isPlaceholderInput } from '$lib/utils/nodeKey';
   import { nodeRereadStore } from '$lib/stores/nodeReread.svelte';
+  import { restoreMismatch } from '$lib/orchestration/mismatchResolutionOrchestrator';
   import { rereadEligibility, rereadBlockMessage } from '$lib/utils/rereadEligibility';
   import { nodeRereadOrchestrator } from '$lib/orchestration/nodeRereadOrchestrator';
+  import { mismatchRefreshOrchestrator } from '$lib/orchestration/mismatchRefreshOrchestrator.svelte';
   import RailroadPanel from '$lib/components/Railroad/RailroadPanel.svelte';
   import { startEventStateListening, resolveChannelEventIds } from '$lib/orchestration/eventStateOrchestrator';
   import { eventStateStore } from '$lib/stores/eventState.svelte';
@@ -895,7 +897,7 @@ import { layoutNodeSnapshotsStore } from '$lib/stores/layoutNodeSnapshots.svelte
     markNodeConfigRead,
     refreshTree: (nodeId) => nodeTreeStore.refreshTree(nodeId),
     loadTree: (nodeId) => nodeTreeStore.loadTree(nodeId),
-    recomputeConnectorCompatibility,
+    refreshConnectorCompatibilityWarnings,
     setErrorMessage: (message) => { errorMessage = message; },
   });
 
@@ -914,6 +916,8 @@ import { layoutNodeSnapshotsStore } from '$lib/stores/layoutNodeSnapshots.svelte
     // Spec 018 / S1: load the application-scoped behavior template registry
     // once at app start. Templates are code-level and never reload.
     void behaviorTemplatesStore.loadBehaviorTemplates();
+    // Spec 022 / S6: keep managed-field mismatches current for the whole app.
+    void mismatchRefreshOrchestrator.start();
     const unlistens: Array<() => void> = [];
     unlistens.push(
       installMenuShortcuts({
@@ -989,7 +993,7 @@ import { layoutNodeSnapshotsStore } from '$lib/stores/layoutNodeSnapshots.svelte
           nodeTreeStore.startListening((_nodeId) => {
             // After edit layer refactor: draft reconciliation replaces restamp.
             configPruneResolvedDraftsForNode(_nodeId);
-            void recomputeConnectorCompatibility(_nodeId);
+            void refreshConnectorCompatibilityWarnings(_nodeId);
           });
         },
         hasLayoutFile: () => layoutSession.hasLayoutFile,
@@ -1184,6 +1188,7 @@ import { layoutNodeSnapshotsStore } from '$lib/stores/layoutNodeSnapshots.svelte
 
     // Cleanup all listeners on component unmount
     return () => {
+      mismatchRefreshOrchestrator.stop();
       syncSessionOrchestrator.cancelPendingTrigger();
       unlistens.forEach(u => u());
     };
@@ -1758,8 +1763,12 @@ import { layoutNodeSnapshotsStore } from '$lib/stores/layoutNodeSnapshots.svelte
                 nodeId={overviewNodeId}
                 rereadSession={nodeRereadStore.get(overviewNodeId)}
                 {rereadDisabledReason}
+                mismatches={effectiveLayoutStore.mismatchesForNode(overviewNodeId)}
+                managedFields={effectiveLayoutStore.managedFieldsForNode(overviewNodeId)}
                 onReread={() => void nodeRereadOrchestrator.startReread(overviewNodeId)}
                 onCancel={() => void nodeRereadOrchestrator.cancelReread(overviewNodeId)}
+                anyReading={nodeRereadStore.anyReading}
+                onRestore={restoreMismatch}
               />
             {:else}
               <SegmentView on:changeConnectorSelection={(e) => handleConnectorSelectionChange(e.detail)} />

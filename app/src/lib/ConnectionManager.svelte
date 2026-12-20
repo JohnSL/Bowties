@@ -1,15 +1,21 @@
 ﻿<script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
   import { createEventDispatcher, onMount } from 'svelte';
-  import { getLayoutConnections, saveLayoutConnections } from '$lib/api/layout';
+  import {
+    getLayoutConnections,
+    saveLayoutConnections,
+    type LayoutAdapterType,
+    type LayoutConnectionConfig,
+    type LayoutFlowControl,
+  } from '$lib/api/layout';
   import { layoutStore } from '$lib/stores/layout.svelte';
   import Dialog from '$lib/components/Dialog/Dialog.svelte';
   import DialogTitle from '$lib/components/Dialog/DialogTitle.svelte';
   import DialogActions from '$lib/components/Dialog/DialogActions.svelte';
   import Button from '$lib/components/Dialog/Button.svelte';
 
-  type AdapterType = 'tcp' | 'gridConnectSerial' | 'mergGridConnectSerial' | 'slcanSerial';
-  type FlowControl = 'none' | 'rtsCts' | 'xonXoff';
+  type AdapterType = LayoutAdapterType;
+  type FlowControl = LayoutFlowControl;
 
   /** Known device presets with auto-filled serial parameters. */
   type DevicePreset = 'tcp' | 'rrcirkits' | 'sprog-usblcc' | 'sprog-pilcc' | 'merg-canrs' | 'slcan' | 'otherGc' | 'otherSlcan';
@@ -137,16 +143,7 @@
   /** Full ordered list (named first, then generic). */
   const DEVICE_ORDER: DevicePreset[] = [...NAMED_DEVICES, ...OTHER_DEVICES];
 
-  interface ConnectionConfig {
-    id: string;
-    name: string;
-    adapterType: AdapterType;
-    host?: string;
-    port?: number;
-    serialPort?: string;
-    baudRate?: number;
-    flowControl: FlowControl;
-  }
+  type ConnectionConfig = LayoutConnectionConfig;
 
   const dispatch = createEventDispatcher<{ connected: { config: ConnectionConfig; device: string } }>();
 

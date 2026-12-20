@@ -145,6 +145,10 @@ pub struct AppState {
     /// the offline catalog rebuild. See ADR-0015.
     pub layout_state: Arc<RwLock<Option<bowties_core::layout::state::LayoutState>>>,
 
+    /// Announces `layout-state-changed` whenever a [`Self::layout_write`] guard
+    /// observes a change. See `layout_access`.
+    pub layout_changes: crate::layout_access::LayoutChangeNotifier,
+
     // ── Spec 008: Structure profile cache ─────────────────────────────────
 
     /// Loaded structure profiles keyed by `ProfileKey` (manufacturer::model).
@@ -177,6 +181,7 @@ impl AppState {
             active_layout: Arc::new(RwLock::new(None)),
             sync_mode: Arc::new(RwLock::new(None)),
             layout_state: Arc::new(RwLock::new(None)),
+            layout_changes: Default::default(),
 
             profiles: Arc::new(RwLock::new(HashMap::new())),
             diag_log: crate::diagnostics::new_diag_log(),
@@ -184,6 +189,16 @@ impl AppState {
             frame_ring: crate::diagnostics::new_frame_ring(),
             tuning: TuningConfig::default(),
         }
+    }
+
+    /// The only write path to `layout_state`. The returned guard derefs like
+    /// the raw write guard and announces a change (once, after releasing the
+    /// lock) when it drops.
+    pub async fn layout_write(&self) -> crate::layout_access::LayoutWriteGuard<'_> {
+        crate::layout_access::LayoutWriteGuard::new(
+            self.layout_state.write().await,
+            self.layout_changes.clone(),
+        )
     }
 
     /// Return a `MemoryReadConfig` from the current tuning parameters.

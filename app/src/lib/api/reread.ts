@@ -17,14 +17,52 @@ export type RereadFailure =
   | 'busy'
   | 'noLayout';
 
+/** Who requires a managed field's value. */
+export type OwnerDto =
+  | { kind: 'channel'; channelId: string; name: string; style: string }
+  | { kind: 'facility'; facilityId: string; name: string };
+
+export type MismatchRuleDto =
+  | { kind: 'fixed'; value: string }
+  | { kind: 'restricted'; allowed: string[] }
+  | { kind: 'notIn'; denied: string[] };
+
+/** One managed field whose value breaks its owner's rule (or is missing). */
+export interface MismatchDto {
+  nodeKey: string;
+  path: string;
+  space: number;
+  /** Hex string, e.g. `0x00000010`. */
+  offset: string;
+  /** Tree leaf path card focus expects; null for `fieldMissing`. */
+  elementPath: string[] | null;
+  kind: 'valueBreaksRule' | 'fieldMissing';
+  effectiveValue: string | null;
+  rule: MismatchRuleDto;
+  owner: OwnerDto;
+  restoreValue: string | null;
+  resolutions: ('restore' | 'changeSetup' | 'leave')[];
+  explanations: string[];
+}
+
+export interface ManagedFieldSummaryDto {
+  owners: { owner: OwnerDto; fields: { path: string; label: string }[] }[];
+}
+
+export interface LayoutStateChangedPayload {
+  /** App-wide monotonic counter; latest wins. */
+  revision: number;
+}
+
 export interface GroupedChangeDto {
   path: string;
   space: number | null;
   offset: string | null;
   oldValue: string | null;
   newValue: string | null;
-  group: string;
+  group: 'unmanaged' | 'managedCompatible' | 'mismatch';
   hidden: boolean;
+  owner?: OwnerDto;
   elementPath: string[];
   /** Tree leaf path card focus expects (`seg:N`, `elem:N`, ...); empty for removed leaves. */
   treePath: string[];
@@ -81,4 +119,21 @@ export async function listenRereadProgress(
   handler: (payload: RereadProgressPayload) => void,
 ): Promise<UnlistenFn> {
   return await listen<RereadProgressPayload>('node-reread-progress', (event) => handler(event.payload));
+}
+
+/** Every managed-field mismatch in the open layout; empty when none is open. */
+export async function getLayoutMismatches(): Promise<MismatchDto[]> {
+  return await invoke<MismatchDto[]>('get_layout_mismatches');
+}
+
+/** The node's managed fields grouped by owner. */
+export async function getManagedFields(nodeKey: NodeKeyInput): Promise<ManagedFieldSummaryDto> {
+  return await invoke<ManagedFieldSummaryDto>('get_managed_fields', { nodeKey: toCanonicalNodeKey(nodeKey) });
+}
+
+/** Subscribe to `layout-state-changed`. Resolves to the unlisten function. */
+export async function listenLayoutStateChanged(
+  handler: (payload: LayoutStateChangedPayload) => void,
+): Promise<UnlistenFn> {
+  return await listen<LayoutStateChangedPayload>('layout-state-changed', (event) => handler(event.payload));
 }

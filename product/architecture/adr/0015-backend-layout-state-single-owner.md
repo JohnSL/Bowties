@@ -658,3 +658,30 @@ previous snapshot's `capturedAt`, and uses the save time only when neither exist
   which drops captured trees, read times and dispositions and returns the
   dropped keys, and emits `node-tree-updated` for each. The frontend
   `capturedChangesStore` bucket's Discard participant awaits it.
+
+## 2026-12-19 extension: LayoutState announces its own changes (Spec 022 S6)
+
+**Context.** Mismatches and other views derived from `LayoutState` must refresh
+after any mutation, and Save, Sync Apply, Pending Change edits and re-reads do not
+all emit `node-tree-updated`. Each workflow remembering to trigger a refresh is a
+convention that every new mutator would have to follow.
+
+**Decision.**
+- **Revision.** `LayoutState` carries a private `revision`. Every `pub fn (&mut self …)` mutator calls `self.touch()` first. `instance_id()` tells a freshly loaded layout from the one it replaced.
+- **Enforcement.** Two tests enforce the revision:
+  - a source-scan test fails if a mutator lacks `self.touch()`; the reserved no-op hooks `note_node_present_on_bus` / `note_node_off_bus` are exempt;
+  - a behavioral test covers every mutator.
+- **One write path.** The app writes the layout only through `AppState::layout_write()`, which returns a `LayoutWriteGuard` (`app/src-tauri/src/layout_access.rs`). When the guard drops, it releases the lock and then, if (instance, revision) changed, including open, close or replace, it sends one `layout-state-changed { revision }`. That `revision` is an app-wide monotonic number, so listeners apply the latest one.
+- **Emission seam.** It goes through the `LayoutChangeEmitter` trait, which is bound to the Tauri handle in `lib.rs` setup.
+- **No raw writes.** A source-scan test forbids raw `layout_state.write()` outside the helper.
+
+**Consequences.**
+- **Freshness.** It is a property of the owner. A new mutator or write site inherits the notification. A guard that only reads emits nothing.
+- **Conservative bumps.** A mutator called as a no-op, or a `*_mut()` accessor, still bumps the revision.
+- **Bursts.** Consumers coalesce bursts (the frontend refresh owner does).
+
+Rejected: a list of refresh triggers in the frontend (Save, Discard, Sync Apply,
+re-read and Pending Change edits each calling a refresh), which leaves freshness
+to a per-workflow convention. Also rejected: a closure helper
+`with_layout_mut(FnOnce)`. It cannot cover the write sites in `commands/cdi.rs`
+that hold the lock across `.await`, so the guard announces on drop instead.

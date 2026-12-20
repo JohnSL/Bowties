@@ -1,0 +1,88 @@
+{
+  "description": "deny-only leaves allowed unrestricted",
+  "profile": {
+    "nodeId": "05.02.01.02.03.00",
+    "carrierKey": "test::carrier",
+    "slots": [
+      {
+        "slotId": "conn-a",
+        "label": "Connector A",
+        "order": 0,
+        "allowNoneInstalled": true,
+        "supportedDaughterboardIds": [
+          "board-1"
+        ],
+        "affectedPaths": [
+          "Port I/O/Line#1",
+          "Port I/O/Line#2"
+        ],
+        "resolvedAffectedPaths": [
+          [
+            "seg:2",
+            "elem:0#1"
+          ],
+          [
+            "seg:2",
+            "elem:0#2"
+          ]
+        ],
+        "supportedDaughterboardConstraints": [
+          {
+            "daughterboardId": "board-1",
+            "validityRules": [
+              {
+                "targetPath": "x",
+                "resolvedPath": [
+                  "seg:2",
+                  "elem:0",
+                  "elem:5",
+                  "elem:0"
+                ],
+                "effect": "denyValues",
+                "deniedValues": [
+                  3
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "supportedDaughterboards": [
+      {
+        "daughterboardId": "board-1",
+        "displayName": "Board"
+      }
+    ]
+  },
+  "selections": {
+    "conn-a": "board-1"
+  },
+  "path": [
+    "seg:2",
+    "elem:0#1",
+    "elem:5#2",
+    "elem:0"
+  ],
+  "compat": [
+    {
+      "value": 3,
+      "expected": false
+    },
+    {
+      "value": 4,
+      "expected": true
+    }
+  ],
+  "expected": {
+    "slotId": "conn-a",
+    "hidden": false,
+    "disabled": false,
+    "readOnly": false,
+    "allowedValues": null,
+    "deniedValues": [
+      3
+    ],
+    "explanations": []
+  }
+}

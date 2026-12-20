@@ -32,6 +32,7 @@ import { channelsStore } from '$lib/stores/channels.svelte';
 import { facilitiesStore } from '$lib/stores/facilities.svelte';
 import { behaviorTemplatesStore } from '$lib/stores/behaviorTemplates.svelte';
 import { nodeRoster } from '$lib/stores/nodeRoster.svelte';
+import { mismatchesStore } from '$lib/stores/mismatches.svelte';
 import { pendingChangesStore } from '$lib/stores/pendingChanges.svelte';
 import { facilityWriteOutcome, type FacilityWriteOutcome } from '$lib/utils/facilityWriteOutcome';
 import {
@@ -52,7 +53,10 @@ import type {
   PreviewBowtieCard,
 } from '$lib/types/bowtie';
 import type { ChannelRole, InformationChannel } from '$lib/api/channels';
-import { editKeyForLeaf } from '$lib/utils/editKey';
+import { editKeyForLeaf, offsetHexToAddress } from '$lib/utils/editKey';
+import { formatSnapshotValue } from '$lib/utils/formatters';
+import { toCanonicalNodeKey } from '$lib/utils/nodeKey';
+import type { ManagedFieldSummaryDto, MismatchDto, OwnerDto } from '$lib/api/reread';
 import { isPlaceholderEventId } from '$lib/utils/eventIds';
 import { makeValueResolver } from '$lib/utils/displayResolution';
 import { resolveNodePartsFromSnip, type NodeDisplayParts } from '$lib/utils/nodeDisplayName';
@@ -439,6 +443,48 @@ class EffectiveLayoutStore {
         lamp,
       };
     });
+  }
+
+  // -- Managed-field mismatches (Spec 022 / S6) --
+  //
+  // Read-only status, not an edit layer: never part of `fieldChangeLayers`,
+  // `dirtyBreakdown`, `isDirty` or `hasUnsavedLayer`. Data comes from
+  // `mismatchRefreshOrchestrator` through `mismatchesStore`.
+
+  /** Mismatches on one node's managed fields. */
+  mismatchesForNode(nodeKey: string): MismatchDto[] {
+    const key = toCanonicalNodeKey(nodeKey);
+    return mismatchesStore.list.filter((m) => m.nodeKey === key);
+  }
+
+  /** Mismatches whose rule the given channel owns. */
+  mismatchesForChannel(channelId: string): MismatchDto[] {
+    return mismatchesStore.list.filter((m) => m.owner.kind === 'channel' && m.owner.channelId === channelId);
+  }
+
+  /** The mismatch on this leaf, matched by space and address; `null` when the field is fine. */
+  mismatchAt(
+    nodeKey: string,
+    leaf: Pick<LeafConfigNode, 'space' | 'address' | 'elementType' | 'constraints'>,
+  ): { expected: string; explanations: string[]; owner: OwnerDto; mismatch: MismatchDto } | null {
+    const hit = this.mismatchesForNode(nodeKey).find(
+      (m) => m.kind === 'valueBreaksRule' && m.space === leaf.space && offsetHexToAddress(m.offset) === leaf.address,
+    );
+    if (!hit) return null;
+    const show = (raw: string) => formatSnapshotValue(raw, leaf.elementType, leaf.constraints?.mapEntries);
+    const expected = hit.rule.kind === 'fixed'
+      ? show(hit.rule.value)
+      : hit.rule.kind === 'restricted'
+        ? hit.rule.allowed.map(show).join(' or ')
+        : `not ${hit.rule.denied.map(show).join(', ')}`;
+    return { expected, explanations: hit.explanations, owner: hit.owner, mismatch: hit };
+  }
+
+  /** The node's managed fields by owner. `undefined` until loaded; the first read asks the orchestrator to load it. */
+  managedFieldsForNode(nodeKey: string): ManagedFieldSummaryDto | undefined {
+    const summary = mismatchesStore.managedFields(nodeKey);
+    if (!summary) mismatchesStore.demandManagedFields(nodeKey);
+    return summary;
   }
 
   /** The board name as the Panel card and Channels panel show it. */

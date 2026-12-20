@@ -7,6 +7,7 @@ mod cdi;
 mod connection_session;
 mod menu;
 mod state;
+pub mod layout_access;
 pub mod config_read;
 pub mod config_read_guard;
 pub mod reread;
@@ -331,6 +332,9 @@ pub fn run() {
             };
             let mut state = AppState::new();
             state.tuning = tuning;
+            state.layout_changes.set_emitter(std::sync::Arc::new(
+                crate::layout_access::TauriLayoutChangeEmitter(app.handle().clone()),
+            ));
             app.manage(state);
 
             // Build and set the native menu
@@ -401,6 +405,8 @@ pub fn run() {
             commands::read_all_config_values,  // T055: Register read_all_config_values command
             commands::cancel_config_reading,
             commands::reread_node_config,  // Spec 022: re-read a saved node
+            commands::get_layout_mismatches,  // Spec 022: managed-field mismatches
+            commands::get_managed_fields,  // Spec 022: node overview managed fields
             commands::cancel_cdi_download,
             commands::get_card_elements,
             commands::get_bowties,  // T011: Feature 006 bowtie catalog

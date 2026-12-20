@@ -5,6 +5,7 @@
     connectorsGetWarnings,
     layoutSession,
     effectiveNodeStore,
+    effectiveLayoutStore,
   } from '$lib/layout';
 
   import { createEventDispatcher, onMount } from 'svelte';
@@ -187,6 +188,7 @@
             configNotRead={isConfigNotRead && !entry.isUnsavedNew}
             isSelected={isNodeSelected}
             rereadSession={nodeRereadStore.get(nodeId)}
+            mismatchCount={effectiveLayoutStore.mismatchesForNode(nodeId).length}
             hasPendingEdits={nodePending.hasPendingEdits || isFullyCapturedUnsavedAddition}
             hasPendingApply={nodePending.hasPendingApply}
             isUnsavedNew={entry.isUnsavedNew}

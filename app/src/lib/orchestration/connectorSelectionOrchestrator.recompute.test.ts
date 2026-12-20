@@ -8,8 +8,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConnectorProfileView, ConnectorSelectionDocument } from '$lib/types/connectorProfile';
 import type { LeafConfigNode, NodeConfigTree } from '$lib/types/nodeTree';
 
-const { writeConfigValueSpy, treeRef, profileRef, documentRef } = vi.hoisted(() => ({
+const { writeConfigValueSpy, setWarningsSpy, treeRef, profileRef, documentRef } = vi.hoisted(() => ({
   writeConfigValueSpy: vi.fn(async () => true),
+  setWarningsSpy: vi.fn(),
   treeRef: { current: null as unknown },
   profileRef: { current: null as unknown },
   documentRef: { current: null as unknown },
@@ -35,13 +36,17 @@ vi.mock('$lib/stores/connectorSelections.svelte', () => ({
   connectorSelectionsStore: {
     getProfile: () => profileRef.current,
     getDocument: () => documentRef.current,
-    setCompatibilityWarnings: vi.fn(),
+    setCompatibilityWarnings: setWarningsSpy,
   },
 }));
 
+import { connectorSelectionsStore } from '$lib/stores/connectorSelections.svelte';
+import { nodeTreeStore } from '$lib/stores/nodeTree.svelte';
+import { editKeyForLeaf } from '$lib/utils/editKey';
 import { configChangesStore } from '$lib/stores/configChanges.svelte';
 import { layoutStore } from '$lib/stores/layout.svelte';
-import { recomputeConnectorCompatibility } from './connectorSelectionOrchestrator';
+import { pendingChangesStore } from '$lib/stores/pendingChanges.svelte';
+import { applyConnectorSelectionChange, refreshConnectorCompatibilityWarnings } from './connectorSelectionOrchestrator';
 
 const NODE_ID = '05.02.01.02.03.00';
 
@@ -111,10 +116,11 @@ function makeDocument(): ConnectorSelectionDocument {
   };
 }
 
-describe('recomputeConnectorCompatibility while connected', () => {
+describe('connector compatibility ownership', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     configChangesStore.clearAllDrafts();
+    pendingChangesStore.clearDraftConfigChanges(NODE_ID, [{ space: 253, offset: '0x00000000' }]);
     layoutStore.reset();
     layoutStore.setConnected(true);
     treeRef.current = {
@@ -126,10 +132,27 @@ describe('recomputeConnectorCompatibility while connected', () => {
     documentRef.current = makeDocument();
   });
 
-  it('stages the repair as a configuration draft and makes no IPC call', async () => {
-    expect(layoutStore.isOfflineMode).toBe(false);
+  it('refresh updates warnings but stages no repair for a forbidden snapshot value (FR-019/FR-023)', async () => {
+    await refreshConnectorCompatibilityWarnings(NODE_ID);
 
-    await recomputeConnectorCompatibility(NODE_ID);
+    expect(setWarningsSpy).toHaveBeenCalledWith(NODE_ID, []);
+    expect(configChangesStore.draftEntries()).toEqual([]);
+    expect(pendingChangesStore.draftRows).toEqual([]);
+  });
+
+  it('refresh leaves an existing user edit on a connector-governed leaf untouched', async () => {
+    configChangesStore.set(editKeyForLeaf(NODE_ID, 253, 0), { type: 'int', value: 2 });
+
+    await refreshConnectorCompatibilityWarnings(NODE_ID);
+
+    expect(configChangesStore.draftEntries().map((e) => e.value)).toEqual([{ type: 'int', value: 2 }]);
+  });
+
+  it('a daughterboard selection change still stages the repair as a draft with no IPC call', async () => {
+    (connectorSelectionsStore as unknown as { updateSlotSelection: unknown }).updateSlotSelection = vi.fn(async () => makeDocument());
+    (nodeTreeStore as unknown as { refreshTree: unknown }).refreshTree = vi.fn(async () => undefined);
+
+    await applyConnectorSelectionChange({ nodeId: NODE_ID, slotId: 'connector-a', selectedDaughterboardId: 'BOD-8-SM' });
 
     expect(writeConfigValueSpy).not.toHaveBeenCalled();
     expect(configChangesStore.draftEntries().map((e) => e.value)).toEqual([{ type: 'int', value: 1 }]);

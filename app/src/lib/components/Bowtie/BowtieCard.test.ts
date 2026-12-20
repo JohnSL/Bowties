@@ -42,6 +42,7 @@ function makeEntry(overrides: { node_name?: string; element_label?: string } = {
     node_name: overrides.node_name ?? 'Signal Node',
     element_path: ['seg:0', 'elem:0', 'elem:0'],
     element_label: overrides.element_label ?? 'Output Active',
+    element_description: null,
     event_id: [5, 2, 1, 0, 0, 1, 0, 0],
     role: 'Producer' as const,
   };
@@ -55,6 +56,8 @@ function makeCard(overrides: Partial<BowtieCardType> = {}): BowtieCardType {
     consumers: [{ ...makeEntry({ node_name: 'Signal Node', element_label: 'Go to Green' }), role: 'Consumer' as const }],
     ambiguous_entries: [],
     name: null,
+    tags: [],
+    state: 'Active',
     ...overrides,
   };
 }

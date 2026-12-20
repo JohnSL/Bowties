@@ -47,6 +47,7 @@ import { get } from 'svelte/store';
 
 export { effectiveLayoutStore } from './effectiveLayoutStore.svelte';
 export { effectiveNodeStore, type NodeOrigin, type DirtyBreakdown } from './effectiveNodeStore.svelte';
+export type { MismatchDto, OwnerDto, ManagedFieldSummaryDto } from '$lib/api/reread';
 
 /**
  * `makeValueResolver(nodeId)` returns a `(leaf) → value` closure suitable for

@@ -294,10 +294,10 @@ export async function getNodeTree(
 // ── Per-layout connection registry (Spec 013 / S4) ─────────────────────────
 
 /** Adapter / transport variant matching the Rust `AdapterType` enum. */
-export type LayoutAdapterType = 'tcp' | 'gridConnectSerial' | 'slcanSerial';
+export type LayoutAdapterType = 'tcp' | 'gridConnectSerial' | 'mergGridConnectSerial' | 'slcanSerial';
 
 /** Hardware flow control mode matching the Rust `FlowControl` enum. */
-export type LayoutFlowControl = 'none' | 'rtsCts';
+export type LayoutFlowControl = 'none' | 'rtsCts' | 'xonXoff';
 
 /**
  * A saved connection entry persisted inside a layout manifest's

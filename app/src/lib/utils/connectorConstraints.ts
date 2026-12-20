@@ -55,13 +55,9 @@ export function evaluateConnectorConstraintsForPath(
     return finalizeState(state);
   }
 
-  const daughterboard = profile.supportedDaughterboards?.find(
-    (candidate) => candidate.daughterboardId === selectedDaughterboardId,
-  );
   const validityRules = slot.supportedDaughterboardConstraints
     ?.find((candidate) => candidate.daughterboardId === selectedDaughterboardId)
-    ?.validityRules
-    ?? daughterboard?.validityRules;
+    ?.validityRules;
 
   if (!validityRules?.length) {
     return state;
@@ -84,12 +80,24 @@ export function filterAllowedMapEntries(
   entries: TreeMapEntry[] | null | undefined,
   state: ConnectorConstraintState | null | undefined,
 ): TreeMapEntry[] {
-  if (!entries?.length || !state?.allowedValues?.length) {
+  if (!entries?.length || !state) {
     return entries ?? [];
   }
 
-  const allowed = new Set(state.allowedValues);
-  return entries.filter((entry) => allowed.has(entry.value) || allowed.has(entry.label));
+  const denied = new Set(state.deniedValues ?? []);
+  const allowed = state.allowedValues?.length ? new Set(state.allowedValues) : null;
+  if (!denied.size && !allowed) {
+    return entries;
+  }
+
+  // Same rule as the compatibility check: offer only values that are not
+  // denied and, when an allowed set exists, are in it (by value or label).
+  return entries.filter(
+    (entry) =>
+      !denied.has(entry.value) &&
+      !denied.has(entry.label) &&
+      (!allowed || allowed.has(entry.value) || allowed.has(entry.label)),
+  );
 }
 
 interface SlotPathMatch {

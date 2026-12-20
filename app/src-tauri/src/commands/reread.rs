@@ -1,7 +1,9 @@
 //! IPC boundary for the node re-read workflow (Spec 022). Validation and
 //! error translation only; sequencing lives in `crate::reread`.
 
-use crate::reread::{RereadFailure, RereadResult};
+use crate::reread::{
+    layout_mismatch_dtos, managed_fields_dto, ManagedFieldSummaryDto, MismatchDto, RereadFailure, RereadResult,
+};
 use crate::state::AppState;
 
 /// Re-read one node's configuration and compare it with the saved values.
@@ -21,4 +23,21 @@ pub async fn reread_node_config(
         });
     }
     Ok(crate::reread::run_reread(&state, &app_handle, node_id.trim(), read_id, timeout_ms).await)
+}
+
+/// Every managed-field mismatch in the open layout; empty when none is open.
+#[tauri::command]
+pub async fn get_layout_mismatches(state: tauri::State<'_, AppState>) -> Result<Vec<MismatchDto>, String> {
+    let guard = state.layout_state.read().await;
+    Ok(layout_mismatch_dtos(guard.as_ref()))
+}
+
+/// The node's managed fields grouped by owner (node overview list).
+#[tauri::command]
+pub async fn get_managed_fields(
+    state: tauri::State<'_, AppState>,
+    node_key: String,
+) -> Result<ManagedFieldSummaryDto, String> {
+    let guard = state.layout_state.read().await;
+    Ok(managed_fields_dto(guard.as_ref(), &node_key))
 }

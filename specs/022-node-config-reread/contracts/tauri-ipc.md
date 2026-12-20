@@ -120,6 +120,25 @@ New argument `can_reread_config: bool`, which drives Tools > "Re-read Configurat
 
 Sent per batch while a re-read runs. This event is separate from `config-read-progress`, so the first-read acquisition listener does not react to it.
 
+### `layout-state-changed`
+
+Emitted by the backend after any write that changed the open layout state:
+a layout opened, closed or replaced, or any `LayoutState` mutator ran
+(`LayoutState::revision()` moved). Backend writers all go through
+`AppState::layout_write`; its guard emits once on drop, after the lock is
+released, and emits nothing when the write changed nothing.
+
+```ts
+interface LayoutStateChanged {
+  /** App-wide monotonic counter, not a LayoutState revision. Apply latest-wins. */
+  revision: number;
+}
+```
+
+The event carries no layout data. The frontend refetches whatever views it
+shows (for example `get_layout_mismatches`) and discards a response whose
+triggering `revision` is older than the newest one seen.
+
 ### `menu-reread-config`
 
 Sent from `on_menu_event` (`lib.rs`) and mapped in `menuListeners.ts` to the `rereadConfig` handler. The handler re-reads the selected node.

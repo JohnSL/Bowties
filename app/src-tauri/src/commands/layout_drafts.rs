@@ -26,7 +26,7 @@ pub async fn sync_layout_drafts(
     config_drafts: Option<Vec<bowties_core::signaling::slots::DraftEdit>>,
     state: tauri::State<'_, AppState>,
 ) -> Result<(), String> {
-    let mut layout_guard = state.layout_state.write().await;
+    let mut layout_guard = state.layout_write().await;
     let layout_state = layout_guard
         .as_mut()
         .ok_or_else(|| "no layout is open".to_string())?;
@@ -39,7 +39,7 @@ pub async fn sync_layout_drafts(
 
 #[tauri::command]
 pub async fn clear_layout_drafts(state: tauri::State<'_, AppState>) -> Result<(), String> {
-    let mut layout_guard = state.layout_state.write().await;
+    let mut layout_guard = state.layout_write().await;
     if let Some(layout_state) = layout_guard.as_mut() {
         layout_state.clear_drafts();
     }
@@ -55,7 +55,7 @@ pub async fn discard_captured_changes(
     app_handle: tauri::AppHandle,
 ) -> Result<(), String> {
     let reloads: Vec<(String, usize)> = {
-        let mut layout_guard = state.layout_state.write().await;
+        let mut layout_guard = state.layout_write().await;
         let Some(layout_state) = layout_guard.as_mut() else {
             return Ok(());
         };

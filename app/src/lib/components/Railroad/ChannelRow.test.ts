@@ -108,3 +108,16 @@ describe('ChannelRow signal channel (Spec 020 / E1a)', () => {
     expect(screen.getByText('#3 / #1')).toBeInTheDocument();
   });
 });
+
+describe('ChannelRow mismatch (Spec 022 / S6)', () => {
+  it('shows "Doesn\'t match the board" with the explanations as its tooltip', () => {
+    render(ChannelRow, { channel, mismatches: [{ explanations: ['Output 2 must be fixed at 5'] }, { explanations: ['Output 3 is restricted'] }] });
+    const chip = screen.getByText("Doesn't match the board");
+    expect(chip).toHaveAttribute('title', 'Output 2 must be fixed at 5\nOutput 3 is restricted');
+  });
+
+  it('shows nothing when the channel has no mismatches', () => {
+    render(ChannelRow, { channel, mismatches: [] });
+    expect(screen.queryByText("Doesn't match the board")).not.toBeInTheDocument();
+  });
+});

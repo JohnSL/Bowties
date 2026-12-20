@@ -148,6 +148,44 @@ The selection describes the hardware attached to that board instance. It also he
 
 For detector daughterboards, follow [Set up block detection](block-detection.md) to match channels to track sections, name the blocks, check the input events, and verify occupied/clear reports before using them in facilities.
 
+## Re-read a board's configuration
+
+Bowties keeps a copy of each board's configuration in the layout. If you change a board with another tool, such as JMRI or the board's own buttons, re-read it so the layout matches the board again.
+
+### Who decides which value is right
+
+- For most fields, **the board is right**. A re-read takes in the board's values.
+- For fields that **Bowties manages**, **the layout is right**. A managed field is one that a channel or facility relies on. For example, a detector daughterboard allows only certain settings on its input lines. When a managed field holds a value its rule does not allow, Bowties reports a **mismatch** and leaves the decision to you. Bowties never writes to a board just because you re-read it.
+
+### The board overview
+
+Select a board's row in the **Config** sidebar without selecting a segment. The editor area shows the board overview:
+
+- the board's name, manufacturer, model, versions and Node ID,
+- when its configuration was last read, and the result,
+- the **Re-read Configuration** button,
+- what the last re-read changed,
+- any fields that **Don't match the board**,
+- what Bowties manages on this board, and which channels own those fields.
+
+### Re-read
+
+1. Make sure the board is online and you have no unsaved edits on it. Bowties explains on the button why a re-read is not available.
+2. Click **Re-read Configuration**. The sidebar row shows progress. You can cancel at any time, and nothing changes if you do.
+3. When it finishes, review the result:
+   - **No changes**: the layout already matched the board.
+   - **Changes**: the board's new values appear as unsaved edits. **Save** keeps them and **Discard** puts back the values you had before. Either way, the list of changes then goes away. Any mismatch that still holds stays on the overview.
+
+### Resolve a mismatch
+
+A mismatch shows in four places: on the overview, as a ⚠ marker on the board's sidebar row, as **Doesn't match the board** on the channel in **Railroad**, and on the field itself in Config. You can resolve it in one of three ways:
+
+- **Restore**: click **Restore** on the overview's mismatch row or on the field. Bowties stages the expected value as an unsaved edit, and the mismatch goes away. Click **Save** to write it to the board. If you are offline, it stays a pending change until you apply it through Sync. Restore is not available while any re-read is running.
+- **Change the setup**: if the board really is wired differently, change the setup so Bowties expects the board's value. For a detector input, select a different daughterboard for that connector. The mismatch clears when the rule no longer applies.
+- **Leave it**: if you do nothing, the warning stays. It is still shown after you close and reopen the layout.
+
+Some mismatches cannot be restored, for example when the rule only rules out some values without naming a correct one. For those, the overview offers only changing the setup.
+
 ## Work with railroad facilities
 
 Open **Railroad** to see **Facilities** and **Channels**.

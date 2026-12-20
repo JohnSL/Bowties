@@ -1256,3 +1256,24 @@ describe('previewFacilityRemoval and removeFacility for a Panel (Spec 021 S4 —
     expect(configChangesStore.draftEntries()).toEqual([]);
   });
 });
+
+describe('syncLayoutDraftsToBackend (Spec 022 / S6)', () => {
+  beforeEach(() => {
+    configChangesStore.clearAllDrafts();
+    facilitiesStore.hydrateBaseline([]);
+    channelsStore.hydrateBaseline([]);
+    vi.mocked(syncLayoutDrafts).mockClear();
+  });
+
+  it('pushes the complete unsaved config set as the one push function that composition also uses', async () => {
+    configEditor.applyEdit(editKeyForLeaf(ABS_NODE, 253, 99), { type: 'int', value: 7 });
+
+    await orch.syncLayoutDraftsToBackend();
+    await orch.syncDraftsForComposition();
+
+    const calls = vi.mocked(syncLayoutDrafts).mock.calls as unknown as [unknown, unknown][];
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).toEqual(calls[1]);
+    expect(calls[0][1]).toEqual([{ nodeKey: ABS_NODE, space: 253, address: 99, value: { type: 'int', value: 7 } }]);
+  });
+});

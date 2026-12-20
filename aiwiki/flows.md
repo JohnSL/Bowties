@@ -53,7 +53,7 @@ Which modules participate in each major workflow. For full ownership rules, see 
 - **Store:** `nodeReread.svelte.ts` (session state per node, change list, `anyReading`; layout-scoped participant). `SyncPanel.svelte` disables Apply while `anyReading` ("Configuration re-read in progress"), `capturedChanges.svelte.ts` (dirty bucket; Discard → `discard_captured_changes`)
 - **API:** `api/reread.ts` (`rereadNodeConfig`, `listenRereadProgress`)
 - **Backend:** `commands/reread.rs` → `reread/mod.rs` (eligibility, offline/CDI checks, `config_read_guard`, `read_config_stage` emitting `node-reread-progress`, `apply_reread_read`)
-- **Core:** `reread::reconcile_reread` (saved snapshot leaves vs fresh tree by path), `layout::update_node_captured_at` (no changes: journaled `capturedAt` write), `LayoutState::install_reread` / `effective_pending_changes` / `pending_changes_to_save` / `commit_dispositions` / `discard_unsaved_captures` (changes: staged in captured, committed on Save, dropped on Discard)
+- **Core:** `reread::reconcile_reread` (saved snapshot leaves vs fresh tree by path; S6: groups each change Unmanaged / ManagedCompatible / Mismatch from `managed_fields::check_expectations` against the fresh tree, and sets `hidden`), `layout::update_node_captured_at` (no changes: journaled `capturedAt` write), `LayoutState::install_reread` / `effective_pending_changes` / `pending_changes_to_save` / `commit_dispositions` / `discard_unsaved_captures` (changes: staged in captured, committed on Save, dropped on Discard)
 
 ## Profile Tree Annotation
 - **Bootstrap/refinement source:** `profile-extractions/<node>/event-roles.json` classifies exact EventId `childFields`; `.claude/skills/_lib/profile_tools.py assemble` validates capture-derived event roles and relevance rules into a `*.bootstrap.profile.yaml` candidate.
@@ -130,7 +130,20 @@ Which modules participate in each major workflow. For full ownership rules, see 
 - **Util:** `connectorConstraints.ts`, `connectorLeafDecision.ts`, `connectorSlotSelectors.ts`, `channelDefaults.ts` (step 4)
 - **API:** `connectorProfiles.ts`, `channels.ts` (save-time only per ADR-0012)
 - **Backend:** `commands/connector_profiles.rs`, `commands/channels.rs` (`create_channels`, `rename_channel`, `delete_channels` — invoked only by save workflow), `profile/loader.rs`, `profile/resolver.rs`
-- **Steps:** 1. Update slot selection → 2. Refresh node tree → 3. Recompute compatibility → 4. Remove old channels for slot + auto-create new channels from board `channelInputs` metadata in-memory (Spec 015 / S3+S5, ADR-0012). Route shows confirmation dialog before step 1 when existing channels would be affected. Backend IPC is deferred to save.
+- **Steps:** 1. Update slot selection → 2. Refresh node tree → 3. Repair compatibility (`repairConnectorCompatibility`: stages the first allowed value for forbidden connector-governed values; this trigger only — tree reloads, config reads and field edits call `refreshConnectorCompatibilityWarnings`, warnings only, so node-sourced forbidden values stay Spec 022 mismatches) → 4. Remove old channels for slot + auto-create new channels from board `channelInputs` metadata in-memory (Spec 015 / S3+S5, ADR-0012). Route shows confirmation dialog before step 1 when existing channels would be affected. Backend IPC is deferred to save.
+
+## Managed-field Mismatch Refresh (Spec 022 S6)
+- **Trigger:** a draft change (config drafts, facility / channel / node-mode selection deltas), the backend `layout-state-changed` event (any `LayoutState` write: open, close, Save, Discard, Sync Apply, Pending Change edits, re-read, draft sync), or a layout open
+- **Orchestrator:** `mismatchRefreshOrchestrator.svelte.ts` (started by `+page.svelte`; `$effect.root` watch of the draft signature → debounced `syncLayoutDraftsToBackend`; event coalescing; one serialized pump for push, fetch and managed-field loads; generation guard on reset; layout-scoped participant)
+- **API:** `api/reread.ts` `getLayoutMismatches`, `getManagedFields`, `listenLayoutStateChanged`
+- **Backend:** `commands/reread.rs` (`get_layout_mismatches`, `get_managed_fields`) → `bowties_core::managed_fields`; `layout_access.rs` `LayoutWriteGuard` sends `layout-state-changed`
+- **Store / facade:** `stores/mismatches.svelte.ts` (latest revision wins) → `effectiveLayoutStore.mismatchesForNode` / `mismatchesForChannel` / `mismatchAt` / `managedFieldsForNode`
+- **Views:** `NodeOverview`, `NodeEntry` (via `ConfigSidebar`), `ChannelRow` (via `ChannelsPanel`), `TreeLeafRow`
+
+## Restore a Managed-field Mismatch (Spec 022 S7)
+- **Trigger:** Restore on a `NodeOverview` mismatch row or beside the `TreeLeafRow` mismatch chip (disabled while any re-read runs)
+- **Orchestrator:** `mismatchResolutionOrchestrator.restoreMismatch` → `parseLeafValue` → `configEditor.applyEdit` (config draft)
+- **Then:** the debounced draft push (Managed-field Mismatch Refresh) clears the mismatch; Save promotes the draft to a Pending Change (`stageConfigDraftsAsPendingChanges`) and writes it when connected, or the Sync Panel applies it later. Discard drops the draft and the mismatch returns.
 
 ## Bowtie Metadata Editing
 - **Store:** `bowtieMetadata.svelte.ts`

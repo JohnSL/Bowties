@@ -153,7 +153,7 @@ beforeEach(() => {
   // Replace nodeRoster.allEntries with a stub so the derivation reads from
   // our fixture instead of the (uninitialised) module store.
   allEntriesSpy = vi
-    .spyOn(nodeRoster, 'allEntries' as unknown as never, 'get')
+    .spyOn(nodeRoster, 'allEntries', 'get')
     .mockReturnValue([]);
 });
 

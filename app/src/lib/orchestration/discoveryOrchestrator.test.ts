@@ -69,8 +69,8 @@ function makeNode(overrides: Partial<DiscoveredNode> = {}): DiscoveredNode {
 describe('handleDiscoveredNode', () => {
   it('rebases async discovery enrichment onto the latest published node list', async () => {
     let liveNodes: DiscoveredNode[] = [];
-    let resolveFirstSnip: ((value: QuerySnipResponse) => void) | null = null;
-    let resolveSecondSnip: ((value: QuerySnipResponse) => void) | null = null;
+    let resolveFirstSnip: (value: QuerySnipResponse) => void = () => {};
+    let resolveSecondSnip: (value: QuerySnipResponse) => void = () => {};
 
     const firstSnip = new Promise<QuerySnipResponse>((resolve) => {
       resolveFirstSnip = resolve;
@@ -119,14 +119,14 @@ describe('handleDiscoveredNode', () => {
       now: () => '2026-04-25T12:00:01.000Z',
     });
 
-    resolveSecondSnip?.({
+    resolveSecondSnip({
       alias: 0x202,
       snip_data: makeSnipData({ user_name: 'Node Two' }),
       status: 'Complete',
     });
     await secondDiscovery;
 
-    resolveFirstSnip?.({
+    resolveFirstSnip({
       alias: 0x101,
       snip_data: makeSnipData({ user_name: 'Node One' }),
       status: 'Complete',

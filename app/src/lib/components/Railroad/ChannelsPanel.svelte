@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { channelsRenameChannel, channelsView } from '$lib/layout';
+  import { channelsRenameChannel, channelsView, effectiveLayoutStore } from '$lib/layout';
 
 
 import { eventStateStore } from '$lib/stores/eventState.svelte';
@@ -131,6 +131,7 @@ import { eventStateStore } from '$lib/stores/eventState.svelte';
                 {channel}
                 channelState={channelStates.get(channel.id) ?? { kind: 'unknown' }}
                 usedBy={usedBy?.(channel.id)}
+                mismatches={effectiveLayoutStore.mismatchesForChannel(channel.id)}
                 onRename={handleRename}
                 {nodeTree}
               />

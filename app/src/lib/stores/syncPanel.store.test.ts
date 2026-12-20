@@ -15,29 +15,37 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import type { SyncSession } from '$lib/api/sync';
+import type { ApplySyncResult, LayoutMatchStatus, SyncMode, SyncSession } from '$lib/api/sync';
 
 // ─── Mock IPC ────────────────────────────────────────────────────────────────
 
 const mockBuildSyncSession = vi.fn<() => Promise<SyncSession>>();
 const mockComputeLayoutMatchStatus = vi
-  .fn()
-  .mockResolvedValue({ classification: 'likely_same', overlapRatio: 1.0, confirmedCount: 1, totalNode: 1 });
-const mockSetSyncMode = vi.fn().mockResolvedValue(undefined);
-const mockApplySyncChanges = vi.fn().mockResolvedValue({ appliedCount: 0, skippedCount: 0, failedRows: [] });
+  .fn<(discoveredNodeIds: string[]) => Promise<LayoutMatchStatus>>()
+  .mockResolvedValue({
+    overlapPercent: 100,
+    classification: 'likely_same',
+    expectedThresholds: { likelySameMin: 80, uncertainMin: 40 },
+  });
+const mockSetSyncMode = vi
+  .fn<(mode: SyncMode) => Promise<{ mode: string }>>()
+  .mockResolvedValue({ mode: 'target_layout_bus' });
+const mockApplySyncChanges = vi
+  .fn<(applyChangeIds: string[], skipChangeIds: string[]) => Promise<ApplySyncResult>>()
+  .mockResolvedValue({ applied: [], skipped: [], failed: [], readOnlyCleared: [] });
 
 vi.mock('$lib/api/sync', () => ({
-  buildSyncSession: (...args: unknown[]) => mockBuildSyncSession(...args),
-  computeLayoutMatchStatus: (...args: unknown[]) => mockComputeLayoutMatchStatus(...args),
-  setSyncMode: (...args: unknown[]) => mockSetSyncMode(...args),
-  applySyncChanges: (...args: unknown[]) => mockApplySyncChanges(...args),
+  buildSyncSession: () => mockBuildSyncSession(),
+  computeLayoutMatchStatus: (ids: string[]) => mockComputeLayoutMatchStatus(ids),
+  setSyncMode: (mode: SyncMode) => mockSetSyncMode(mode),
+  applySyncChanges: (apply: string[], skip: string[]) => mockApplySyncChanges(apply, skip),
 }));
 
 const mockReloadPendingChanges = vi.fn(async () => {});
 
 vi.mock('$lib/stores/pendingChanges.svelte', () => ({
   pendingChangesStore: {
-    reloadFromBackend: (...args: unknown[]) => mockReloadPendingChanges(...args),
+    reloadFromBackend: () => mockReloadPendingChanges(),
   },
 }));
 

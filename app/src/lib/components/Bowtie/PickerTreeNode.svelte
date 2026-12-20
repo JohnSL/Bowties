@@ -192,7 +192,6 @@
 </script>
 
 <script lang="ts">
-  import type { LeafConfigNode } from '$lib/types/nodeTree';
   import PickerTreeNode from './PickerTreeNode.svelte';
   import { isPlaceholderEventId } from '$lib/utils/eventIds';
   import { makeValueResolver } from '$lib/layout';

@@ -71,7 +71,7 @@ export interface ConfigAcquisitionDeps {
   refreshTree: (nodeId: string) => Promise<unknown>;
   /** Load a node's tree after a post-download read (fresh build). */
   loadTree: (nodeId: string) => Promise<unknown>;
-  recomputeConnectorCompatibility: (nodeId: string) => Promise<void> | void;
+  refreshConnectorCompatibilityWarnings: (nodeId: string) => Promise<void> | void;
   /** Surface a workflow error to the route's error banner (route-owned). */
   setErrorMessage: (message: string) => void;
   warn?: (message: string, error?: unknown) => void;
@@ -252,7 +252,7 @@ export class ConfigAcquisitionOrchestrator {
         markNodeConfigRead: this.#deps.markNodeConfigRead,
         readAllConfigValues: this.#readWithId,
         reloadTree: (candidateNodeId) => this.#deps.refreshTree(candidateNodeId),
-        afterReloadTree: (candidateNodeId) => this.#deps.recomputeConnectorCompatibility(candidateNodeId),
+        afterReloadTree: (candidateNodeId) => this.#deps.refreshConnectorCompatibilityWarnings(candidateNodeId),
         setNodeReadStates: (states) => { this.#nodeReadStates = states; },
         warn: this.#warn,
       });
@@ -336,7 +336,7 @@ export class ConfigAcquisitionOrchestrator {
         markNodeConfigRead: this.#deps.markNodeConfigRead,
         readAllConfigValues: this.#readWithId,
         reloadTree: (nodeId) => this.#deps.loadTree(nodeId),
-        afterReloadTree: (nodeId) => this.#deps.recomputeConnectorCompatibility(nodeId),
+        afterReloadTree: (nodeId) => this.#deps.refreshConnectorCompatibilityWarnings(nodeId),
         setNodeReadStates: (states) => { this.#nodeReadStates = states; },
         warn: this.#warn,
       });
@@ -393,7 +393,7 @@ export class ConfigAcquisitionOrchestrator {
         markNodeConfigRead: this.#deps.markNodeConfigRead,
         readAllConfigValues: this.#readWithId,
         reloadTree,
-        afterReloadTree: (nodeId) => this.#deps.recomputeConnectorCompatibility(nodeId),
+        afterReloadTree: (nodeId) => this.#deps.refreshConnectorCompatibilityWarnings(nodeId),
         setNodeReadStates: (states) => { this.#nodeReadStates = states; },
         warn: this.#warn,
       });

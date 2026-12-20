@@ -591,7 +591,7 @@ pub async fn save_layout_directory(
     // would base their merge on a stale saved layer (the pre-save state
     // captured at open time) — see ADR-0015 §"Draft-layer sync".
     {
-        let mut layout_guard = state.layout_state.write().await;
+        let mut layout_guard = state.layout_write().await;
         if let Some(layout_state) = layout_guard.as_mut() {
             commit_saved_layout(layout_state, &write_data);
         }
@@ -1007,7 +1007,7 @@ pub async fn open_layout_directory(
             cdi_xml_by_key,
             saved_trees_for_state,
         );
-        *state.layout_state.write().await = Some(layout_state);
+        *state.layout_write().await = Some(layout_state);
     }
 
     // S9: Reconstitute placeholder nodes into the registry so they're
@@ -1107,7 +1107,7 @@ pub async fn close_layout(
     }
 
     *state.active_layout.write().await = None;
-    *state.layout_state.write().await = None;
+    *state.layout_write().await = None;
     state.node_registry.clear_layout_scope().await;
     crate::commands::bowties::clear_recent_layout(app).await?;
 
@@ -1133,7 +1133,7 @@ pub async fn create_new_layout_capture(
         layout_node_keys: Vec::new(),
     };
     *state.active_layout.write().await = Some(context);
-    if let Some(layout) = state.layout_state.write().await.as_mut() {
+    if let Some(layout) = state.layout_write().await.as_mut() {
         layout.set_pending_changes(Vec::new());
     }
 

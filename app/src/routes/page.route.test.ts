@@ -1148,3 +1148,142 @@ describe('+page re-read node configuration (Spec 022 / S2)', () => {
     expect(overview().queryByText('Delay')).not.toBeInTheDocument();
   });
 });
+
+describe('+page channel mismatches (Spec 022 / S6 T1)', () => {
+  const nodeId = '02.01.57.00.00.01';
+  const OLD = '2026-04-25T12:00:00.000Z';
+  const OWNER = { kind: 'channel', channelId: 'ch-1', name: 'Yard Lamp', style: 'output' };
+  const MISMATCH = {
+    nodeKey: '020157000001', path: 'seg:0/elem:3', space: 253, offset: '0x00000010',
+    elementPath: ['seg:0', 'elem:3'], kind: 'valueBreaksRule', effectiveValue: '9',
+    rule: { kind: 'fixed', value: '5' }, owner: OWNER, restoreValue: '5',
+    resolutions: ['restore', 'changeSetup', 'leave'], explanations: [],
+  };
+  const MANAGED = { owners: [{ owner: OWNER, fields: [{ path: 'seg:0/elem:3', label: 'Port I/O.Delay' }] }] };
+
+  function stubInvoke(mismatches: unknown[]) {
+    invokeRef.mockImplementation(async (command: string) => {
+      if (command === 'get_connection_status') return { connected: true, config: { name: 'Bench Bus' } };
+      if (command === 'list_pending_changes') return [];
+      if (command === 'get_layout_mismatches') return mismatches;
+      if (command === 'get_managed_fields') return mismatches.length ? MANAGED : { owners: [] };
+      return null;
+    });
+  }
+
+  async function openOverview() {
+    nodeRereadStore.resetForNewLayout();
+    layoutNodeSnapshotsStore.replace([{ nodeKey: '020157000001', capturedAt: OLD } as any]);
+    render(Page);
+    await waitFor(() => expect(probeNodesRef).toHaveBeenCalledTimes(1));
+    await eventHandlers.get('lcc-node-discovered')?.({ payload: { nodeId, alias: 0x123, timestamp: OLD } });
+    await waitFor(() => expect(screen.getByText('East Panel')).toBeInTheDocument());
+    markNodeConfigRead(nodeId);
+    await fireEvent.click(screen.getByRole('treeitem', { name: /East Panel/ }));
+    await waitFor(() => expect(screen.getByRole('region', { name: 'Node overview' })).toBeInTheDocument());
+  }
+
+  // Surfaces not reachable here (RailroadPanel and SaveControls are stubbed in this file):
+  // the Railroad ChannelRow chip and the unchanged Save toolbar are left to the component tests.
+  it('shows a mismatch on the overview and sidebar row, and clears it when layout-state-changed finds none', async () => {
+    stubInvoke([MISMATCH]);
+    await openOverview();
+    await eventHandlers.get('layout-state-changed')?.({ payload: { revision: 1 } });
+
+    const overview = within(screen.getByRole('region', { name: 'Node overview' }));
+    const mismatchRegion = within(await screen.findByRole('region', { name: "Doesn't match the board" }));
+    expect(mismatchRegion.getByText(/Yard Lamp/)).toBeInTheDocument();
+    expect(mismatchRegion.getByText(/Port I\/O\.Delay/)).toBeInTheDocument();
+    expect(mismatchRegion.getByText('9')).toBeInTheDocument();
+    expect(mismatchRegion.getByText('5')).toBeInTheDocument();
+    expect(overview.getByRole('heading', { name: /Managed by Bowties/ })).toBeInTheDocument();
+    expect(within(overview.getByRole('region', { name: 'Managed by Bowties' })).getByText('Yard Lamp')).toBeInTheDocument();
+    const row = screen.getByRole('treeitem', { name: /East Panel/ });
+    expect(within(row).getByTitle(/Doesn't match the board|mismatch/i)).toBeInTheDocument();
+
+    stubInvoke([]);
+    await eventHandlers.get('layout-state-changed')?.({ payload: { revision: 2 } });
+    await waitFor(() => expect(within(row).queryByTitle(/Doesn't match the board|mismatch/i)).not.toBeInTheDocument());
+    expect(overview.queryByText(/Yard Lamp/)).not.toBeInTheDocument();
+  });
+
+  function setMismatchLeaf() {
+    nodeTreeStore.setTree(nodeId, {
+      nodeId, identity: null, connectorProfile: null,
+      segments: [{ name: 'Port I/O', description: null, origin: 0, space: 253, children: [{
+        kind: 'leaf', name: 'Delay', description: null, elementType: 'int', address: 16, size: 1, space: 253,
+        path: ['seg:0', 'elem:3'], value: { type: 'int', value: 9 }, eventRole: null, constraints: null,
+      }] }],
+    } as any);
+  }
+
+  it('Restore on the overview stages the expected value as an unsaved edit, and the mismatch clears once the layout agrees', async () => {
+    configChangesStore.resetForNewLayout();
+    stubInvoke([MISMATCH]);
+    await openOverview();
+    setMismatchLeaf();
+    await eventHandlers.get('layout-state-changed')?.({ payload: { revision: 1 } });
+
+    const region = within(await screen.findByRole('region', { name: "Doesn't match the board" }));
+    expect(effectiveNodeStore.dirtyBreakdown.configChanges).toBe(0);
+    await fireEvent.click(region.getByRole('button', { name: 'Restore' }));
+
+    expect(configChangesStore.visibleValue(editKeyForLeaf('020157000001', 253, 16))).toEqual({ type: 'int', value: 5 });
+    expect(effectiveNodeStore.dirtyBreakdown.configChanges).toBe(1);
+
+    stubInvoke([]);
+    await eventHandlers.get('layout-state-changed')?.({ payload: { revision: 2 } });
+    await waitFor(() => expect(screen.queryByRole('region', { name: "Doesn't match the board" })).not.toBeInTheDocument());
+    const row = screen.getByRole('treeitem', { name: /East Panel/ });
+    expect(within(row).queryByTitle(/Doesn't match the board|mismatch/i)).not.toBeInTheDocument();
+    nodeTreeStore.removeTree(nodeId);
+    configChangesStore.resetForNewLayout();
+  });
+
+  it('disables Restore with the re-read tooltip while a re-read is running', async () => {
+    stubInvoke([MISMATCH]);
+    await openOverview();
+    await eventHandlers.get('layout-state-changed')?.({ payload: { revision: 1 } });
+    const region = within(await screen.findByRole('region', { name: "Doesn't match the board" }));
+    expect(region.getByRole('button', { name: 'Restore' })).not.toBeDisabled();
+
+    invokeRef.mockImplementation(async (command: string) => {
+      if (command === 'reread_node_config') return new Promise(() => {});
+      if (command === 'get_layout_mismatches') return [MISMATCH];
+      if (command === 'get_managed_fields') return MANAGED;
+      if (command === 'get_connection_status') return { connected: true, config: { name: 'Bench Bus' } };
+      if (command === 'list_pending_changes') return [];
+      return null;
+    });
+    await fireEvent.click(screen.getByRole('button', { name: 'Re-read Configuration' }));
+
+    await waitFor(() => expect(region.getByRole('button', { name: 'Restore' })).toBeDisabled());
+    expect(region.getByRole('button', { name: 'Restore' })).toHaveAttribute('title', 'Configuration re-read in progress');
+  });
+
+  it('shows "1 mismatch" on the row after a re-read whose change is in group mismatch', async () => {
+    stubInvoke([MISMATCH]);
+    await openOverview();
+    invokeRef.mockImplementation(async (command: string) => {
+      if (command === 'get_connection_status') return { connected: true, config: { name: 'Bench Bus' } };
+      if (command === 'list_pending_changes') return [];
+      if (command === 'reread_node_config') {
+        return {
+          kind: 'complete', staged: true, capturedAtPersisted: false,
+          outcome: {
+            nodeKey: '020157000001', valuesRead: 3, cdiChanged: false, addedPaths: [], removedPaths: [],
+            dispositions: [], bowtieEffects: [], bowtieRemovals: [], hasLayoutChanges: true,
+            changes: [{
+              path: 'seg:0/elem:3', space: 253, offset: '0x10', oldValue: '5', newValue: '9', group: 'mismatch',
+              hidden: false, owner: OWNER, elementPath: ['Port I/O', 'Delay'], treePath: ['seg:0', 'elem:3'],
+            }],
+          },
+        };
+      }
+      return null;
+    });
+    await fireEvent.click(screen.getByRole('button', { name: 'Re-read Configuration' }));
+    const row = screen.getByRole('treeitem', { name: /East Panel/ });
+    await waitFor(() => expect(within(row).getByText('1 mismatch')).toBeInTheDocument());
+  });
+});

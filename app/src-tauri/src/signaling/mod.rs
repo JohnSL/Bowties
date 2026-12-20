@@ -594,7 +594,7 @@ pub(crate) mod tests {
             HashMap::from([(NodeKey::parse("05010101FF01").unwrap(), tree.clone())]),
         );
         let state = AppState::new();
-        *state.layout_state.write().await =
+        *state.layout_write().await =
             Some(layout_with_authoritative_detection(vec![channel.clone()], Some(tree)));
         let request = test_request(vec![test_block("block-west-yard", "stale client name")]);
 
@@ -648,7 +648,7 @@ pub(crate) mod tests {
             },
         );
         let state = AppState::new();
-        *state.layout_state.write().await = Some(layout);
+        *state.layout_write().await = Some(layout);
         let profile: StructureProfile = serde_yaml_ng::from_str(include_str!(
             "../../profiles/RR-CirKits_Inc._Signal-LCC.profile.yaml"
         ))

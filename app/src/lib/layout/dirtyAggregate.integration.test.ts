@@ -85,13 +85,13 @@ function liveInfo(canonical: string): DiscoveredNode {
     node_id,
     alias: 0,
     snip_data: null,
-    snip_status: 'NotRequested',
+    snip_status: 'Unknown',
     connection_status: 'Connected',
     last_verified: null,
-    last_seen: null,
+    last_seen: '2026-01-01T00:00:00Z',
     cdi: null,
     pip_flags: null,
-    pip_status: 'NotRequested',
+    pip_status: 'Unknown',
   };
 }
 

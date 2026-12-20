@@ -60,6 +60,7 @@ function makeGroup(
     replicationCount: 1,
     path: ['seg:0', 'elem:0'],
     children,
+    displayName: null,
     ...overrides,
   };
 }

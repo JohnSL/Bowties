@@ -190,3 +190,41 @@ entry and warns; sharing a block across different panels remains valid.
 Existing bowtie names/tags survive independently of the retired facility
 backlink. No profile-driven manual Lamp Selection prerequisite is needed for
 the retired Add-channel picker: the Panel editor already owns pin selection.
+
+## 2026-12-19 extension: one core definition of constraint state (Spec 022 S6)
+
+The meaning of a field's combined constraint state now has one core owner:
+`bowties-core` `profile::constraint_state::evaluate_connector_constraints_for_path`
+and `is_value_compatible`. They read only the pre-baked slot projection from
+`collect_validity_rules`; they never read the styles catalog. The rules are:
+allowed sets intersect, denials merge and are subtracted from the allowed set,
+`show` cancels an earlier `hide` in rule order, an empty intersection means
+unrestricted, a value matches by its value or its map label, and an
+unselected or unknown slot gets the empty-slot behavior.
+
+The frontend evaluator (`app/src/lib/utils/connectorConstraints.ts`) is kept
+as a mirror, pinned to the core by shared JSON fixtures
+(`bowties-core/tests/fixtures/constraint_state/`). Both `cargo test`
+(`tests/constraint_state_fixtures.rs`) and vitest
+(`connectorConstraints.test.ts`) run every fixture. A change to the combining
+rules on either side must update the fixtures, and so the other side. The
+picker drops denied values even when no allowed set is declared, so every value
+it offers is compatible.
+
+Managed-field expectations (Spec 022) read this core evaluator, so a value the
+restricted picker offers is never a mismatch.
+
+Automatic connector repair (staging the first allowed value for a forbidden
+connector-governed value) runs only when the user changes a daughterboard
+selection (`applyConnectorSelectionChange`). Tree reloads, config reads and
+field edits only refresh the compatibility warnings. A forbidden value read
+from the node therefore stays a mismatch until the user resolves it; a silent
+repair draft would carry the expected value and hide it (Spec 022 FR-019,
+FR-023). The first capture of a node with a board already selected shows
+mismatches rather than auto-repairing.
+
+Rejected: expectations built from one rule at a time (they would restate the
+combining rules a second time, unaligned, and Restore could choose a value
+another rule forbids); expectations built from channel records through the
+styles catalog (a second reader of the catalog that cannot see the CDI-signature
+check or the daughterboard selection).

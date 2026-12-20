@@ -200,7 +200,7 @@ pub async fn set_pending_change(
 
     // In-memory only pre-save path: upsert on same target.
     let (change_id_out, row_count) = {
-        let mut guard = state.layout_state.write().await;
+        let mut guard = state.layout_write().await;
         let layout = guard.as_mut().ok_or_else(|| "No layout is open".to_string())?;
         let id = layout.upsert_pending_change(pending_change);
         (id, layout.pending_changes().len())
@@ -224,7 +224,7 @@ pub async fn revert_pending_change(
 ) -> Result<bool, String> {
     // Remove from in-memory cache
     let (removed, row_count) = {
-        let mut guard = state.layout_state.write().await;
+        let mut guard = state.layout_write().await;
         match guard.as_mut() {
             Some(layout) => {
                 let ids = std::collections::HashSet::from([change_id.clone()]);
@@ -796,7 +796,7 @@ pub(crate) async fn apply_write_effects(
 
     // Commit values / read-only marks in the LayoutState tree
     if !effects.leaf_updates.is_empty() || !effects.baseline_updates.is_empty() {
-        let mut layout_guard = state.layout_state.write().await;
+        let mut layout_guard = state.layout_write().await;
         if let Some(ls) = layout_guard.as_mut() {
             changed_trees = fold_leaf_and_baseline_updates(ls, effects.leaf_updates, effects.baseline_updates);
         }
@@ -828,7 +828,7 @@ pub(crate) async fn apply_write_effects(
     let rows_changed = !effects.cleared_ids.is_empty() || !effects.updated_rows.is_empty();
     if rows_changed {
         let row_count = {
-            let mut guard = state.layout_state.write().await;
+            let mut guard = state.layout_write().await;
             match guard.as_mut() {
                 Some(layout) => layout.apply_pending_row_results(effects.updated_rows, effects.cleared_ids),
                 None => 0,

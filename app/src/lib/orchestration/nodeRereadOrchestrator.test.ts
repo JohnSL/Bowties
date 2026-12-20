@@ -150,6 +150,14 @@ describe('NodeRereadOrchestrator', () => {
     expect(layoutNodeSnapshotsStore.get(KEY)?.capturedAt).toBe('old');
   });
 
+  it('counts the changes in group mismatch so the row can say how many break a managed rule', async () => {
+    const h = harness(
+      complete({}, { hasLayoutChanges: true, changes: [change('a'), { ...change('b'), group: 'mismatch' }, { ...change('c'), group: 'mismatch' }] }),
+    );
+    await h.orch.startReread(KEY);
+    expect(nodeRereadStore.get(KEY)).toMatchObject({ result: { kind: 'changed', count: 3, mismatchCount: 2 } });
+  });
+
   it('a read with layout changes succeeds as changed with the change count and does not touch the snapshots', async () => {
     layoutNodeSnapshotsStore.replace([snap(CANON, 'old')]);
     const h = harness(

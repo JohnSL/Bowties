@@ -37,6 +37,9 @@ export const REREAD_BLOCK_MESSAGES: Record<RereadBlockReason, string> = {
   unsavedEdits: 'Save or discard your edits to this node first',
 };
 
+/** Tooltip for actions (Apply, Restore) that are unavailable while any re-read runs. */
+export const REREAD_IN_PROGRESS_MESSAGE = 'Configuration re-read in progress';
+
 export function rereadBlockMessage(code: RereadBlockReason): string {
   return REREAD_BLOCK_MESSAGES[code];
 }

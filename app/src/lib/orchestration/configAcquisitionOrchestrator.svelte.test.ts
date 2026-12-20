@@ -85,7 +85,7 @@ function makeDeps(overrides: Partial<ConfigAcquisitionDeps> = {}): ConfigAcquisi
     markNodeConfigRead: vi.fn(),
     refreshTree: vi.fn(async () => {}),
     loadTree: vi.fn(async () => {}),
-    recomputeConnectorCompatibility: vi.fn(),
+    refreshConnectorCompatibilityWarnings: vi.fn(),
     setErrorMessage: vi.fn(),
     warn: vi.fn(),
     ...overrides,

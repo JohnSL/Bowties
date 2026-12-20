@@ -2,7 +2,7 @@
 
 Branch: 022-node-config-reread
 Generated: 2026-12-13
-Status: 5/11 slices complete
+Status: 7/11 slices complete
 
 Slice IDs match the Architecture Assessment in [plan.md](plan.md). The roadmap lists them in build order: S3 comes before S2, so the captured layer contract and the meaning of `capturedAt` are settled before the read stage is split.
 
@@ -109,8 +109,8 @@ Spec 022 has no mockups, so every UI slice and every worker brief carries this v
 | S2 | Re-read an unchanged node, with cancel and failure | HITL | S1, S3 | done |
 | S4 | Accept outside changes | AFK | S2, S3 | done |
 | S5 | Re-read guards and tidier results | AFK | S4 | done |
-| S6 | Channel mismatches | HITL | S4 | sketched |
-| S7 | Resolve channel mismatches and document the rule | AFK | S6 | sketched |
+| S6 | Channel mismatches | HITL | S4 | done |
+| S7 | Resolve channel mismatches and document the rule | AFK | S6 | done |
 | S8 | Facility mismatches | HITL | S6 | sketched |
 | S9 | CDI change | AFK | S4, S6 | sketched |
 | S10 | Catalog reads event usage from the effective trees | REFACTOR | None | sketched |
@@ -376,7 +376,7 @@ Spec 022 has no mockups, so every UI slice and every worker brief carries this v
 **Intent**: A channel field changed to a value its style does not allow shows as a mismatch everywhere it matters, and is still shown after the layout is reopened.
 **Boundary**: Component → Store (facade) → API → Backend command → Backend domain (core)
 **Blocked by**: S4
-**Status**: sketched
+**Status**: done
 
 **Acceptance criteria**:
 - [ ] A restricted channel field changed to another allowed value is accepted and listed in the summary as a managed field, with no mismatch.
@@ -396,12 +396,55 @@ Spec 022 has no mockups, so every UI slice and every worker brief carries this v
 
 **Re-cut note (after S4, 2026-12-19)**: the field row now reads one per-field layer list, `effectiveNodeStore.fieldChangeLayers` (draft → offlinePending → baseline → `saved`), and one rule, `hasUnsavedLayer`. Show a field-level mismatch through that same model or alongside it in `$lib/layout`, not as a second per-field source inside `TreeLeafRow`.
 
+**HITL decisions (approved 2026-12-19)**:
+- **D1 (C) One core definition of constraint state.** A core evaluator, a faithful port of `connectorConstraints.ts` (rule combination, deny subtraction, show cancels hide, empty intersection = unrestricted, value-or-label matching, empty-slot behavior), owns what a field's constraint state means. Shared JSON fixtures run in `cargo test` and vitest, so the TS evaluator is a pinned mirror. Expectations read the slot projection (`collect_validity_rules`) selected by the effective `node_mode_selections`, and are attributed to the channel whose `ConnectorInput` binding covers the line (`resolve_connector_input_path_prefix`); lines with no bound channel give no expectation. Combined state maps to Fixed (one allowed), Restricted (several; restore = first of the combined set), NotIn (deny only; no restore); hidden, read-only and show give no expectation. The picker drops denied values; the dead `daughterboard.validityRules` fallback is removed. ADR-0013 gets a dated extension.
+- **D2 (B) LayoutState announces its changes.** Mismatches are derived in core over `effective_config_tree`. `LayoutState` carries a revision that every mutator bumps (tested per mutator); one app write helper replaces the raw `layout_state.write()` sites and sends a coalesced `layout-state-changed { revision }`. One frontend owner, `mismatchRefreshOrchestrator`, writes `mismatchesStore` and is the only caller of `getLayoutMismatches` / `getManagedFields`. Its inputs: a debounced push of the complete draft set (config drafts, facility, channel and node-mode selection deltas) through `sync_layout_drafts`, and the `layout-state-changed` event. Push and fetch are serialized, latest wins, and a push never lands after Save or Discard cleared the drafts. It is a `layoutScopedParticipants` member. ADR-0015 and ADR-0004 get dated extensions (the draft push feeds a derived diagnostic; the editing view stays frontend-owned).
+- **D3 (B) Field-row status.** `effectiveLayoutStore.mismatchAt(nodeKey, leaf)` is a status read from the same mismatch set, never a `fieldChangeLayers` entry, so the amber dots and Dirty Aggregation ignore it. `TreeLeafRow` shows a separate chip ("Doesn't match the board: expected …", tooltip = the style's explanation) beside the read-from-node chip. No Restore in S6.
+
+**Tasking notes**:
+- `sync_drafts` mirrors facility and channel deltas only; node-mode selection deltas must reach the effective view the expectations read (an unsaved daughterboard change otherwise makes the backend and the picker disagree). `active_node_mode_selections` (`commands/cdi.rs`) reads the saved layout from disk and is not the effective view.
+- The seams.md entry "Config Draft Backend Mirror (retired)" is stale: `sync_config_drafts` is live. Re-audit it in enrichment.
+- The running-app check confirms how the restricted picker shows a current value outside its allowed set.
+
+**Complexity**: L. **User stories**: 3 (mismatches), FR-006, FR-011 to FR-018, FR-029.
+
+**Tasks**:
+- [x] T1 Integration test (route, Vitest, IPC mocked, `page.route.test.ts`): with a layout open and `get_layout_mismatches` returning one channel mismatch, the overview lists it (channel, field, node value, expected) and "Managed by Bowties" names the channel; the sidebar row keeps a mismatch marker; the Railroad ChannelRow shows "Doesn't match the board"; the field row shows the mismatch chip and no extra amber dot; the Save toolbar is unchanged. A `layout-state-changed` event refetches, and an empty result clears every surface. A re-read outcome with one mismatch shows "1 mismatch" on the row.
+- [x] T2 Core: constraint-state evaluator (port of the TS evaluator) + shared JSON fixtures (replication ordinals, variant replace-base, empty intersection, hide then show, deny-only, label matching, unknown slot) run by `cargo test`; `connectorConstraints.test.ts` runs the same fixtures; the picker drops denied values; the dead fallback goes. (`bowties-core/src/profile/constraint_state.rs` (new), fixture dir under `bowties-core/tests/fixtures/`, `utils/connectorConstraints.ts`, `utils/treeLeafViewState.ts` if the picker filter lives there + tests)
+- [x] T3 Core: `managed_field_expectations(layout_state, node_key)` (channel attribution, effective selections, replication instances, Fixed/Restricted/NotIn, hidden flag, restore value), `derive_mismatches` over `effective_config_tree` (a draft or Pending Change carrying the expected value is not a mismatch; any picker-allowed value is never a mismatch), managed-field summary grouped by owner. Table-tested. (`bowties-core/src/managed_fields/` (new), `layout/state.rs` if effective selections are added there)
+- [x] T4 Core: `reconcile_reread` takes expectations and sets `group` (Unmanaged / ManagedCompatible / Mismatch) and `hidden` per change. (`bowties-core/src/reread/mod.rs`)
+- [x] T5 Core + backend: `LayoutState.revision` bumped by every mutator (per-mutator test); one write helper replaces the raw `layout_state.write()` sites and emits a coalesced `layout-state-changed { revision }` after releasing the lock. (`bowties-core/src/layout/state.rs`, `app/src-tauri/src/state.rs` or a sibling helper, the 7 command/backend files with raw writes + tests)
+- [x] T6 Backend: node-mode selection deltas reach the effective view; `get_layout_mismatches` and `get_managed_fields` IPC; the re-read passes expectations to `reconcile_reread` and returns `group` / `hidden`. (`commands/reread.rs` or `reread/mod.rs`, `commands/layout_drafts.rs`, `lib.rs` + tests)
+- [x] T7 Frontend API, store, owner, facade: `api/reread.ts` wrappers and `MismatchDto` / `ManagedFieldSummaryDto`; `mismatchesStore`; `mismatchRefreshOrchestrator` (debounced full draft push through a general `syncLayoutDraftsToBackend`, serialized and latest-wins, `layout-state-changed` listener, lifecycle participant); `effectiveLayoutStore.mismatchesForNode` / `mismatchesForChannel` / `mismatchAt`, exported through `$lib/layout`; `nodeRereadStore` result carries the mismatch count. (`api/reread.ts`, `api/layout.ts`, `stores/mismatches.svelte.ts` (new), `orchestration/mismatchRefreshOrchestrator.ts` (new), `facilityOrchestrator.ts` (`syncDraftsForComposition` delegates), `layoutLifecycleOrchestrator.ts`, `layout/effectiveLayoutStore.svelte.ts`, `layout/index.ts`, `stores/nodeReread.svelte.ts`, `nodeRereadOrchestrator.ts` + tests, `facadeBoundary.test.ts`)
+- [x] T8 Components: `NodeOverview` mismatch list and "Managed by Bowties" list; `NodeEntry` persistent marker and "1 mismatch" brief result; `ChannelRow` "Doesn't match the board"; `TreeLeafRow` mismatch chip. Fluent tokens and shared `Button` per the UI conventions. (`NodeOverview.svelte`, `NodeEntry.svelte`, `ChannelRow.svelte`, `TreeLeafRow.svelte`, `+page.svelte` / `ChannelsPanel.svelte` wiring + tests)
+- [x] T9 Validation: complete runner (`app/run-all-tests.ps1`), `svelte-check` (no new errors), changed-file set matches, running-app check (a BOD-style line changed on the node to a value its style forbids: overview, row marker, ChannelRow, field chip, reopen; an allowed change listed as managed; the picker with an out-of-set value).
+  - [x] Complete runner, 2026-12-19: 3472 passed, 0 failed (Vitest 2122, bowties-core 703, tauri-backend 186, lcc-rs 461).
+  - [x] `svelte-check`: 112 errors, all already present. The fixture loader's five new `node:*` errors were fixed by loading through `import.meta.glob`.
+  - [x] Changed-file set matches the slice:
+    - core: `profile/constraint_state.rs`, `managed_fields/`, `layout/state.rs`, `reread/mod.rs`, `lib.rs`, `profile/mod.rs`, `tests/constraint_state_fixtures.rs` and fixtures;
+    - backend: `layout_access.rs`, `state.rs`, `lib.rs`, `reread/mod.rs`, `commands/{reread,bowties,cdi,layout_capture,layout_drafts,sync_panel}.rs` (write sites only for the last five), `signaling/mod.rs`;
+    - frontend: `api/reread.ts`, `types/connectorProfile.ts`, `utils/connectorConstraints.ts`, the `mismatches` and `nodeReread` stores, the `mismatchRefresh`, `facility`, `layoutLifecycle` and `nodeReread` orchestrators, `effectiveLayoutStore`, `layout/index.ts`, `NodeOverview`, `NodeEntry`, `ConfigSidebar`, `ChannelRow`, `ChannelsPanel`, `TreeLeafRow`, `+page.svelte`, and their tests (plus one `vi.mock` fixture in `facilityDiagramOrchestrator.test.ts`);
+    - docs and the IPC contract.
+    No formatter ran.
+  - [x] Running-app check: passed (user, 2026-12-20), after the silent-repair fix below. No mockup; the reference is the [UI conventions](#ui-conventions-all-slices).
+- Implementation notes:
+  - **Classification.** The re-read classifies changes from `check_expectations(&expectations, &fresh_tree)`, so it judges value-or-label exactly as the mismatch list does. A managed field missing from the fresh read is a Mismatch.
+  - **IPC shape.** `MismatchDto.elementPath` is the tree leaf path (`seg:N/elem:N…`), not the named path S4's change DTO uses.
+  - **Revision bumps** are conservative: a no-op mutator call or a `*_mut()` access still bumps, and the refresh owner coalesces.
+  - **Write guard.** The write helper is an RAII guard rather than a closure, because two `cdi.rs` sites hold the lock across `.await`.
+  - **Managed summaries** load on demand through a store hook (see `aiwiki/architecture-health.md`).
+  - **Overview.** The overview's mismatch table reuses `describeChangedField`, and "Managed by Bowties" shows each owner's name, kind and field count.
+  - **Marker colour.** Mismatch markers use `--fluent-warningGlyph`, distinct from the amber unsaved dot.
+  - **Refactor** removed the dead `DaughterboardView.validityRules` fallback.
+  - **Evidence.** Workers wrote some tests together with their code; the RED results for those were recorded by mutation checks.
+  - **Running-app finding, 2026-12-19: silent connector repair.** The first running-app check found that a forbidden value read from the node (BOD line, Output Function Steady) showed "1 mismatch" and then cleared. Cause: spec 014's `recomputeConnectorCompatibility` staged the first allowed value as a draft on every tree reload, config read and field edit, and that draft carried the expected value. Fix (user chose option A): the repair, now the private `repairConnectorCompatibility`, runs only on a daughterboard selection change. Every other trigger calls `refreshConnectorCompatibilityWarnings`, which updates warnings and never clears or stages drafts. Accepted consequence: the first capture of a node with a board already selected no longer auto-repairs, and its forbidden values show as mismatches. Runner after the fix: 3475 passed, 0 failed; `svelte-check` 112 (already present).
+
 ### S7: Resolve channel mismatches and document the rule [AFK]
 
 **Intent**: A channel mismatch can be fixed with Restore, fixed by unbinding the channel, or left in place. The user docs explain the rule.
 **Boundary**: Component → Orchestrator → Store
 **Blocked by**: S6
-**Status**: sketched
+**Status**: done
 
 **Acceptance criteria**:
 - [ ] Restore Bowties' values turns the mismatch into a Pending Change in the Sync Panel. After Apply writes it, nothing remains and no clean-up step is needed.
@@ -409,6 +452,44 @@ Spec 022 has no mockups, so every UI slice and every worker brief carries this v
 - [ ] Leaving a mismatch unresolved keeps the warning.
 - [ ] Restore is disabled with the tooltip "Configuration re-read in progress" while a re-read is running.
 - [ ] The user docs state the governing rule (the layout is authoritative for managed fields, the node for everything else) and explain the overview, the Re-read Configuration button and how to resolve a mismatch.
+
+**Re-cut note (after S6, 2026-12-19)**:
+- **Restore value.** `MismatchDto.restoreValue` is the value to stage. It is null for NotIn and fieldMissing, and `resolutions` already says whether Restore applies. Restore stages a config draft at the mismatch's `space` / `offset` (or the leaf at `elementPath`); the debounced draft push then clears the mismatch by itself.
+- **"Unbinding the channel".** Today the only styled channels are hardware-owned BOD detector inputs, created by the daughterboard selection. They have no unbind action: "change the setup" means changing the slot's daughterboard selection, which removes the style rules from the projection. Confirm the wording of US3-4 and FR-020 for hardware-owned channels when tasking.
+- **Disabled tooltip.** For "Restore disabled while a re-read runs", read `nodeRereadStore.anyReading`, as Sync Panel Apply does.
+
+**Open question (from S6 D3)**: where Restore lives, including on the field row's mismatch chip (S6 shows the chip through `effectiveLayoutStore.mismatchAt` with no Restore). Decide when S7 is tasked.
+
+**Tasking decisions (2026-12-20)**:
+- **Restore is a config draft.** Following ADR-0012 (every edit is a draft until Save), Restore stages the expected value through `configEditor.applyEdit` (`editKeyForLeaf`), as a hand edit does. Save promotes it to a Pending Change row (`stageConfigDraftsAsPendingChanges`), the Sync Panel lists it, and Apply writes it with the existing writer. The draft carries the expected value, so `derive_mismatches` stops reporting the mismatch as soon as the debounced draft push lands (S6). The field row shows the usual amber unsaved dot. Discard drops the draft and the mismatch returns. The acceptance criterion "turns the mismatch into a Pending Change" is read as: an unsaved edit, which becomes a Pending Change at Save.
+- **One owner.** `mismatchResolutionOrchestrator.restoreMismatch(mismatch)` (new, `app/src/lib/orchestration/`) owns Restore: it refuses while `nodeRereadStore.anyReading` is true, finds the leaf (`elementPath`, or `space` / `offset`), parses `restoreValue` for the leaf's type, and stages the draft. It never runs from tree reloads or config reads (spec 014's repair constraint, S6 finding). It parses `restoreValue` with a shared util, not a new local variant: if leaf-typed parsing is needed, lift the private `toTreeConfigValue` out of `connectorSelectionOrchestrator.ts` into `utils/` and use it from both.
+- **Where Restore lives.** The overview's mismatch list has a Restore button on each row that offers `restore`, and the field row's mismatch chip gets a `subtle` Restore. Both call the one orchestrator method. ChannelRow keeps its warning only: the Railroad panel shows no config fields.
+- **Disabled while re-reading.** Both Restore buttons read `nodeRereadStore.anyReading`: disabled, with the tooltip "Configuration re-read in progress" (the same rule and string as Sync Panel Apply).
+- **Change the setup / leave.** For today's channels (hardware-owned BOD inputs), "change the setup" means changing the connector's daughterboard selection. US3-4 and FR-020 say "unbind the channel", and for these channels that means the selection. The overview row shows this as a hint when `changeSetup` is offered, with no button. A mismatch without `restore` (NotIn, or a missing field) shows only the hint. Leaving a mismatch needs no action: the warning stays (S6 already shows it).
+
+**Complexity**: M. **User stories**: 3 (US3-3, US3-4), 4 (resolutions on the overview), FR-004a, FR-019 to FR-021, SC-005.
+
+**Tasks**:
+- [x] T1 Integration test (route, Vitest, IPC mocked, `page.route.test.ts`): with one channel mismatch (`restoreValue` set, `resolutions` includes `restore`), pressing Restore on the overview stages a draft with the expected value: the Save toolbar shows unsaved, the field row shows the amber dot, and after the draft push the refetched (empty) mismatch set clears the overview list, the sidebar marker, the ChannelRow warning and the field chip. While a re-read runs, Restore is disabled with the tooltip "Configuration re-read in progress". A mismatch without `restore` shows no Restore button and shows the change-the-setup hint.
+- [x] T2 Util (if needed): lift leaf-typed value parsing (`toTreeConfigValue`) from `connectorSelectionOrchestrator.ts` into `utils/` with unit tests; the connector orchestrator uses it. (`utils/` (an existing value helper file or a new one), `connectorSelectionOrchestrator.ts` + tests)
+- [x] T3 Orchestrator: `mismatchResolutionOrchestrator.restoreMismatch(mismatch)`: stages the draft through `configEditor.applyEdit`; no-op while `anyReading`; no-op when the mismatch has no `restore` or its leaf is missing. (`orchestration/mismatchResolutionOrchestrator.ts` (new) + test)
+- [x] T4 Components: the `NodeOverview` mismatch row gets a Restore button (`secondary`) and the change-the-setup hint; the `TreeLeafRow` mismatch chip gets a `subtle` Restore; both are disabled with the tooltip while re-reading. They emit or call the one orchestrator method. `mismatchAt` exposes what the chip needs (`resolutions`, `restoreValue`). (`NodeOverview.svelte`, `TreeLeafRow.svelte`, `+page.svelte` wiring, `effectiveLayoutStore.svelte.ts` if `mismatchAt` widens + tests)
+- [x] T5 User docs: a section in `docs/user/using.md` covering the governing rule (the layout is authoritative for managed fields, the node for everything else), the node overview, the Re-read Configuration button, and how to resolve a mismatch (Restore then Save and Apply, change the daughterboard selection, or leave it).
+- [x] T6 Validation: complete runner (`app/run-all-tests.ps1`), `svelte-check` (no new errors, 112 already present), the changed-file set matches the baseline-relative slice, and a running-app check: a BOD line with a forbidden value; Restore from the overview and from the field chip; Save; Sync Panel lists it; Apply; re-read shows nothing remaining; Restore disabled during a re-read; daughterboard selection change clears the mismatch.
+  - [x] Complete runner, 2026-12-20: 3491 passed, 0 failed (Vitest 2141, bowties-core 703, tauri-backend 186, lcc-rs 461).
+  - [x] `svelte-check --threshold error`: 0 errors, 2 warnings; no slice file reported.
+  - [x] Changed-file set matches the slice:
+    - frontend: `utils/editKey.ts` (`parseLeafValue`), `utils/rereadEligibility.ts` (`REREAD_IN_PROGRESS_MESSAGE`), `orchestration/mismatchResolutionOrchestrator.ts` (new), `connectorSelectionOrchestrator.ts` (uses `parseLeafValue`), `layout/effectiveLayoutStore.svelte.ts` (`mismatchAt` widened), `NodeOverview`, `TreeLeafRow`, `SyncPanel` (shared tooltip constant only), `+page.svelte`, and their tests (plus `layout/mismatchFacade.test.ts` for the widened `mismatchAt`);
+    - docs: `docs/user/using.md`, ADR-0004 2026-12-20 amendment, `aiwiki/{owners,seams,flows}.md`.
+    No formatter ran.
+  - [x] Running-app check: passed (user, 2026-12-20), after the font and summary-on-Save fixes below. No mockup; the reference is the [UI conventions](#ui-conventions-all-slices).
+- Implementation notes:
+  - **Evidence.** B2 (disabled while re-reading, the hint without Restore) was written with B1's code, so it has no recorded RED run. A mutation check (`disabled={false}`, hint removed) failed both NodeOverview tests, and the file was restored byte-identical.
+  - **Hint by owner.** The change-the-setup hint shows only for a channel-owned mismatch that offers `changeSetup`. Facility mismatches (S8) get their own wording.
+  - **Route test.** `effectiveNodeStore.isDirty` is already true in the S6 overview fixture (one unsaved new node), so the route test asserts unsaved state through `dirtyBreakdown.configChanges`. The Save toolbar, ChannelRow and field row are not rendered in `page.route.test.ts`; their Restore and clearing behavior is covered by the component tests.
+  - **No origin.** `PendingChangeOrigin` is facility-only, so Restore stages a draft with no origin, like a hand edit.
+  - **Running-app finding, 2026-12-20: font size.** The mismatch section used a larger font, because the overview set the 14px body size on each section and the S6 mismatch section had none. The body size (`--fluent-fontSizeBase300`) is now set once on `.node-overview`, and the per-section copies are gone.
+  - **Running-app finding, 2026-12-20: summary after Save.** After Restore and Save, the overview still listed "1 changed on the node" with a value the board no longer had. Discard already cleared the change summary (`layoutEditParticipants.capturedChanges`), but Save did not. User decision: Save and Discard both remove the change summary, and mismatches keep showing while they hold. `saveLayoutOrchestrated` now calls `nodeRereadStore.clearChangedResults()` with `capturedChangesStore.clear()` on success (`saveLayoutOrchestrator.test.ts`, RED then GREEN). FR-028a and the user docs are updated.
 
 ### S8: Facility mismatches [HITL]
 
@@ -428,6 +509,8 @@ Spec 022 has no mockups, so every UI slice and every worker brief carries this v
 - [ ] Facility Status does not change.
 
 **Architecture note** *(HITL: new owner)*: This adds `compile_saved_facility` in core as the single owner of the mapping from a facility record and its bindings to the values it produces. It does no allocation or release and detects no outside owners, so drift cannot erase the expectations (F1, F2). The ABS and Panel editors' `startEdit` moves onto it. Storing the produced values was rejected (ADR-0004 extension).
+
+**Re-cut note (after S7, 2026-12-20)**: facility Restore goes through the S7 owner, `mismatchResolutionOrchestrator.restoreMismatch`, which can pass the facility as the draft's `PendingChangeOrigin` (`{ facilityId }`) so the Pending Change is tied to the facility. Do not add a second Restore path. `NodeOverview` shows the change-the-setup hint only for channel owners: add the facility wording ("Edit facility") there. `REREAD_IN_PROGRESS_MESSAGE` (`utils/rereadEligibility.ts`) is the tooltip string to reuse.
 
 ### S9: CDI change [AFK]
 

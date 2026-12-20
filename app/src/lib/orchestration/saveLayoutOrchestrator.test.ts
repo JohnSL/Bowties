@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import type { LayoutFile, LayoutEditDelta } from '$lib/types/bowtie';
 import type { BowtieCatalog } from '$lib/api/tauri';
 import type { SaveLayoutResult, SaveWithBusWriteResult } from '$lib/api/layout';
@@ -14,7 +14,7 @@ function makeLayout(): LayoutFile {
     roleClassifications: {
       '02.01.57.00.00.01:seg:0/elem:0#1/elem:0': { role: 'Consumer' },
     },
-    connectorSelections: {},
+    nodeModeSelections: {},
   };
 }
 
@@ -46,26 +46,35 @@ function makeCatalog(): BowtieCatalog {
   };
 }
 
+type Args = SaveLayoutOrchestratedArgs;
+type SetCatalogFn = NonNullable<Args['setCatalog']>;
+type ClearMetadataFn = Args['clearMetadata'];
+type MarkCleanFn = Args['markClean'];
+type HydrateLayoutFn = Args['hydrateLayout'];
+type SetActiveContextFn = Args['setActiveContext'];
+type UpdatePartialCaptureNodesFn = Args['updatePartialCaptureNodes'];
+type GetPendingChangeCountFn = Args['getPendingChangeCount'];
+
 describe('saveLayoutOrchestrated', () => {
   let saveFile: ReturnType<typeof vi.fn<(path: string, deltas: LayoutEditDelta[]) => Promise<SaveLayoutResult>>>;
   let rebuildCatalog: ReturnType<typeof vi.fn<(layout: LayoutFile | null) => Promise<BowtieCatalog>>>;
-  let setCatalog: ReturnType<typeof vi.fn>;
-  let clearMetadata: ReturnType<typeof vi.fn>;
-  let markClean: ReturnType<typeof vi.fn>;
-  let hydrateLayout: ReturnType<typeof vi.fn>;
-  let setActiveContext: ReturnType<typeof vi.fn>;
-  let updatePartialCaptureNodes: ReturnType<typeof vi.fn>;
-  let getPendingChangeCount: ReturnType<typeof vi.fn>;
+  let setCatalog: Mock<SetCatalogFn>;
+  let clearMetadata: Mock<ClearMetadataFn>;
+  let markClean: Mock<MarkCleanFn>;
+  let hydrateLayout: Mock<HydrateLayoutFn>;
+  let setActiveContext: Mock<SetActiveContextFn>;
+  let updatePartialCaptureNodes: Mock<UpdatePartialCaptureNodesFn>;
+  let getPendingChangeCount: Mock<GetPendingChangeCountFn>;
 
   beforeEach(() => {
     saveFile = vi.fn<(path: string, deltas: LayoutEditDelta[]) => Promise<SaveLayoutResult>>(async () => makeSaveResult());
     rebuildCatalog = vi.fn<(layout: LayoutFile | null) => Promise<BowtieCatalog>>(async () => makeCatalog());
-    setCatalog = vi.fn();
-    clearMetadata = vi.fn();
-    markClean = vi.fn();
-    hydrateLayout = vi.fn();
-    setActiveContext = vi.fn();
-    updatePartialCaptureNodes = vi.fn();
+    setCatalog = vi.fn<SetCatalogFn>();
+    clearMetadata = vi.fn<ClearMetadataFn>();
+    markClean = vi.fn<MarkCleanFn>();
+    hydrateLayout = vi.fn<HydrateLayoutFn>();
+    setActiveContext = vi.fn<SetActiveContextFn>();
+    updatePartialCaptureNodes = vi.fn<UpdatePartialCaptureNodesFn>();
     getPendingChangeCount = vi.fn(() => 0);
   });
 
@@ -262,22 +271,22 @@ function makeBusWriteResult(overrides: Partial<SaveWithBusWriteResult> = {}): Sa
 
 describe('saveLayoutOrchestrated — saveWithBusWrites path', () => {
   let saveWithBusWrites: ReturnType<typeof vi.fn<(path: string, deltas: LayoutEditDelta[], ids: string[]) => Promise<SaveWithBusWriteResult>>>;
-  let setCatalog: ReturnType<typeof vi.fn>;
-  let clearMetadata: ReturnType<typeof vi.fn>;
-  let markClean: ReturnType<typeof vi.fn>;
-  let hydrateLayout: ReturnType<typeof vi.fn>;
-  let setActiveContext: ReturnType<typeof vi.fn>;
-  let updatePartialCaptureNodes: ReturnType<typeof vi.fn>;
-  let getPendingChangeCount: ReturnType<typeof vi.fn>;
+  let setCatalog: Mock<SetCatalogFn>;
+  let clearMetadata: Mock<ClearMetadataFn>;
+  let markClean: Mock<MarkCleanFn>;
+  let hydrateLayout: Mock<HydrateLayoutFn>;
+  let setActiveContext: Mock<SetActiveContextFn>;
+  let updatePartialCaptureNodes: Mock<UpdatePartialCaptureNodesFn>;
+  let getPendingChangeCount: Mock<GetPendingChangeCountFn>;
 
   beforeEach(() => {
     saveWithBusWrites = vi.fn<(path: string, deltas: LayoutEditDelta[], ids: string[]) => Promise<SaveWithBusWriteResult>>(async () => makeBusWriteResult());
-    setCatalog = vi.fn();
-    clearMetadata = vi.fn();
-    markClean = vi.fn();
-    hydrateLayout = vi.fn();
-    setActiveContext = vi.fn();
-    updatePartialCaptureNodes = vi.fn();
+    setCatalog = vi.fn<SetCatalogFn>();
+    clearMetadata = vi.fn<ClearMetadataFn>();
+    markClean = vi.fn<MarkCleanFn>();
+    hydrateLayout = vi.fn<HydrateLayoutFn>();
+    setActiveContext = vi.fn<SetActiveContextFn>();
+    updatePartialCaptureNodes = vi.fn<UpdatePartialCaptureNodesFn>();
     getPendingChangeCount = vi.fn(() => 0);
   });
 
@@ -344,15 +353,21 @@ describe('saveLayoutOrchestrated — saveWithBusWrites path', () => {
     expect(rebuildCatalog).not.toHaveBeenCalled();
   });
 
-  it('clears staged re-read changes after a successful save and keeps them when save throws', async () => {
+  it('clears staged re-read changes and the re-read change summary after a successful save, and keeps both when save throws', async () => {
     const { capturedChangesStore } = await import('$lib/stores/capturedChanges.svelte');
+    const { nodeRereadStore } = await import('$lib/stores/nodeReread.svelte');
     capturedChangesStore.recordStaged('020157000001', Array.from({ length: 2 }, () => ({ space: null, address: null })));
+    nodeRereadStore.start('020157000001', 'r1');
+    nodeRereadStore.succeed('020157000001', 'r1', { kind: 'changed', count: 2, valuesRead: 4, changes: [] }, 0);
     saveWithBusWrites.mockRejectedValueOnce(new Error('boom'));
     await expect(saveLayoutOrchestrated(busWriteArgs())).rejects.toThrow('boom');
     expect(capturedChangesStore.editCount).toBe(2);
+    expect(nodeRereadStore.get('020157000001')?.result?.kind).toBe('changed');
 
     await saveLayoutOrchestrated(busWriteArgs());
     expect(capturedChangesStore.editCount).toBe(0);
+    expect(nodeRereadStore.get('020157000001')).toBeUndefined();
+    nodeRereadStore.resetForNewLayout();
   });
 
   it('calls clearMetadata and markClean after saveWithBusWrites', async () => {
@@ -542,12 +557,12 @@ describe('saveLayoutOrchestrated — empty deltas offline path', () => {
   it('accepts empty deltas for offline save', async () => {
     const saveFile = vi.fn<(path: string, deltas: LayoutEditDelta[]) => Promise<SaveLayoutResult>>(async () => makeSaveResult());
     const rebuildCatalog = vi.fn<(layout: LayoutFile | null) => Promise<BowtieCatalog>>(async () => makeCatalog());
-    const setCatalog = vi.fn();
-    const clearMetadata = vi.fn();
-    const markClean = vi.fn();
-    const hydrateLayout = vi.fn();
-    const setActiveContext = vi.fn();
-    const updatePartialCaptureNodes = vi.fn();
+    const setCatalog = vi.fn<SetCatalogFn>();
+    const clearMetadata = vi.fn<ClearMetadataFn>();
+    const markClean = vi.fn<MarkCleanFn>();
+    const hydrateLayout = vi.fn<HydrateLayoutFn>();
+    const setActiveContext = vi.fn<SetActiveContextFn>();
+    const updatePartialCaptureNodes = vi.fn<UpdatePartialCaptureNodesFn>();
     const getPendingChangeCount = vi.fn(() => 0);
 
     await saveLayoutOrchestrated({
@@ -567,23 +582,23 @@ describe('saveLayoutOrchestrated — empty deltas offline path', () => {
 describe('saveLayoutOrchestrated — clearPersistedDrafts (S2c)', () => {
   let saveFile: ReturnType<typeof vi.fn<(path: string, deltas: LayoutEditDelta[]) => Promise<SaveLayoutResult>>>;
   let rebuildCatalog: ReturnType<typeof vi.fn<(layout: LayoutFile | null) => Promise<BowtieCatalog>>>;
-  let setCatalog: ReturnType<typeof vi.fn>;
-  let clearMetadata: ReturnType<typeof vi.fn>;
-  let markClean: ReturnType<typeof vi.fn>;
-  let hydrateLayout: ReturnType<typeof vi.fn>;
-  let setActiveContext: ReturnType<typeof vi.fn>;
-  let updatePartialCaptureNodes: ReturnType<typeof vi.fn>;
-  let getPendingChangeCount: ReturnType<typeof vi.fn>;
+  let setCatalog: Mock<SetCatalogFn>;
+  let clearMetadata: Mock<ClearMetadataFn>;
+  let markClean: Mock<MarkCleanFn>;
+  let hydrateLayout: Mock<HydrateLayoutFn>;
+  let setActiveContext: Mock<SetActiveContextFn>;
+  let updatePartialCaptureNodes: Mock<UpdatePartialCaptureNodesFn>;
+  let getPendingChangeCount: Mock<GetPendingChangeCountFn>;
 
   beforeEach(() => {
     saveFile = vi.fn<(path: string, deltas: LayoutEditDelta[]) => Promise<SaveLayoutResult>>(async () => makeSaveResult());
     rebuildCatalog = vi.fn<(layout: LayoutFile | null) => Promise<BowtieCatalog>>(async () => makeCatalog());
-    setCatalog = vi.fn();
-    clearMetadata = vi.fn();
-    markClean = vi.fn();
-    hydrateLayout = vi.fn();
-    setActiveContext = vi.fn();
-    updatePartialCaptureNodes = vi.fn();
+    setCatalog = vi.fn<SetCatalogFn>();
+    clearMetadata = vi.fn<ClearMetadataFn>();
+    markClean = vi.fn<MarkCleanFn>();
+    hydrateLayout = vi.fn<HydrateLayoutFn>();
+    setActiveContext = vi.fn<SetActiveContextFn>();
+    updatePartialCaptureNodes = vi.fn<UpdatePartialCaptureNodesFn>();
     getPendingChangeCount = vi.fn(() => 0);
   });
 
@@ -680,12 +695,12 @@ describe('saveLayoutOrchestrated — S8.11 inMemorySnapshotKeys promotion', () =
     const rebuildCatalog = vi.fn<(layout: LayoutFile | null) => Promise<BowtieCatalog>>(
       async () => makeCatalog(),
     );
-    const setCatalog = vi.fn();
-    const clearMetadata = vi.fn();
-    const markClean = vi.fn();
-    const hydrateLayout = vi.fn();
-    const setActiveContext = vi.fn();
-    const updatePartialCaptureNodes = vi.fn();
+    const setCatalog = vi.fn<SetCatalogFn>();
+    const clearMetadata = vi.fn<ClearMetadataFn>();
+    const markClean = vi.fn<MarkCleanFn>();
+    const hydrateLayout = vi.fn<HydrateLayoutFn>();
+    const setActiveContext = vi.fn<SetActiveContextFn>();
+    const updatePartialCaptureNodes = vi.fn<UpdatePartialCaptureNodesFn>();
     const getPendingChangeCount = vi.fn(() => 0);
     return {
       saveFile, rebuildCatalog, setCatalog, clearMetadata, markClean, hydrateLayout,

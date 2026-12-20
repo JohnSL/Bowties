@@ -88,9 +88,10 @@ function addMessage(msg: TrafficMessage) {
 	messages = [...messages, { ...msg, seq: nextId++ }];
 	
 	// Auto-scroll if enabled
-	if (autoScroll && scrollContainer) {
+	const container = scrollContainer;
+	if (autoScroll && container) {
 		setTimeout(() => {
-			scrollContainer.scrollTop = scrollContainer.scrollHeight;
+			container.scrollTop = container.scrollHeight;
 		}, 0);
 	}
 }

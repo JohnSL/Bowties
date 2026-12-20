@@ -7,7 +7,7 @@ const sources = import.meta.glob(
 
 const editStores = new Set([
   'bowties', 'layout', 'bowtieMetadata', 'configChanges',
-  'channels', 'facilities', 'connectorSelections', 'pendingChanges',
+  'channels', 'facilities', 'connectorSelections', 'pendingChanges', 'mismatches',
 ]);
 
 function violations(file: string, source: string): string[] {

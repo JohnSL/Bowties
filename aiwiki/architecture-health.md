@@ -43,6 +43,12 @@ Open candidates:
 
 ## Entries
 
+### svelte-check kept at zero errors (resolved, 2026-12-20)
+- **Area**: frontend type checking (`app/`, `npx svelte-check --threshold error`); `app/run-all-tests.ps1` (a convenience runner) does not run it.
+- **Risk**: vitest does not type-check, so type drift accumulates unseen. It had reached 112 errors: stale test fixtures for retired fields (`connectorSelections`, `bowtieEventId`, `counts.written`), untyped `vi.fn()` mocks, a removed type name, and the layout API types missing the backend's `mergGridConnectSerial` adapter and `xonXoff` flow control.
+- **Evidence**: cleared to 0 errors on 2026-12-20 (spec 022 branch). Most cases were type-only; none changed runtime behavior.
+- **Resolution**: `product/quality/testing-strategy.md` requires `npm run check` with 0 errors for any `app/src/**` change, and `feature-finish` step 9 runs it with the complete runner before the local squash merge. CI on `main` runs after merge only, so it is not the gate. `run-all-tests.ps1` stays a convenience runner and does not run svelte-check.
+
 ### lcc-rs per-peer inbound routing breaks under bus load (open, 2026-11-23)
 - **Area**: `lcc-rs` `PeerSessionRegistry` `demux_loop` / `route_frame` and `PeerSession` lag recovery (`handle_inbound_lag`, `on_memory_read_frame`).
 - **Observed**: on the E3b-1 bench a Signal LCC restarting after Update Complete flooded its per-peer inbox. The Lagged marker made the session resend a read before acknowledging the reply; the board answered 0x2020 (resend allowed), which reads ignore, and the read timed out.
@@ -61,6 +67,24 @@ Open candidates:
 - **Risk**: the two layering rules can diverge, so a value the UI shows differs from what backend readers (signaling facts, channel events, Spec 022 mismatches) see. Each new layer or precedence change must be made twice.
 - **Evidence**: Spec 022 `/design` (2026-12-13). Mismatches are derived in the backend, but field display uses the frontend overlay.
 - **Suggested action**: no refactor in Spec 022, which adds no layer (its captured layer contract keeps one base). If a future change touches precedence, consider making the backend effective view the single source and having the frontend render it.
+
+### Two constraint evaluators kept equal by fixtures (open, 2026-12-19, Spec 022 S6)
+- **Area**: `bowties-core` `profile::constraint_state` (owner) and `app/src/lib/utils/connectorConstraints.ts` (mirror).
+- **Risk**: a rule-combination change made on one side only. The shared fixtures (`bowties-core/tests/fixtures/constraint_state/`, run by `cargo test --test constraint_state_fixtures` and `connectorConstraints.test.ts`) catch it only when a fixture covers the case. One known quirk is pinned: replication matching takes the deepest `#N` step whose base matches the rule path, so the no-`#N` fallback applies only when no step has a matching suffix.
+- **Evidence**: ADR-0013 2026-12-19; S6 D1.
+- **Suggested action**: add a fixture with every combining-rule change. A later direction (not scheduled): ship per-leaf constraint state on the tree from the core evaluator and retire the TS copy. Weigh this against the TS evaluator's instant reaction to unsaved daughterboard selections.
+
+### Managed-field summaries load through a store demand hook (open, 2026-12-19, Spec 022 S6)
+- **Area**: `stores/mismatches.svelte.ts` `setDemandHandler` / `demandManagedFields`, `effectiveLayoutStore.managedFieldsForNode`, `mismatchRefreshOrchestrator`.
+- **Risk**: a facade getter that triggers a load is a side effect on read. The facade cannot import the orchestrator (import cycle through `facilityOrchestrator`), so the orchestrator registers a callback on the store in `start()` and clears it in `stop()`. A second registrant, or a read before `start()`, would load nothing.
+- **Evidence**: S6 batch 5 and the refactor review. The alternatives were the orchestrator watching selection or visibility owned by routes, or an observed set of demanded keys, which is the same hook written as state.
+- **Suggested action**: revisit if a second on-demand derived view appears. A shared "demanded keys" store owned by the orchestration layer could serve both.
+
+### Unread leaves get no managed-field expectation (open, 2026-12-19, Spec 022 S6)
+- **Area**: `managed_fields` builds expectation paths from `layout::flatten_tree_leaves`, which omits leaves with no value.
+- **Risk**: a managed field the node has never returned a value for is missing from the expectations and from "Managed by Bowties". It cannot be a value mismatch, but S9 (CDI change: added or removed fields) may need it.
+- **Evidence**: S6 batch 2. `layout::capture::walk_leaf_paths` (private) would give paths for unread leaves.
+- **Suggested action**: when S9 is tasked, decide whether to make `walk_leaf_paths` `pub(crate)` and index through it.
 
 ### Captured layer has a mixed contract (resolved 2026-12-13, Spec 022 S3)
 - **Area**: `bowties-core/src/layout/state.rs` (`config_tree_mut`, `captured`), `commands/cdi.rs` write-backs (~L1863, ~L2688, ~L2729), `commands/sync_panel.rs` (~L611), `commands/layout_capture.rs` save snapshot building.

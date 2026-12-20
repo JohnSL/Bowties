@@ -38,8 +38,11 @@
    * the session status in place of the model text.
    */
   export let rereadSession: NodeRereadSession | undefined = undefined;
+  /** Spec 022 / S6: managed fields on this node that do not match the board. A persistent marker, independent of the re-read flash. */
+  export let mismatchCount: number = 0;
 
   $: statusText = rereadStatusText(rereadSession);
+  $: mismatchText = rereadMismatchText(rereadSession);
   $: showProgress = rereadSession?.status === 'reading';
   $: labelParts = statusText !== null || showProgress
     ? { ...nodeParts, model: null, manufacturer: null, isUserNamed: true }
@@ -56,6 +59,13 @@
       default:
         return null;
     }
+  }
+
+  function rereadMismatchText(session: NodeRereadSession | undefined): string | null {
+    if (session?.status !== 'succeeded' || session.flashUntil === undefined) return null;
+    const result = session.result;
+    if (result?.kind !== 'changed' || !result.mismatchCount) return null;
+    return result.mismatchCount === 1 ? '1 mismatch' : `${result.mismatchCount} mismatches`;
   }
 
   const dispatch = createEventDispatcher<{
@@ -148,11 +158,22 @@
       </span>
     {:else if statusText !== null}
       <span class="reread-status reread-text">{statusText}</span>
+      {#if mismatchText !== null}
+        <span class="reread-status reread-text reread-mismatch">{mismatchText}</span>
+      {/if}
     {/if}
   </span>
 
   {#if isOffline}
     <span class="offline-indicator" title="Offline" aria-label="offline">⚠</span>
+  {/if}
+
+  {#if mismatchCount > 0}
+    <span
+      class="mismatch-marker"
+      title="Doesn't match the board ({mismatchCount})"
+      aria-label="Doesn't match the board ({mismatchCount})"
+    >⚠</span>
   {/if}
 
   {#if hasPendingEdits}
@@ -338,6 +359,17 @@
     background-color: var(--warning-color, #f59e0b);
     border: 1.5px solid #fff;
     box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.3);
+  }
+
+  .reread-mismatch {
+    color: var(--fluent-warningGlyph, #bc4b09);
+  }
+
+  .mismatch-marker {
+    flex-shrink: 0;
+    font-size: 12px;
+    line-height: 1;
+    color: var(--fluent-warningGlyph, #bc4b09);
   }
 
   .pending-edits-dot {

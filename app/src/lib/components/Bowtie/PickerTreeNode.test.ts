@@ -55,11 +55,13 @@ function group(name: string, children: any[], path: string[] = ['grp:0']): Group
     name,
     description: null,
     displayName: name, // sidestep getInstanceDisplayName; not relevant for these tests
-    address: 0,
-    space: 253,
+    instance: 1,
+    instanceLabel: name,
+    replicationOf: name,
+    replicationCount: 1,
     path,
     children,
-  } as GroupConfigNode;
+  };
 }
 
 beforeEach(() => {

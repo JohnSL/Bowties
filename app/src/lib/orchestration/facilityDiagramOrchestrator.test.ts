@@ -6,7 +6,7 @@ const previewBlockSignalsMock = vi.fn<(request: BlockSignalsPreviewRequest) => P
 const syncDraftsMock = vi.fn(async () => undefined);
 
 vi.mock('$lib/api/signaling', () => ({ previewBlockSignals: previewBlockSignalsMock }));
-vi.mock('$lib/orchestration/facilityOrchestrator', () => ({ syncDraftsForComposition: syncDraftsMock }));
+vi.mock('$lib/orchestration/facilityOrchestrator', () => ({ syncDraftsForComposition: syncDraftsMock, syncLayoutDraftsToBackend: syncDraftsMock }));
 
 const { facilityDiagramsStore: store } = await import('$lib/stores/facilityDiagrams.svelte');
 const { facilityDiagramOrchestrator: orchestrator } = await import('./facilityDiagramOrchestrator');

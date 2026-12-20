@@ -15,7 +15,7 @@
 
 import { toCanonicalNodeKey } from '$lib/utils/nodeKey';
 import { canonicalEventIdHex, parseEventIdHex } from '$lib/utils/serialize';
-import type { TreeConfigValue } from '$lib/types/nodeTree';
+import type { LeafConfigNode, TreeConfigValue } from '$lib/types/nodeTree';
 
 // ─── Canonical key ────────────────────────────────────────────────────────────
 
@@ -133,4 +133,48 @@ export function configValueToOfflineString(value: TreeConfigValue): string {
     case 'eventId':
       return value.hex;
   }
+}
+
+/**
+ * Parse a raw value (serialized string, number, or 8-byte array) into the
+ * TreeConfigValue shape the leaf's element type requires.
+ *
+ * Unlike `parseOfflineValueString`, which guesses the type from the text, this
+ * trusts the leaf's `elementType`. Returns null when the value is absent, does
+ * not parse for that type, or the type is not a scalar this supports.
+ */
+export function parseLeafValue(
+  rawValue: unknown,
+  leaf: Pick<LeafConfigNode, 'elementType'>,
+): TreeConfigValue | null {
+  if (rawValue == null) return null;
+
+  if (leaf.elementType === 'int') {
+    if (typeof rawValue === 'number') return { type: 'int', value: Math.trunc(rawValue) };
+    if (typeof rawValue === 'string' && /^-?\d+$/.test(rawValue.trim())) {
+      return { type: 'int', value: Number.parseInt(rawValue, 10) };
+    }
+  }
+
+  if (leaf.elementType === 'float') {
+    if (typeof rawValue === 'number') return { type: 'float', value: rawValue };
+    if (typeof rawValue === 'string' && /^-?\d+(?:\.\d+)?$/.test(rawValue.trim())) {
+      return { type: 'float', value: Number.parseFloat(rawValue) };
+    }
+  }
+
+  if (leaf.elementType === 'string') return { type: 'string', value: String(rawValue) };
+
+  if (leaf.elementType === 'eventId') {
+    if (Array.isArray(rawValue) && rawValue.length === 8 && rawValue.every((byte) => typeof byte === 'number')) {
+      const bytes = rawValue.map((byte) => Number(byte));
+      return { type: 'eventId', bytes, hex: canonicalEventIdHex(bytes) };
+    }
+    if (typeof rawValue === 'string') {
+      const bytes = parseEventIdHex(rawValue);
+      if (bytes) return { type: 'eventId', bytes, hex: canonicalEventIdHex(bytes) };
+    }
+  }
+
+  return null;
 }

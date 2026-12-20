@@ -98,3 +98,25 @@ issue exists, so a drifted pin could hide its own mismatch.
 
 **Consequences.** Mismatches persist across reopen and clear by themselves. They
 are refreshed from one owner. Facility Status stays structural.
+
+### 2026-12-19 amendment: how S6 delivered channel mismatches
+
+- **Derivation (core).** `bowties_core::managed_fields`:
+  - `managed_field_expectations` builds a channel's expectations from the slot projection, the effective node-mode selections and the effective channels (ADR-0013 2026-12-19).
+  - `check_expectations` / `derive_mismatches` / `derive_layout_mismatches` compare them with `effective_config_tree`.
+  - `managed_field_summary` groups them by owner.
+  - `reconcile_reread` uses `check_expectations` against the fresh tree, so a re-read change is classified as Unmanaged, ManagedCompatible or Mismatch by the same compliance rule.
+- **Reads.** IPC `get_layout_mismatches` and `get_managed_fields`. The frontend reads only through `effectiveLayoutStore.mismatchesForNode` / `mismatchesForChannel` / `mismatchAt` / `managedFieldsForNode`. `mismatchAt` is a per-field *status*: it is never an entry in `fieldChangeLayers`, and Dirty Aggregation never counts it.
+- **One refresh owner.** `mismatchRefreshOrchestrator` is the only caller of those IPCs and the only writer of `mismatchesStore`. Its two inputs:
+  - a debounced push of the complete draft set (config drafts, plus facility, channel and node-mode selection deltas) through `syncLayoutDraftsToBackend`;
+  - the backend `layout-state-changed` event (ADR-0015 2026-12-19).
+  Pushes and fetches are serialized, latest revision wins, and it is a `layoutScopedParticipants` member.
+- **Relation to the rejected option.** The draft push feeds a derived diagnostic. It is not the "backend-authoritative effective view" rejected above: the editing view stays frontend-owned, and nothing is pushed per keystroke (pushes are debounced and carry the complete set).
+- **Facility side.** `mismatchesForFacility` and the facility expectations arrive with S8.
+
+### 2026-12-20 amendment: Restore is a draft (S7)
+
+- **Owner.** `mismatchResolutionOrchestrator.restoreMismatch` is the only Restore owner. It stages `MismatchDto.restoreValue` as an ordinary config draft through `configEditor.applyEdit`, so Restore follows ADR-0012 like any other edit: Save promotes it to a Pending Change, and the existing writer writes it. Because a draft carrying the expected value takes part in the derivation, the mismatch clears after the debounced draft push, with no separate clean-up. Discard brings it back.
+- **Guard.** Restore is refused while any re-read runs (FR-004a), as Sync Panel Apply is. It runs only on a user action, never from a tree reload or config read (FR-023).
+- **Reads.** `mismatchAt` also returns the underlying `MismatchDto`, so the field chip can offer Restore. It is still a status, not a `fieldChangeLayers` entry.
+- **Tests.** `mismatchResolutionOrchestrator.test.ts` (staging, guards), `routes/page.route.test.ts` (overview Restore stages the draft and the refetched empty set clears the surfaces; disabled while re-reading), `NodeOverview.test.ts`, `TreeLeafRow.test.ts`.

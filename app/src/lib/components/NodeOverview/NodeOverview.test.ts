@@ -217,3 +217,88 @@ describe('NodeOverview re-read controls (spec 022 S2)', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(pattern as RegExp);
   });
 });
+
+describe('NodeOverview channel mismatches (Spec 022 / S6)', () => {
+  const OWNER = { kind: 'channel', channelId: 'ch-1', name: 'Yard Lamp', style: 'output' } as const;
+  const MISMATCH = {
+    nodeKey: NODE_KEY, path: 'seg:0/elem:3', space: 253, offset: '0x00000010',
+    elementPath: ['seg:0', 'elem:3'], kind: 'valueBreaksRule' as const, effectiveValue: '9',
+    rule: { kind: 'fixed' as const, value: '5' }, owner: OWNER, restoreValue: '5',
+    resolutions: ['restore' as const], explanations: ['Output lines must stay at 5'],
+  };
+  const MANAGED = { owners: [{ owner: OWNER, fields: [{ path: 'seg:0/elem:3', label: 'Port I/O.Delay' }] }] };
+
+  beforeEach(() => {
+    nodeInfoStore.set(new Map());
+    layoutNodeSnapshotsStore.clear();
+    nodeTreeStore.reset?.();
+    seedNode(liveNode());
+  });
+
+  it('lists each mismatch with its field, the node value, the expected value and the explanation', () => {
+    render(NodeOverview, { nodeId: NODE_KEY, mismatches: [MISMATCH], managedFields: MANAGED });
+
+    const section = within(screen.getByRole('region', { name: 'Doesn\'t match the board' }));
+    expect(section.getByText('Port I/O.Delay')).toBeInTheDocument();
+    expect(section.getByText('9')).toBeInTheDocument();
+    expect(section.getByText('5')).toBeInTheDocument();
+    expect(section.getByText('Output lines must stay at 5')).toBeInTheDocument();
+    expect(section.getByText('Yard Lamp')).toBeInTheDocument();
+  });
+
+  it('Restore emits the mismatch to onRestore', async () => {
+    const onRestore = vi.fn();
+    render(NodeOverview, { nodeId: NODE_KEY, mismatches: [MISMATCH], managedFields: MANAGED, onRestore });
+    await fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
+    expect(onRestore).toHaveBeenCalledWith(MISMATCH);
+  });
+
+  it('disables Restore with a tooltip while a re-read runs', async () => {
+    const onRestore = vi.fn();
+    render(NodeOverview, { nodeId: NODE_KEY, mismatches: [MISMATCH], managedFields: MANAGED, onRestore, anyReading: true });
+    const button = screen.getByRole('button', { name: 'Restore' });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute('title', 'Configuration re-read in progress');
+    await fireEvent.click(button);
+    expect(onRestore).not.toHaveBeenCalled();
+  });
+
+  it('shows only the change-the-setup hint, with no Restore, when the mismatch cannot be restored', () => {
+    const noRestore = { ...MISMATCH, restoreValue: null, resolutions: ['changeSetup' as const, 'leave' as const] };
+    render(NodeOverview, { nodeId: NODE_KEY, mismatches: [noRestore], managedFields: MANAGED });
+    expect(screen.queryByRole('button', { name: 'Restore' })).not.toBeInTheDocument();
+    expect(screen.getByText('To change the setup, select a different daughterboard for this connector.')).toBeInTheDocument();
+  });
+
+  it('shows no daughterboard hint for a facility-owned mismatch that offers change-the-setup', () => {
+    const facility = {
+      ...MISMATCH,
+      owner: { kind: 'facility' as const, facilityId: 'f1', name: 'Signal Mast' },
+      restoreValue: null,
+      resolutions: ['changeSetup' as const, 'leave' as const],
+    };
+    render(NodeOverview, { nodeId: NODE_KEY, mismatches: [facility], managedFields: MANAGED });
+    expect(screen.queryByText(/select a different daughterboard/)).not.toBeInTheDocument();
+  });
+
+  it('shows no mismatch section when there are none', () => {
+    render(NodeOverview, { nodeId: NODE_KEY, mismatches: [], managedFields: { owners: [] } });
+    expect(screen.queryByRole('region', { name: 'Doesn\'t match the board' })).not.toBeInTheDocument();
+  });
+
+  it('lists the owners that manage fields on the node with their field count', () => {
+    render(NodeOverview, { nodeId: NODE_KEY, mismatches: [], managedFields: MANAGED });
+    expect(screen.getByRole('heading', { name: 'Managed by Bowties' })).toBeInTheDocument();
+    expect(screen.getByText('Yard Lamp')).toBeInTheDocument();
+    expect(screen.getByText('Channel')).toBeInTheDocument();
+    expect(screen.getByText('1 field')).toBeInTheDocument();
+  });
+
+  it('says nothing is managed once loaded and empty, and shows nothing while loading', () => {
+    const { unmount } = render(NodeOverview, { nodeId: NODE_KEY, managedFields: { owners: [] } });
+    expect(screen.getByText('Nothing on this node is managed by Bowties')).toBeInTheDocument();
+    unmount();
+    render(NodeOverview, { nodeId: NODE_KEY });
+    expect(screen.queryByRole('heading', { name: 'Managed by Bowties' })).not.toBeInTheDocument();
+  });
+});

@@ -2,7 +2,7 @@
  * Tests for the startup orchestrator (Spec 013 / S6).
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest';
 import type { KnownLayoutEntry } from '$lib/api/startup';
 import type { OpenLayoutResult } from '$lib/api/layout';
 import {
@@ -12,6 +12,10 @@ import {
   removeKnownLayout,
   deriveLayoutNameFromPath,
 } from './startupOrchestrator';
+import type { LayoutLifecycleApi, StartupApi } from './startupOrchestrator';
+
+type AddKnownLayoutFn = StartupApi['addKnownLayout'];
+type OnOpenedFn = (result: OpenLayoutResult) => Promise<void> | void;
 
 function makeEntry(over: Partial<KnownLayoutEntry> = {}): KnownLayoutEntry {
   return {
@@ -30,8 +34,8 @@ function makeOpenResult(over: Partial<OpenLayoutResult> = {}): OpenLayoutResult 
       schemaVersion: '1.0',
       bowties: {},
       roleClassifications: {},
-      connectorSelections: {},
-    } as OpenLayoutResult['layout'],
+      nodeModeSelections: {},
+    },
     offlineMode: true,
     nodeCount: 0,
     pendingChangeCount: 0,
@@ -82,7 +86,7 @@ describe('openLayoutFromRegistry', () => {
     const store = makeStore();
     const updated = [makeEntry({ name: 'Renamed' })];
     const openLayout = vi.fn(async () => makeOpenResult());
-    const addKnownLayout = vi.fn(async () => updated);
+    const addKnownLayout = vi.fn(async (_entry: KnownLayoutEntry) => updated);
     const onOpened = vi.fn(async () => {});
 
     const result = await openLayoutFromRegistry({
@@ -107,7 +111,7 @@ describe('openLayoutFromRegistry', () => {
 
   it('derives the name from the path when no name is provided', async () => {
     const store = makeStore();
-    const addKnownLayout = vi.fn(async () => []);
+    const addKnownLayout = vi.fn(async (_entry: KnownLayoutEntry) => []);
     await openLayoutFromRegistry({
       path: 'D:/Layouts/freight-yard',
       openLayout: async () => makeOpenResult(),
@@ -155,21 +159,21 @@ describe('openLayoutFromRegistry', () => {
 
 describe('createNewLayout', () => {
   let store: ReturnType<typeof makeStore>;
-  let closeLayout: ReturnType<typeof vi.fn>;
-  let createNewLayoutCapture: ReturnType<typeof vi.fn>;
-  let saveLayoutDirectory: ReturnType<typeof vi.fn>;
-  let openLayout: ReturnType<typeof vi.fn>;
-  let addKnownLayout: ReturnType<typeof vi.fn>;
-  let onOpened: ReturnType<typeof vi.fn>;
+  let closeLayout: Mock<LayoutLifecycleApi['closeLayout']>;
+  let createNewLayoutCapture: Mock<LayoutLifecycleApi['createNewLayoutCapture']>;
+  let saveLayoutDirectory: Mock<LayoutLifecycleApi['saveLayoutDirectory']>;
+  let openLayout: Mock<LayoutLifecycleApi['openLayout']>;
+  let addKnownLayout: Mock<AddKnownLayoutFn>;
+  let onOpened: Mock<OnOpenedFn>;
 
   beforeEach(() => {
     store = makeStore();
-    closeLayout = vi.fn(async () => {});
-    createNewLayoutCapture = vi.fn(async () => ({ layoutId: 'l-1', createdAt: 'x' }));
-    saveLayoutDirectory = vi.fn(async () => ({}));
-    openLayout = vi.fn(async () => makeOpenResult());
-    addKnownLayout = vi.fn(async () => []);
-    onOpened = vi.fn(async () => {});
+    closeLayout = vi.fn<LayoutLifecycleApi['closeLayout']>(async () => {});
+    createNewLayoutCapture = vi.fn<LayoutLifecycleApi['createNewLayoutCapture']>(async () => ({ layoutId: 'l-1', createdAt: 'x' }));
+    saveLayoutDirectory = vi.fn<LayoutLifecycleApi['saveLayoutDirectory']>(async () => ({}));
+    openLayout = vi.fn<LayoutLifecycleApi['openLayout']>(async () => makeOpenResult());
+    addKnownLayout = vi.fn<AddKnownLayoutFn>(async () => []);
+    onOpened = vi.fn<OnOpenedFn>(async () => {});
   });
 
   it('runs closeLayout → createNewLayoutCapture → saveLayoutDirectory → openLayout → addKnownLayout in order', async () => {

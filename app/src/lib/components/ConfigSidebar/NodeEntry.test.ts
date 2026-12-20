@@ -158,3 +158,43 @@ describe('NodeEntry.svelte – re-read status line (spec 022 S2)', () => {
     expect(screen.getByText('Read failed')).toBeInTheDocument();
   });
 });
+
+describe('NodeEntry.svelte – channel mismatches (Spec 022 / S6)', () => {
+  const baseProps = {
+    nodeId: '05.01.01.01.03.00',
+    nodeName: 'Test Node',
+    nodeParts: { name: 'Test Node', model: 'Node-8', manufacturer: 'ACME', isUserNamed: true },
+  };
+  const changed = (extra: object) => ({
+    status: 'succeeded' as const, percentage: 100, readId: 'r1', flashUntil: 9,
+    result: { kind: 'changed' as const, count: 2, valuesRead: 4, changes: [], ...extra },
+  });
+
+  it('shows a persistent marker with the count while the node has mismatches', () => {
+    render(NodeEntry, { props: { ...baseProps, mismatchCount: 2 } });
+    const marker = screen.getByTitle("Doesn't match the board (2)");
+    expect(marker).toBeInTheDocument();
+    expect(marker.className).not.toMatch(/pending-edits/);
+  });
+
+  it('shows no marker when there are no mismatches', () => {
+    render(NodeEntry, { props: { ...baseProps, mismatchCount: 0 } });
+    expect(screen.queryByTitle(/match the board/i)).not.toBeInTheDocument();
+  });
+
+  it('keeps the marker when the re-read flash is gone', () => {
+    render(NodeEntry, { props: { ...baseProps, mismatchCount: 1, rereadSession: { ...changed({}), flashUntil: undefined } } });
+    expect(screen.getByTitle(/match the board/i)).toBeInTheDocument();
+  });
+
+  it('adds the mismatch count to the brief re-read result line', () => {
+    render(NodeEntry, { props: { ...baseProps, rereadSession: changed({ mismatchCount: 1 }) } });
+    expect(screen.getByText('2 changed')).toBeInTheDocument();
+    expect(screen.getByText('1 mismatch')).toBeInTheDocument();
+  });
+
+  it('pluralises the mismatch count on the result line', () => {
+    render(NodeEntry, { props: { ...baseProps, rereadSession: changed({ mismatchCount: 2 }) } });
+    expect(screen.getByText('2 mismatches')).toBeInTheDocument();
+  });
+});
