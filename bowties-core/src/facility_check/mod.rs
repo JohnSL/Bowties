@@ -14,7 +14,7 @@
 //! A Panel facility compiles in [`panel`]: see [`saved_panel_input`] for its mapping.
 
 mod panel;
-pub use panel::{lamp_selection, panel_pin_clashes, saved_panel_input, PinClash, PinClashOwner, SavedPanelEntry, SavedPanelLamp};
+pub use panel::{lamp_selection, panel_pin_clashes, saved_panel_input, PinClash, SavedPanelEntry, SavedPanelLamp};
 
 use std::borrow::Cow;
 use std::collections::HashMap;

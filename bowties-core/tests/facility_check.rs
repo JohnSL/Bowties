@@ -548,7 +548,7 @@ fn panel_layout_with(channels: Vec<InformationChannel>, record: PanelRecord, boa
 
 /// The proposal compiler over the equivalent input: saved rows kept, the board free of owners.
 fn free_outputs() -> Vec<SignalOutput> {
-    (1..=16).map(|ordinal| SignalOutput { ordinal, label: format!("#{ordinal}"), owner: None, facility: None, contested_by: Vec::new() }).collect()
+    (1..=16).map(|ordinal| SignalOutput { ordinal, label: format!("#{ordinal}"), owner: None, facility: None, contested_by: Vec::new(), pin_claimants: Vec::new() }).collect()
 }
 
 fn panel_proposal(pins: [u32; 2]) -> bowties_core::panel::compiler::PanelCompilation {
@@ -1067,7 +1067,8 @@ fn a_drifted_panel_pin_is_an_unmanaged_change() {
 
 // ---- Pin-clash warning (spec 022 S8, B6) ----
 
-use bowties_core::facility_check::{panel_pin_clashes, PinClash, PinClashOwner};
+use bowties_core::facility_check::{panel_pin_clashes, PinClash};
+use bowties_core::signaling::PinClaimant;
 
 fn mast_on_pin(tree: &mut NodeConfigTree, mast: u32, pin: i64) {
     set_int(tree, &format!("Rule to Aspect/Mast[{mast}]/Mast Processing"), 1);
@@ -1089,13 +1090,13 @@ fn a_panel_lamp_pin_that_a_mast_also_drives_is_a_clash_naming_the_mast() {
             entry_id: "e1".into(),
             node_key: BOARD.into(),
             pin: 9,
-            owner: PinClashOwner::Elsewhere { owner: SignalOutputOwner::Mast(1), facility: None },
+            claimant: PinClaimant::Mast { mast: 1, facility: None, part_id: None, lamp: None },
         }]
     );
 }
 
-fn clash_owners(layout: &LayoutState) -> Vec<(String, String, PinClashOwner)> {
-    panel_pin_clashes(layout).into_iter().map(|c| (c.facility_id, c.entry_id, c.owner)).collect()
+fn clash_owners(layout: &LayoutState) -> Vec<(String, String, PinClaimant)> {
+    panel_pin_clashes(layout).into_iter().map(|c| (c.facility_id, c.entry_id, c.claimant)).collect()
 }
 
 #[test]
@@ -1104,7 +1105,7 @@ fn an_outside_direct_lamp_row_on_a_panel_lamps_pin_is_a_clash_naming_the_row() {
     set_int(&mut board, "Direct Lamp Control/Lamp[1]/Lamp Selection", 9);
     let layout = panel_layout_with(panel_channels(), panel_record(), board);
 
-    assert_eq!(clash_owners(&layout), vec![(PANEL.into(), "e1".into(), PinClashOwner::OutsideRow { row: 1 })]);
+    assert_eq!(clash_owners(&layout), vec![(PANEL.into(), "e1".into(), PinClaimant::DirectLamp { row: 1, facility: None, part_id: None, description: None })]);
 }
 
 #[test]
@@ -1116,8 +1117,8 @@ fn two_entries_of_one_panel_on_one_pin_each_clash_with_the_other() {
     assert_eq!(
         clash_owners(&layout),
         vec![
-            (PANEL.into(), "e1".into(), PinClashOwner::SamePanel { row: 7 }),
-            (PANEL.into(), "e2".into(), PinClashOwner::SamePanel { row: 5 }),
+            (PANEL.into(), "e1".into(), PinClaimant::DirectLamp { row: 7, facility: Some(OutputFacility { facility_id: PANEL.into(), name: "Yard Panel".into() }), part_id: Some("e2".into()), description: None }),
+            (PANEL.into(), "e2".into(), PinClaimant::DirectLamp { row: 5, facility: Some(OutputFacility { facility_id: PANEL.into(), name: "Yard Panel".into() }), part_id: Some("e1".into()), description: None }),
         ]
     );
 }
@@ -1143,9 +1144,11 @@ fn another_panels_lamp_on_the_pin_is_a_clash_naming_that_facility() {
         vec![(
             PANEL.into(),
             "e1".into(),
-            PinClashOwner::Elsewhere {
-                owner: SignalOutputOwner::DirectLamp(1),
+            PinClaimant::DirectLamp {
+                row: 1,
                 facility: Some(OutputFacility { facility_id: "pnl-2".into(), name: "Depot Panel".into() }),
+                part_id: None,
+                description: None,
             },
         )]
     );
@@ -1166,7 +1169,7 @@ fn a_clash_made_only_by_a_draft_is_found_from_the_effective_tree() {
         value: ConfigValue::Int { value: 9 },
     }]);
 
-    assert_eq!(clash_owners(&layout), vec![(PANEL.into(), "e1".into(), PinClashOwner::OutsideRow { row: 1 })]);
+    assert_eq!(clash_owners(&layout), vec![(PANEL.into(), "e1".into(), PinClaimant::DirectLamp { row: 1, facility: None, part_id: None, description: None })]);
 }
 
 #[test]

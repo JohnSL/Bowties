@@ -25,7 +25,7 @@ describe('mismatchesStore', () => {
     const check: LayoutCheckDto = {
       mismatches: [m('A')],
       unchecked: [{ facilityId: 'f1', name: 'F', nodeKeys: ['A'], reason: 'signalWiringMissing', detail: 'd' }],
-      pinClashes: [{ facilityId: 'f1', entryId: 'e1', nodeKey: 'A', pin: 3, owner: { kind: 'samePanel', row: 2 } }],
+      pinClashes: [{ facilityId: 'f1', entryId: 'e1', nodeKey: 'A', pin: 3, claimant: { kind: 'directLamp', row: 2 } }],
     };
     expect(mismatchesStore.replace(check, 7)).toBe(true);
     expect(mismatchesStore.list).toHaveLength(1);

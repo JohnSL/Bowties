@@ -82,13 +82,13 @@ describe('PanelEditor shell', () => {
   });
 
   it('shows the facility\'s warnings only when editing a saved panel', async () => {
-    const clash = { facilityId: 'p-1', entryId: 'e1', nodeKey: '050101010101', pin: 8, owner: { kind: 'samePanel' as const, row: 2 } };
+    const clash = { facilityId: 'p-1', entryId: 'e1', nodeKey: '050101010101', pin: 8, claimant: { kind: 'directLamp' as const, row: 2, facility: { facilityId: 'p-1', name: 'Mine' } } };
     mismatchesStore.replace({ mismatches: [], unchecked: [], pinClashes: [clash] }, 1);
     panelEditorActions.startPanelEditor('Fascia');
     render(PanelEditor, { props: { view: panelEditorStore, actions: panelEditorActions, detectedBlocks: DETECTED } });
     expect(screen.queryByText(/is also used by/)).not.toBeInTheDocument();
     panelEditorStore.startEdit({ facilityId: 'p-1', name: 'Fascia', litWhen: 'occupied', entries: [] });
-    expect(await screen.findByText('Pin #8 is also used by another lamp on this panel')).toBeInTheDocument();
+    expect(await screen.findByText('Pin #8 is also used by Mine')).toBeInTheDocument();
     mismatchesStore.reset();
   });
   it('Cancel discards the editor and creates nothing', async () => {

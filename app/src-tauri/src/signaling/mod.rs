@@ -149,7 +149,9 @@ pub(crate) fn proposal_facts_from_layout(
     let claimed = claimed_slots_from_facilities(layout.effective_facilities(), layout.effective_channels(), None);
     let overlay = overlay_releases(effective_trees(layout), release, &claimed);
     let mut hardware = signal_hardware_facts(&overlay.trees, profiles);
-    attribute_output_facilities(&mut hardware.hosts, layout.effective_facilities(), layout.effective_channels());
+    attribute_output_facilities(&mut hardware.hosts, layout.effective_facilities(), layout.effective_channels(), |key| {
+        overlay.trees.get(key)
+    });
     let outside_owners = outside_mast_owners(&overlay.trees, &hardware.hosts, &claimed);
     ProposalFacts {
         release_edits: overlay.edits,
@@ -631,6 +633,15 @@ pub(crate) mod tests {
             Some(bowties_core::signaling::SignalOutputOwner::Mast(1)),
             "current active mast appearances must make their physical output unavailable",
         );
+        assert!(
+            matches!(
+                guided.output_hosts[0].outputs[1].pin_claimants.as_slice(),
+                [bowties_core::signaling::PinClaimant::Mast { mast: 1, facility: None, .. }]
+            ),
+            "the pin map reads the owner as a structured claimant, not the Mast N string",
+        );
+        let pin = bowties_core::signaling::PinFact::from(&guided.output_hosts[0].outputs[1]);
+        assert_eq!(serde_json::to_value(&pin).unwrap()["claimants"][0]["kind"], "mast");
         assert_eq!(
             guided.signals[0].display.as_ref().unwrap().appearances[1].indication,
             SignalIndication::Approach,

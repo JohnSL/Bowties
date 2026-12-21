@@ -93,13 +93,26 @@ export interface SignalOutputHost {
   outputs: Array<{
     ordinal: number;
     label: string;
+    /** The board's owner text ("Mast 2", "Direct lamp 1"); the key of a `ReleaseRequest`, never parsed for naming. */
     owner: string | null;
-    /** The Bowties facility that owns this pin's mast; absent when configured outside Bowties. */
-    facility?: { facilityId: string; name: string };
-    /** The other owners selecting this pin when more than one does (a pin clash); `owner`/`facility` stay the first claimant. */
-    contestedBy?: Array<{ owner: string; facility?: { facilityId: string; name: string } }>;
+    /** Everyone who selects this pin: first is the owner, the rest are other users; missing or empty = free. */
+    claimants?: PinClaimant[];
   }>;
 }
+
+/** The Bowties facility a pin claim belongs to. */
+export interface PinClaimantFacility {
+  facilityId: string;
+  name: string;
+}
+
+/**
+ * One user of a board pin, as the core describes it (tagged by `kind`; absent fields are omitted).
+ * `partId` is the facility part (ABS signalId, Panel entryId) the claim belongs to.
+ */
+export type PinClaimant =
+  | { kind: 'mast'; mast: number; facility?: PinClaimantFacility; partId?: string; lamp?: 'red' | 'green' }
+  | { kind: 'directLamp'; row: number; facility?: PinClaimantFacility; partId?: string; description?: string };
 
 export type NextSignal =
   | { kind: 'notUsed' }

@@ -14,12 +14,12 @@ use bowties_core::node_tree::{ConfigNode, NodeConfigTree};
 use bowties_core::layout::state::LayoutState;
 use bowties_core::signaling::compiler::FieldRole;
 use bowties_core::node_key::NodeKey;
-use bowties_core::facility_check::{CannotCheckReason, PinClashOwner};
+use bowties_core::facility_check::CannotCheckReason;
 use bowties_core::managed_fields::{
     check_expectations, derive_layout_mismatches, hidden_leaf_paths, layout_expectations, managed_field_summary,
     ExpectationOwner, ExpectationRule, LayoutCheck, Mismatch, MismatchKind, Resolution,
 };
-use bowties_core::signaling::SignalOutputOwner;
+use bowties_core::signaling::PinClaimant;
 use bowties_core::node_tree::ConnectorScalarValue;
 use bowties_core::reread::{reconcile_reread, ChangeGroup, RereadOutcome};
 use lcc_rs::cdi::Cdi;
@@ -278,40 +278,6 @@ pub struct UncheckedFacilityDto {
     pub detail: String,
 }
 
-/// Who else holds a panel lamp's pin (contract `PinClashOwnerDto`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
-pub enum PinClashOwnerDto {
-    Mast {
-        mast: u32,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        facility_id: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        facility_name: Option<String>,
-    },
-    SamePanel { row: u32 },
-    OutsideRow { row: u32 },
-    Facility { facility_id: String, facility_name: String },
-}
-
-impl From<&PinClashOwner> for PinClashOwnerDto {
-    fn from(owner: &PinClashOwner) -> Self {
-        match owner {
-            PinClashOwner::SamePanel { row } => PinClashOwnerDto::SamePanel { row: *row },
-            PinClashOwner::OutsideRow { row } => PinClashOwnerDto::OutsideRow { row: *row },
-            PinClashOwner::Elsewhere { owner: SignalOutputOwner::Mast(n), facility } => PinClashOwnerDto::Mast {
-                mast: *n,
-                facility_id: facility.as_ref().map(|f| f.facility_id.clone()),
-                facility_name: facility.as_ref().map(|f| f.name.clone()),
-            },
-            PinClashOwner::Elsewhere { owner: SignalOutputOwner::DirectLamp(row), facility } => match facility {
-                Some(f) => PinClashOwnerDto::Facility { facility_id: f.facility_id.clone(), facility_name: f.name.clone() },
-                None => PinClashOwnerDto::OutsideRow { row: *row },
-            },
-        }
-    }
-}
-
 /// A panel lamp whose pin another owner also selects (contract `PinClashDto`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -320,7 +286,7 @@ pub struct PinClashDto {
     pub entry_id: String,
     pub node_key: String,
     pub pin: u32,
-    pub owner: PinClashOwnerDto,
+    pub claimant: PinClaimant,
 }
 
 /// Result of `get_layout_mismatches` (contract `LayoutCheckDto`).
@@ -365,7 +331,7 @@ pub fn layout_check_dto_from(check: &LayoutCheck, ls: &LayoutState) -> LayoutChe
                 entry_id: c.entry_id.clone(),
                 node_key: c.node_key.clone(),
                 pin: c.pin,
-                owner: PinClashOwnerDto::from(&c.owner),
+                claimant: c.claimant.clone(),
             })
             .collect(),
     }
@@ -1125,13 +1091,13 @@ mod tests {
 
     #[test]
     fn check_maps_facility_mismatches_unchecked_facilities_and_pin_clashes() {
-        use bowties_core::facility_check::{CannotCheckReason, PinClash, PinClashOwner};
+        use bowties_core::facility_check::{CannotCheckReason, PinClash};
         use bowties_core::managed_fields::{LayoutCheck, UncheckedFacility};
-        use bowties_core::signaling::{OutputFacility, SignalOutputOwner};
+        use bowties_core::signaling::{compiler::SignalLamp, OutputFacility, PinClaimant};
         let (dir, ls) = saved_layout("bowties_s8b7a_check");
         let mut drifted = bad_mode_mismatch();
         drifted.expectation.owner = ExpectationOwner::Facility { facility_id: "f1".into(), name: "Main Line".into() };
-        let clash = |owner| PinClash { facility_id: "p1".into(), entry_id: "e1".into(), node_key: NODE.into(), pin: 4, owner };
+        let clash = |claimant| PinClash { facility_id: "p1".into(), entry_id: "e1".into(), node_key: NODE.into(), pin: 4, claimant };
         let check = LayoutCheck {
             mismatches: vec![drifted],
             unchecked: vec![UncheckedFacility {
@@ -1142,17 +1108,20 @@ mod tests {
                 detail: "no wiring".into(),
             }],
             pin_clashes: vec![
-                clash(PinClashOwner::Elsewhere {
-                    owner: SignalOutputOwner::Mast(2),
+                clash(PinClaimant::Mast {
+                    mast: 2,
                     facility: Some(OutputFacility { facility_id: "f1".into(), name: "Main Line".into() }),
+                    part_id: Some("sig-1".into()),
+                    lamp: Some(SignalLamp::Red),
                 }),
-                clash(PinClashOwner::Elsewhere { owner: SignalOutputOwner::Mast(3), facility: None }),
-                clash(PinClashOwner::Elsewhere {
-                    owner: SignalOutputOwner::DirectLamp(5),
+                clash(PinClaimant::Mast { mast: 3, facility: None, part_id: None, lamp: None }),
+                clash(PinClaimant::DirectLamp {
+                    row: 5,
                     facility: Some(OutputFacility { facility_id: "f3".into(), name: "Other".into() }),
+                    part_id: Some("e9".into()),
+                    description: None,
                 }),
-                clash(PinClashOwner::SamePanel { row: 1 }),
-                clash(PinClashOwner::OutsideRow { row: 7 }),
+                clash(PinClaimant::DirectLamp { row: 7, facility: None, part_id: None, description: Some("Depot".into()) }),
             ],
         };
 
@@ -1164,20 +1133,24 @@ mod tests {
             v["unchecked"],
             serde_json::json!([{ "facilityId": "f2", "name": "Yard", "nodeKeys": [NODE], "reason": "signalWiringMissing", "detail": "no wiring" }])
         );
-        let owners: Vec<_> = v["pinClashes"].as_array().unwrap().iter().map(|c| c["owner"].clone()).collect();
+        let claimants: Vec<_> = v["pinClashes"].as_array().unwrap().iter().map(|c| c["claimant"].clone()).collect();
         assert_eq!(
-            owners,
+            claimants,
             vec![
-                serde_json::json!({ "kind": "mast", "mast": 2, "facilityId": "f1", "facilityName": "Main Line" }),
+                serde_json::json!({
+                    "kind": "mast", "mast": 2, "facility": { "facilityId": "f1", "name": "Main Line" },
+                    "partId": "sig-1", "lamp": "red"
+                }),
                 serde_json::json!({ "kind": "mast", "mast": 3 }),
-                serde_json::json!({ "kind": "facility", "facilityId": "f3", "facilityName": "Other" }),
-                serde_json::json!({ "kind": "samePanel", "row": 1 }),
-                serde_json::json!({ "kind": "outsideRow", "row": 7 }),
+                serde_json::json!({
+                    "kind": "directLamp", "row": 5, "facility": { "facilityId": "f3", "name": "Other" }, "partId": "e9"
+                }),
+                serde_json::json!({ "kind": "directLamp", "row": 7, "description": "Depot" }),
             ]
         );
         assert_eq!(
             v["pinClashes"][0],
-            serde_json::json!({ "facilityId": "p1", "entryId": "e1", "nodeKey": NODE, "pin": 4, "owner": owners[0] })
+            serde_json::json!({ "facilityId": "p1", "entryId": "e1", "nodeKey": NODE, "pin": 4, "claimant": claimants[0] })
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

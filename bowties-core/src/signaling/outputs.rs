@@ -9,10 +9,12 @@
 //! output capacity.
 
 
-use super::{OutputClaim, OutputFacility, SignalHardwareHost, SignalOutput, SignalOutputOwner};
-use crate::layout::channels::ChannelsDocument;
+use super::compiler::SignalLamp;
+use super::slots::LeafPathIndex;
+use super::{OutputClaim, OutputFacility, PinClaimant, SignalHardwareHost, SignalOutput, SignalOutputOwner};
+use crate::layout::channels::{ChannelBinding, ChannelsDocument};
 use crate::layout::facilities::{FacilitiesDocument, Facility};
-use crate::panel::panel_lamp_rows;
+use crate::panel::{panel_lamp_rows, panel_saved_rows};
 use crate::node_key::NodeKey;
 use crate::node_tree::{
     replication_instances, ConfigNode, ConfigValue, NodeConfigTree,
@@ -65,6 +67,7 @@ impl OutputClaimants {
                     owner: owners.next(),
                     facility: None,
                     contested_by: owners.map(|owner| OutputClaim { owner, facility: None }).collect(),
+                    pin_claimants: Vec::new(),
                 }
             })
             .collect()
@@ -156,17 +159,21 @@ pub fn signal_outputs_from_configuration(tree: &NodeConfigTree) -> Result<Vec<Si
     Ok(claimants.outputs())
 }
 
-/// Name the Bowties facility behind each claimed output: the facility with
+/// Name the Bowties facility behind each claimed output (the facility with
 /// a signal whose resources hold the output's owning mast, or the panel whose
-/// lamp channel is bound to the output's owning Direct Lamp row. Node keys
-/// are compared canonically. Unclaimed owners stay `None`.
-pub fn attribute_output_facilities(
+/// lamp channel is bound to the output's owning Direct Lamp row) and project
+/// every claim to its [`PinClaimant`]. Node keys are compared canonically.
+/// `tree_of` supplies a board's effective tree for outside Lamp Descriptions.
+/// Unclaimed owners stay `None`.
+pub fn attribute_output_facilities<'t>(
     hosts: &mut [SignalHardwareHost],
     facilities: &FacilitiesDocument,
     channels: &ChannelsDocument,
+    tree_of: impl Fn(&NodeKey) -> Option<&'t NodeConfigTree>,
 ) {
     for host in hosts {
         let Ok(host_key) = NodeKey::parse(&host.node_key) else { continue };
+        let tree = tree_of(&host_key);
         for output in &mut host.outputs {
             let attribute = |owner| {
                 owning_facility(owner, &host_key, facilities, channels).map(|facility| OutputFacility {
@@ -178,8 +185,67 @@ pub fn attribute_output_facilities(
             for claim in &mut output.contested_by {
                 claim.facility = attribute(claim.owner);
             }
+            output.pin_claimants = output
+                .claimants()
+                .into_iter()
+                .map(|claim| pin_claimant(claim.owner, claim.facility, output.ordinal, &host_key, facilities, channels, tree))
+                .collect();
         }
     }
+}
+
+/// Project one claim on pin `pin` of board `node_key` to its [`PinClaimant`]:
+/// a mast carries its facility's signal and which lamp the pin is; a Direct
+/// Lamp row carries its panel entry, or its Lamp Description when outside Bowties.
+pub fn pin_claimant(
+    owner: SignalOutputOwner,
+    facility: Option<OutputFacility>,
+    pin: u32,
+    node_key: &NodeKey,
+    facilities: &FacilitiesDocument,
+    channels: &ChannelsDocument,
+    tree: Option<&NodeConfigTree>,
+) -> PinClaimant {
+    let same_node = |key: &str| NodeKey::parse(key).is_ok_and(|key| &key == node_key);
+    match owner {
+        SignalOutputOwner::Mast(mast) => {
+            let signal = owning_facility(owner, node_key, facilities, channels)
+                .and_then(|f| f.block_signals.as_ref())
+                .and_then(|record| {
+                    record.signals.iter().find(|s| s.resources.mast == mast && same_node(&s.resources.node_key))
+                });
+            let lamp = signal
+                .and_then(|signal| channels.channels.iter().find(|c| c.id == signal.channel_id))
+                .and_then(|channel| match &channel.binding {
+                    ChannelBinding::SignalLccRgOutputs { red_output, .. } if *red_output == pin => Some(SignalLamp::Red),
+                    ChannelBinding::SignalLccRgOutputs { green_output, .. } if *green_output == pin => {
+                        Some(SignalLamp::Green)
+                    }
+                    _ => None,
+                });
+            PinClaimant::Mast { mast, facility, part_id: signal.map(|s| s.signal_id.clone()), lamp }
+        }
+        SignalOutputOwner::DirectLamp(row) => {
+            let part_id = owning_facility(owner, node_key, facilities, channels).and_then(|f| {
+                panel_saved_rows(f, channels)
+                    .into_iter()
+                    .find(|a| a.row == row && same_node(&a.node_key))
+                    .map(|a| a.entry_id)
+            });
+            let description = facility.is_none().then(|| outside_lamp_description(tree?, row)).flatten();
+            PinClaimant::DirectLamp { row, facility, part_id, description }
+        }
+    }
+}
+
+/// The Lamp Description of Direct Lamp row `row`, when set.
+fn outside_lamp_description(tree: &NodeConfigTree, row: u32) -> Option<String> {
+    LeafPathIndex::new(tree)
+        .leaf(&format!("Direct Lamp Control/Lamp[{row}]/Lamp Description"))
+        .and_then(|leaf| match &leaf.value {
+            Some(ConfigValue::String { value }) if !value.trim().is_empty() => Some(value.clone()),
+            _ => None,
+        })
 }
 
 /// The Bowties facility that holds `owner` on the board `node_key`: the one
@@ -378,7 +444,7 @@ mod tests {
                 },
             },
         ]);
-        attribute_output_facilities(&mut hosts, &doc, &channels);
+        attribute_output_facilities(&mut hosts, &doc, &channels, |_| None);
         let facility = |ordinal: usize| hosts[0].outputs[ordinal - 1].facility.clone();
         assert_eq!(
             facility(3),
@@ -413,7 +479,7 @@ mod tests {
             evidence_detail: None,
             outputs: claimants.outputs(),
         }];
-        attribute_output_facilities(&mut hosts, &mast_facility_doc("050101010700", 1), &ChannelsDocument::default());
+        attribute_output_facilities(&mut hosts, &mast_facility_doc("050101010700", 1), &ChannelsDocument::default(), |_| None);
         let pin = &hosts[0].outputs[2];
         assert_eq!(pin.facility, None, "outside Direct lamp 1 has no facility");
         assert_eq!(
@@ -423,6 +489,159 @@ mod tests {
                 facility: Some(OutputFacility { facility_id: "fac-1".into(), name: "East Siding".into() }),
             }]
         );
+    }
+
+    fn set_string(tree: &mut NodeConfigTree, path: &str, text: &str) {
+        fn walk(nodes: &mut [ConfigNode], space: u8, address: u32, text: &str) {
+            for node in nodes {
+                match node {
+                    ConfigNode::Leaf(l) if l.space == space && l.address == address => {
+                        l.value = Some(ConfigValue::String { value: text.to_string() });
+                    }
+                    ConfigNode::Leaf(_) => {}
+                    ConfigNode::Group(g) => walk(&mut g.children, space, address, text),
+                }
+            }
+        }
+        let at = LeafPathIndex::new(tree).leaf(path).map(|l| (l.space, l.address)).expect(path);
+        for seg in &mut tree.segments {
+            walk(&mut seg.children, at.0, at.1, text);
+        }
+    }
+
+    /// The claimants of every pin, after facilities are attributed.
+    fn attributed_pins(
+        tree: &NodeConfigTree,
+        doc: &FacilitiesDocument,
+        channels: &ChannelsDocument,
+    ) -> Vec<SignalOutput> {
+        let mut hosts = vec![crate::signaling::SignalHardwareHost {
+            node_key: "05.01.01.01.07.00".to_string(),
+            node_name: "host".into(),
+            style: crate::signaling::SignalStyle {
+                style_id: "s".into(),
+                binding_kind: "signalLccRgOutputs".into(),
+                appearances: crate::signaling::SignalAppearanceSet { stop: vec![], approach: vec![], clear: vec![] },
+            },
+            evidence: crate::signaling::SignalHardwareEvidence::Complete,
+            evidence_detail: None,
+            outputs: output_claimants(tree).outputs(),
+        }];
+        let key = NodeKey::parse("050101010700").unwrap();
+        attribute_output_facilities(&mut hosts, doc, channels, |k| (*k == key).then_some(tree));
+        hosts.remove(0).outputs
+    }
+
+    fn signal_channels() -> ChannelsDocument {
+        use crate::layout::channels::{ChannelBinding, ChannelOwnership, ChannelRole, InformationChannel};
+        ChannelsDocument::new(vec![
+            InformationChannel {
+                id: "ch".into(),
+                name: "Signal".into(),
+                role: ChannelRole::SignalIndication,
+                style: "s".into(),
+                ownership: ChannelOwnership::UserOwned,
+                binding: ChannelBinding::SignalLccRgOutputs {
+                    node_key: "05.01.01.01.07.00".into(),
+                    green_output: 1,
+                    red_output: 3,
+                },
+            },
+            InformationChannel {
+                id: "lamp-ch".into(),
+                name: "Lamp".into(),
+                role: ChannelRole::LampIndicator,
+                style: "direct-lamp".into(),
+                ownership: ChannelOwnership::UserOwned,
+                binding: ChannelBinding::LampRow { node_key: "05.01.01.01.07.00".into(), row_ordinal: 2 },
+            },
+        ])
+    }
+
+    fn east() -> Option<OutputFacility> {
+        Some(OutputFacility { facility_id: "fac-1".into(), name: "East Siding".into() })
+    }
+
+    #[test]
+    fn a_mast_claimant_names_its_signal_and_which_lamp_the_pin_is() {
+        let mut tree = tree();
+        set_int(&mut tree, &mast_processing(1), 1);
+        set_int(&mut tree, &mast_lamp(1, 1, 1), 3);
+        set_int(&mut tree, &mast_lamp(1, 1, 2), 1);
+        let pins = attributed_pins(&tree, &mast_facility_doc("050101010700", 1), &signal_channels());
+        let mast = |lamp| PinClaimant::Mast { mast: 1, facility: east(), part_id: Some("sig-1".into()), lamp: Some(lamp) };
+        assert_eq!(pins[2].pin_claimants, vec![mast(crate::signaling::compiler::SignalLamp::Red)]);
+        assert_eq!(pins[0].pin_claimants, vec![mast(crate::signaling::compiler::SignalLamp::Green)]);
+        assert!(pins[1].pin_claimants.is_empty(), "a free pin has no claimants");
+    }
+
+    #[test]
+    fn a_direct_lamp_claimant_names_the_panel_entry_bound_to_its_row() {
+        use crate::layout::facilities::{Facility, LitWhen, PanelEntry, PanelRecord};
+        let mut tree = tree();
+        set_int(&mut tree, "Direct Lamp Control/Lamp[2]/Lamp Selection", 6);
+        let mut panel: Facility = serde_json::from_value(serde_json::json!({
+            "facilityId": "pnl-1", "name": "Yard Panel", "templateId": "panel",
+            "slotBindings": { "lamps": ["lamp-ch"] }
+        }))
+        .expect("panel");
+        panel.panel = Some(PanelRecord {
+            lit_when: LitWhen::Occupied,
+            entries: vec![PanelEntry {
+                entry_id: "e7".into(),
+                block_id: "b".into(),
+                lamp_channel_id: Some("lamp-ch".into()),
+                lit_when: None,
+            }],
+        });
+        let doc = FacilitiesDocument::new(vec![panel]);
+        let pins = attributed_pins(&tree, &doc, &signal_channels());
+        assert_eq!(
+            pins[5].pin_claimants,
+            vec![PinClaimant::DirectLamp {
+                row: 2,
+                facility: Some(OutputFacility { facility_id: "pnl-1".into(), name: "Yard Panel".into() }),
+                part_id: Some("e7".into()),
+                description: None,
+            }]
+        );
+    }
+
+    #[test]
+    fn an_outside_direct_lamp_claimant_carries_its_lamp_description() {
+        let mut tree = tree();
+        set_int(&mut tree, "Direct Lamp Control/Lamp[4]/Lamp Selection", 9);
+        set_string(&mut tree, "Direct Lamp Control/Lamp[4]/Lamp Description", "Depot lamp");
+        let pins = attributed_pins(&tree, &FacilitiesDocument::default(), &ChannelsDocument::default());
+        assert_eq!(
+            pins[8].pin_claimants,
+            vec![PinClaimant::DirectLamp { row: 4, facility: None, part_id: None, description: Some("Depot lamp".into()) }]
+        );
+    }
+
+    #[test]
+    fn a_contested_pin_lists_every_claimant_owner_first() {
+        let mut tree = tree();
+        set_int(&mut tree, "Direct Lamp Control/Lamp[1]/Lamp Selection", 3);
+        set_int(&mut tree, &mast_processing(1), 1);
+        set_int(&mut tree, &mast_lamp(1, 1, 1), 3);
+        let pins = attributed_pins(&tree, &mast_facility_doc("050101010700", 1), &signal_channels());
+        assert_eq!(
+            pins[2].pin_claimants,
+            vec![
+                PinClaimant::DirectLamp { row: 1, facility: None, part_id: None, description: None },
+                PinClaimant::Mast {
+                    mast: 1,
+                    facility: east(),
+                    part_id: Some("sig-1".into()),
+                    lamp: Some(crate::signaling::compiler::SignalLamp::Red),
+                },
+            ]
+        );
+        let json = serde_json::to_value(&pins[2].pin_claimants).unwrap();
+        assert_eq!(json[0]["kind"], "directLamp");
+        assert_eq!(json[1]["partId"], "sig-1");
+        assert_eq!(json[1]["lamp"], "red");
     }
 
     #[test]

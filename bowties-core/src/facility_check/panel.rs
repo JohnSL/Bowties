@@ -26,9 +26,9 @@ use crate::panel::emit::{emit_panel, LampEmit, PanelEmitInput};
 use crate::signaling::compiler::{direct_lamp_path, usable};
 use crate::signaling::detection::block_occupancy_events;
 use crate::panel::compiler::{classify_pin_claim, PinClaim};
-use crate::signaling::outputs::{output_claimants, owning_facility};
+use crate::signaling::outputs::{output_claimants, owning_facility, pin_claimant};
 use crate::signaling::slots::LeafPathIndex;
-use crate::signaling::{OutputFacility, SignalOutputOwner};
+use crate::signaling::{OutputFacility, PinClaimant};
 
 /// The lamp a panel entry's channel is bound to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -213,17 +213,6 @@ pub(super) fn compile_panel_facility(layout: &LayoutState, facility: &Facility) 
     }
 }
 
-/// Who else holds a panel lamp's pin.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PinClashOwner {
-    /// A mast, or a Direct Lamp row or mast of another facility; `facility` names it when Bowties owns it.
-    Elsewhere { owner: SignalOutputOwner, facility: Option<OutputFacility> },
-    /// Another lamp row of the same panel.
-    SamePanel { row: u32 },
-    /// A Direct Lamp row configured outside Bowties.
-    OutsideRow { row: u32 },
-}
-
 /// A panel lamp whose pin another owner also selects on the board.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PinClash {
@@ -231,7 +220,9 @@ pub struct PinClash {
     pub entry_id: String,
     pub node_key: String,
     pub pin: u32,
-    pub owner: PinClashOwner,
+    /// The other user of the pin. Its facility and part say whether it is this
+    /// panel's own other row, another facility, or outside Bowties.
+    pub claimant: PinClaimant,
 }
 
 /// Every panel lamp whose pin, as the effective tree reads now, another owner
@@ -255,20 +246,15 @@ pub fn panel_pin_clashes(layout: &LayoutState) -> Vec<PinClash> {
             for &owner in output_claimants(&tree).on_output(pin) {
                 let attributed = owning_facility(owner, &board, facilities, channels)
                     .map(|f| OutputFacility { facility_id: f.facility_id.clone(), name: f.name.clone() });
-                let claim = classify_pin_claim(owner, attributed.as_ref(), Some(lamp.row), &facility.facility_id);
-                let clash_owner = match (claim, owner) {
-                    (PinClaim::Own, _) => continue,
-                    (PinClaim::SamePanelOtherRow, SignalOutputOwner::DirectLamp(row)) => PinClashOwner::SamePanel { row },
-                    (PinClaim::OutsideRow, SignalOutputOwner::DirectLamp(row)) => PinClashOwner::OutsideRow { row },
-                    // A same-panel or outside claim is always a Direct Lamp row; a mast is another owner's.
-                    _ => PinClashOwner::Elsewhere { owner, facility: attributed },
-                };
+                if classify_pin_claim(owner, attributed.as_ref(), Some(lamp.row), &facility.facility_id) == PinClaim::Own {
+                    continue;
+                }
                 clashes.push(PinClash {
                     facility_id: facility.facility_id.clone(),
                     entry_id: entry.entry_id.clone(),
                     node_key: lamp.node_key.clone(),
                     pin,
-                    owner: clash_owner,
+                    claimant: pin_claimant(owner, attributed, pin, &board, facilities, channels, Some(&tree)),
                 });
             }
         }

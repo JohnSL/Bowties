@@ -125,7 +125,7 @@ describe('effectiveLayoutStore mismatch reads (Spec 022 / S6)', () => {
 
   it('lists the pin clashes of a facility', () => {
     const clash = (facilityId: string, pin: number) => ({
-      facilityId, entryId: 'e', nodeKey: NODE, pin, owner: { kind: 'samePanel' as const, row: 1 },
+      facilityId, entryId: 'e', nodeKey: NODE, pin, claimant: { kind: 'directLamp' as const, row: 1 },
     });
     mismatchesStore.replace({ mismatches: [], unchecked: [], pinClashes: [clash('f-1', 3), clash('f-2', 4)] }, 1);
 
@@ -145,7 +145,7 @@ describe('effectiveLayoutStore mismatch reads (Spec 022 / S6)', () => {
     mismatchesStore.replace({
       mismatches: [mismatch({ owner: FACILITY })],
       unchecked: [unchecked('f-1', [NODE])],
-      pinClashes: [{ facilityId: 'f-1', entryId: 'e', nodeKey: NODE, pin: 3, owner: { kind: 'samePanel', row: 1 } }],
+      pinClashes: [{ facilityId: 'f-1', entryId: 'e', nodeKey: NODE, pin: 3, claimant: { kind: 'directLamp', row: 1 } }],
     }, 1);
 
     expect(before).toEqual(['Wired', 'Incomplete']);
@@ -232,34 +232,22 @@ describe('effectiveLayoutStore mismatch reads (Spec 022 / S6)', () => {
       expect(effectiveLayoutStore.facilityWarnings('f-1')[0]).toMatchObject({ partName: null, partId: null, role: null });
     });
 
-    it('describes pin clashes by claimant and the board pin label', () => {
-      const clash = (owner: any) => ({ facilityId: 'f-2', entryId: 'e1', nodeKey: NODE, pin: 8, owner });
-      mismatchesStore.replace({ mismatches: [], unchecked: [], pinClashes: [
-        clash({ kind: 'mast', mast: 1 }),
-        clash({ kind: 'mast', mast: 2, facilityId: 'f-1', facilityName: 'Main ABS' }),
-        clash({ kind: 'samePanel', row: 3 }),
-        clash({ kind: 'outsideRow', row: 4 }),
-        clash({ kind: 'facility', facilityId: 'f-9', facilityName: 'Other' }),
-      ] }, 1);
+    it('describes pin clashes by structured claimant, its resolved part name and the board pin label', () => {
+      const clash = (claimant: any) => ({ facilityId: 'f-2', entryId: 'e1', nodeKey: NODE, pin: 8, claimant });
+      const mast = { kind: 'mast', mast: 1, facility: { facilityId: 'f-1', name: 'Main ABS' }, partId: 'sig-a', lamp: 'red' };
+      const outside = { kind: 'directLamp', row: 4, description: 'Yard lamp' };
+      mismatchesStore.replace({ mismatches: [], unchecked: [], pinClashes: [clash(mast), clash(outside)] }, 1);
 
       const warnings = effectiveLayoutStore.facilityWarnings('f-2');
-      expect(warnings.map((w) => w.kind === 'pinClash' && w.claimant)).toEqual([
-        'signal mast 1', 'signal mast 2 (Main ABS)', 'another lamp on this panel', 'lamp row 4', 'Other',
-      ]);
-      expect(warnings[0]).toMatchObject({ entryId: 'e1', nodeKey: NODE, pin: 8, pinLabel: '#8 H2-L' });
+      expect(warnings[0]).toMatchObject({ kind: 'pinClash', claimant: mast, claimantPartName: 'B3 East', entryId: 'e1', nodeKey: NODE, pin: 8, pinLabel: '#8 H2-L' });
+      expect(warnings[1]).toMatchObject({ claimant: outside, claimantPartName: null });
     });
 
-    it('names the signal of a facility that uses a mast on a board', () => {
-      facilitiesStore.hydrateBaseline([{
-        ...abs(),
-        blockSignals: { signals: [
-          { signalId: 'sig-a', name: 'B3 East', resources: { nodeKey: NODE, mast: 1, trackCircuits: [] } },
-          { signalId: 'sig-b', name: 'B3 West', resources: { nodeKey: '020157000099', mast: 1, trackCircuits: [] } },
-        ] },
-      }]);
-      expect(effectiveLayoutStore.signalOnMast('f-1', '02.01.57.00.00.01', 1)).toBe('B3 East');
-      expect(effectiveLayoutStore.signalOnMast('f-1', NODE, 2)).toBeNull();
-      expect(effectiveLayoutStore.signalOnMast('nope', NODE, 1)).toBeNull();
+    it('resolves the part name of a claimant: a signal by its id, a panel block by its entry id', () => {
+      expect(effectiveLayoutStore.claimantPartName({ kind: 'mast', mast: 1, facility: { facilityId: 'f-1', name: 'Main ABS' }, partId: 'sig-a' })).toBe('B3 East');
+      expect(effectiveLayoutStore.claimantPartName({ kind: 'mast', mast: 1, facility: { facilityId: 'f-1', name: 'Main ABS' }, partId: 'nope' })).toBeNull();
+      expect(effectiveLayoutStore.claimantPartName({ kind: 'mast', mast: 1, partId: 'sig-a' })).toBeNull();
+      expect(effectiveLayoutStore.claimantPartName({ kind: 'directLamp', row: 1, facility: { facilityId: 'zz', name: 'X' }, partId: 'sig-a' })).toBeNull();
     });
 
     it('describes a facility that could not be checked', () => {

@@ -4,8 +4,8 @@ import type { FacilityWarning } from '$lib/utils/facilityWarningText';
 import { attentionText, issueText, lampOfWarning } from './wiringText';
 
 const OUTPUTS: SignalOutputHost['outputs'] = [
-  { ordinal: 10, label: '#10 H3-Y', owner: 'Mast 1' },
-  { ordinal: 11, label: '#11 H4-R', owner: 'Mast 2', facility: { facilityId: 'fac-1', name: 'Mill Signals' } },
+  { ordinal: 10, label: '#10 H3-Y', owner: 'Mast 1', claimants: [{ kind: 'mast', mast: 1 }] },
+  { ordinal: 11, label: '#11 H4-R', owner: 'Mast 2', claimants: [{ kind: 'mast', mast: 2, facility: { facilityId: 'fac-1', name: 'Mill Signals' } }] },
 ];
 
 const conflict = (output: number, owner: string, withDetail = true): ComposeIssue => ({
@@ -15,7 +15,7 @@ const conflict = (output: number, owner: string, withDetail = true): ComposeIssu
 
 describe('issueText outputInUse', () => {
   it('names an owner configured outside Bowties', () => {
-    expect(issueText(conflict(10, 'Mast 1'), OUTPUTS)).toBe('#10 H3-Y is used by Mast 1, configured outside Bowties.');
+    expect(issueText(conflict(10, 'Mast 1'), OUTPUTS)).toBe('#10 H3-Y is used by Outside Bowties · Mast 1.');
   });
 
   it('names the Bowties facility that owns the pin', () => {

@@ -357,6 +357,82 @@ pub struct SignalOutput {
     /// clash). `owner`/`facility` stay the first claimant.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub contested_by: Vec<OutputClaim>,
+    /// Everyone selecting this output, as the structured record the editors
+    /// name (first = current owner; empty = free). Filled by
+    /// [`outputs::attribute_output_facilities`].
+    #[serde(default, rename = "claimants", skip_serializing_if = "Vec::is_empty")]
+    pub pin_claimants: Vec<PinClaimant>,
+}
+
+/// One pin as the pin-map editors read it (`PinFact` on the IPC boundary).
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PinFact {
+    pub output: u32,
+    pub label: String,
+    /// The head group of the label ("H1").
+    pub group: String,
+    /// First = current owner, then the other claimants; empty = free.
+    pub claimants: Vec<PinClaimant>,
+}
+
+impl From<&SignalOutput> for PinFact {
+    fn from(output: &SignalOutput) -> Self {
+        Self {
+            output: output.ordinal,
+            label: output.label.clone(),
+            group: output.label.split([' ', '-']).nth(1).unwrap_or_default().to_string(),
+            claimants: output.pin_claimants.clone(),
+        }
+    }
+}
+
+/// One user of a physical output, with the Bowties part that holds it when
+/// Bowties owns it. The structured record behind every "who uses this pin" line.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum PinClaimant {
+    /// A Rule-to-Aspect mast.
+    Mast {
+        mast: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        facility: Option<OutputFacility>,
+        /// The signal ID of the facility's signal on this mast.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        part_id: Option<String>,
+        /// Which lamp of that signal this pin is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lamp: Option<compiler::SignalLamp>,
+    },
+    /// A Direct Lamp Control row.
+    DirectLamp {
+        row: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        facility: Option<OutputFacility>,
+        /// The panel entry ID bound to this row.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        part_id: Option<String>,
+        /// The row's Lamp Description when configured outside Bowties.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        description: Option<String>,
+    },
+}
+
+impl PinClaimant {
+    /// The Bowties facility holding this claim, when there is one.
+    pub fn facility(&self) -> Option<&OutputFacility> {
+        match self {
+            Self::Mast { facility, .. } | Self::DirectLamp { facility, .. } => facility.as_ref(),
+        }
+    }
+
+    /// The owner as the string-serialized [`SignalOutputOwner`] (release requests, diagnostics).
+    pub fn owner(&self) -> SignalOutputOwner {
+        match self {
+            Self::Mast { mast, .. } => SignalOutputOwner::Mast(*mast),
+            Self::DirectLamp { row, .. } => SignalOutputOwner::DirectLamp(*row),
+        }
+    }
 }
 
 impl SignalOutput {

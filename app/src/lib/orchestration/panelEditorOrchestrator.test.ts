@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ComposePanelRequest, ComposePanelResponse, PanelWiringFacts, PinOwner } from '$lib/api/panels';
+import type { ComposePanelRequest, ComposePanelResponse, PanelWiringFacts } from '$lib/api/panels';
+import type { PinClaimant } from '$lib/api/signaling';
 
 const panelWiringFactsMock = vi.fn<(nodeKeys?: string[], release?: unknown[]) => Promise<PanelWiringFacts>>();
 const composePanelMock = vi.fn<(request: ComposePanelRequest) => Promise<ComposePanelResponse>>(async () => ({ edits: [], assignments: [], issues: [] }));
@@ -26,10 +27,9 @@ const { panelEditorStore: store } = await import('$lib/stores/panelEditor.svelte
 const { panelEditorActions: actions, panelEditorOrchestrator } = await import('$lib/orchestration/panelEditorOrchestrator');
 const panelEditorOrchestratorStartEdit = (id: string) => panelEditorOrchestrator.startEdit(id);
 
-const free: PinOwner = { kind: 'free' };
 const NODE = '050101010101';
 
-function facts(owners: Record<number, PinOwner> = {}): PanelWiringFacts {
+function facts(owners: Record<number, PinClaimant> = {}): PanelWiringFacts {
   return {
     boards: [{
       nodeKey: NODE,
@@ -37,7 +37,7 @@ function facts(owners: Record<number, PinOwner> = {}): PanelWiringFacts {
         output,
         label: `#${output} H3-G`,
         group: 'H3',
-        owner: owners[output] ?? free,
+        claimants: owners[output] ? [owners[output]] : [],
       })),
     }],
     issues: [],
@@ -45,7 +45,7 @@ function facts(owners: Record<number, PinOwner> = {}): PanelWiringFacts {
   };
 }
 
-async function openOnWiring(owners: Record<number, PinOwner> = {}) {
+async function openOnWiring(owners: Record<number, PinClaimant> = {}) {
   panelWiringFactsMock.mockResolvedValue(facts(owners));
   actions.startPanelEditor('Panel');
   await actions.addBlock({ blockId: 'block:a', name: 'Block A' });
@@ -133,8 +133,8 @@ describe('panelEditorOrchestrator wiring step', () => {
 
   it('a pin owned by another facility or panel is not choosable', async () => {
     const { a } = await openOnWiring({
-      8: { kind: 'facility', facilityId: 'f1', name: 'Signals' },
-      9: { kind: 'panel', facilityId: 'other', name: 'Other panel', row: 2 },
+      8: { kind: 'mast', mast: 1, facility: { facilityId: 'f1', name: 'Signals' } },
+      9: { kind: 'directLamp', row: 2, facility: { facilityId: 'other', name: 'Other panel' } },
     });
     actions.selectEntry(a.entryId);
     actions.pinClick(NODE, 8);
@@ -143,7 +143,7 @@ describe('panelEditorOrchestrator wiring step', () => {
   });
 
   it('an outside-owned pin does not seat; it offers the release with the Lamp Description', async () => {
-    const { a } = await openOnWiring({ 10: { kind: 'outside', row: 4, description: 'Yard lamp' } });
+    const { a } = await openOnWiring({ 10: { kind: 'directLamp', row: 4, description: 'Yard lamp' } });
     actions.selectEntry(a.entryId);
     actions.pinClick(NODE, 10);
     expect(store.lampFor(a.entryId)).toBeNull();
@@ -158,7 +158,7 @@ describe('panelEditorOrchestrator wiring step', () => {
   });
 
   it('confirming a release seats the lamp, re-reads facts with the release, and Done passes it on', async () => {
-    const { a } = await openOnWiring({ 10: { kind: 'outside', row: 4, description: 'Yard lamp' } });
+    const { a } = await openOnWiring({ 10: { kind: 'directLamp', row: 4, description: 'Yard lamp' } });
     actions.selectEntry(a.entryId);
     actions.pinClick(NODE, 10);
     panelWiringFactsMock.mockResolvedValue({ ...facts(), releaseIssues: [{ nodeKey: NODE, detail: 'gone' }] });
@@ -167,7 +167,7 @@ describe('panelEditorOrchestrator wiring step', () => {
     expect(store.lampFor(a.entryId)).toEqual({ nodeKey: NODE, output: 10 });
     expect(store.pendingRelease).toBeNull();
     expect(panelWiringFactsMock).toHaveBeenLastCalledWith(undefined, released);
-    expect(store.boards[0].pins.find((p) => p.output === 10)?.owner).toEqual({ kind: 'free' });
+    expect(store.boards[0].pins.find((p) => p.output === 10)?.claimants).toEqual([]);
     expect(store.releaseIssues).toEqual([{ nodeKey: NODE, detail: 'gone' }]);
     createPanelFacilityMock.mockResolvedValue({ ok: true });
     await actions.finish();
@@ -478,7 +478,7 @@ describe('panelEditorOrchestrator live check (Spec 022 / S8c)', () => {
   });
 
   it('re-runs the check after a release, an entry removal, and a lit-when change', async () => {
-    const { a, b } = await openOnWiring({ 10: { kind: 'outside', row: 4, description: 'Yard lamp' } });
+    const { a, b } = await openOnWiring({ 10: { kind: 'directLamp', row: 4, description: 'Yard lamp' } });
     actions.selectEntry(a.entryId);
     actions.pinClick(NODE, 10);
     composePanelMock.mockClear();
@@ -503,7 +503,7 @@ describe('panelEditorOrchestrator live check (Spec 022 / S8c)', () => {
   });
 
   it('a pin the selected entry holds clears even when the board also names another owner first', async () => {
-    const { a } = await openOnWiring({ 8: { kind: 'facility', facilityId: 'f1', name: 'Main ABS' } });
+    const { a } = await openOnWiring({ 8: { kind: 'mast', mast: 1, facility: { facilityId: 'f1', name: 'Main ABS' } } });
     actions.selectEntry(a.entryId);
     store.seatLamp(a.entryId, NODE, 8);
     actions.pinClick(NODE, 8);

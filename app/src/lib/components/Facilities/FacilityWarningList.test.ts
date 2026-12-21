@@ -7,7 +7,7 @@ const mismatch = (over: Partial<Extract<FacilityWarning, { kind: 'mismatch' }>> 
   kind: 'mismatch', nodeKey: '050101010101', space: 253, address: 16, label: 'Mast.Lamp Selection',
   boardValue: '#8', savedValue: '#10', restorable: true, partName: 'B3 East', partId: 'sig-a', role: null, ...over,
 });
-const clash: FacilityWarning = { kind: 'pinClash', entryId: 'e1', nodeKey: '050101010101', pin: 8, pinLabel: '#8', claimant: 'signal mast 1' };
+const clash: FacilityWarning = { kind: 'pinClash', entryId: 'e1', nodeKey: '050101010101', pin: 8, pinLabel: '#8', claimant: { kind: 'mast', mast: 1, facility: { facilityId: 'f-1', name: 'Test' }, partId: 's1', lamp: 'red' }, claimantPartName: 'B3 East' };
 const unchecked: FacilityWarning = { kind: 'unchecked', reason: 'signalWiringMissing', detail: 'no signal wiring saved' };
 
 describe('FacilityWarningList', () => {
@@ -19,7 +19,7 @@ describe('FacilityWarningList', () => {
   it('writes each warning in the card wording', () => {
     render(FacilityWarningList, { warnings: [mismatch(), clash, unchecked] });
     expect(screen.getByText("On the board, B3 East's Mast.Lamp Selection is #8; the saved setting is #10.")).toBeInTheDocument();
-    expect(screen.getByText('Pin #8 is also used by signal mast 1')).toBeInTheDocument();
+    expect(screen.getByText('Pin #8 is also used by B3 East · Red (Test)')).toBeInTheDocument();
     expect(screen.getByText("Can't check: no signal wiring saved")).toBeInTheDocument();
   });
 

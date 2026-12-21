@@ -54,10 +54,11 @@ import type {
 } from '$lib/types/bowtie';
 import type { ChannelRole, InformationChannel } from '$lib/api/channels';
 import type { Facility } from '$lib/api/facilities';
+import type { PinClaimant } from '$lib/api/signaling';
 import { editKeyForLeaf, offsetHexToAddress } from '$lib/utils/editKey';
 import { formatSnapshotValue } from '$lib/utils/formatters';
 import { toCanonicalNodeKey } from '$lib/utils/nodeKey';
-import type { ManagedFieldSummaryDto, MismatchDto, OwnerDto, PinClashDto, PinClashOwnerDto, UncheckedFacilityDto } from '$lib/api/reread';
+import type { ManagedFieldSummaryDto, MismatchDto, OwnerDto, PinClashDto, UncheckedFacilityDto } from '$lib/api/reread';
 import { isPlaceholderEventId } from '$lib/utils/eventIds';
 import { makeValueResolver } from '$lib/utils/displayResolution';
 import { resolveNodePartsFromSnip, type NodeDisplayParts } from '$lib/utils/nodeDisplayName';
@@ -83,16 +84,6 @@ function partNameOf(facility: Facility | undefined, partId: string): string | nu
   if (signal) return signal.name;
   const entry = facility?.panel?.entries.find((e) => e.entryId === partId);
   return entry ? (channelsStore.channels.find((ch) => ch.id === entry.blockId)?.name ?? null) : null;
-}
-
-/** Who else holds the pin, as the Panel card names it. */
-function claimantText(owner: PinClashOwnerDto): string {
-  switch (owner.kind) {
-    case 'mast': return owner.facilityName ? `signal mast ${owner.mast} (${owner.facilityName})` : `signal mast ${owner.mast}`;
-    case 'facility': return owner.facilityName;
-    case 'samePanel': return 'another lamp on this panel';
-    case 'outsideRow': return `lamp row ${owner.row}`;
-  }
 }
 
 class EffectiveLayoutStore {
@@ -556,7 +547,8 @@ class EffectiveLayoutStore {
       nodeKey: c.nodeKey,
       pin: c.pin,
       pinLabel: this.signalPinLabel(c.nodeKey, c.pin),
-      claimant: claimantText(c.owner),
+      claimant: c.claimant,
+      claimantPartName: this.claimantPartName(c.claimant),
     }));
     const unchecked = this.uncheckedForFacility(facilityId).map((u): FacilityWarning => ({
       kind: 'unchecked',
@@ -566,11 +558,14 @@ class EffectiveLayoutStore {
     return [...mismatches, ...pinClashes, ...unchecked];
   }
 
-  /** The name of the facility's own signal that uses `mast` on the board, or null when none does. */
-  signalOnMast(facilityId: string, nodeKey: string, mast: number): string | null {
-    const key = toCanonicalNodeKey(nodeKey);
-    const signals = facilitiesStore.facilities.find((f) => f.facilityId === facilityId)?.blockSignals?.signals ?? [];
-    return signals.find((s) => s.resources.mast === mast && toCanonicalNodeKey(s.resources.nodeKey) === key)?.name ?? null;
+  /**
+   * The name of the facility part (ABS signal, Panel entry's block) a pin claimant belongs to, from
+   * its facility and part id; null when the claimant is outside Bowties or the part is gone.
+   */
+  claimantPartName(claimant: PinClaimant): string | null {
+    if (!claimant.facility || !claimant.partId) return null;
+    const facility = facilitiesStore.facilities.find((f) => f.facilityId === claimant.facility!.facilityId);
+    return partNameOf(facility, claimant.partId);
   }
 
   /** A mismatch's field label: the facility's domain role, else the element label, else the managed field's label, else its path. */

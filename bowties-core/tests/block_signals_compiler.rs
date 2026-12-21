@@ -45,7 +45,7 @@ fn host() -> SignalHardwareHost {
         evidence: SignalHardwareEvidence::Complete,
         evidence_detail: None,
         outputs: (1..=16)
-            .map(|ordinal| SignalOutput { ordinal, label: format!("#{ordinal}"), owner: None, facility: None, contested_by: Vec::new() })
+            .map(|ordinal| SignalOutput { ordinal, label: format!("#{ordinal}"), owner: None, facility: None, contested_by: Vec::new(), pin_claimants: Vec::new() })
             .collect(),
     }
 }

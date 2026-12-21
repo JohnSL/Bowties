@@ -67,11 +67,11 @@ const DRIFT: MismatchDto = {
 /** The Panel's lamp for block 1 is on #8, which Mast 1 of the ABS also selects. */
 const CLASH: PinClashDto = {
   facilityId: 'p-1', entryId: 'e1', nodeKey: BOARD_NODE, pin: 8,
-  owner: { kind: 'mast', mast: 1, facilityId: 'f-1', facilityName: 'Main ABS' },
+  claimant: { kind: 'mast', mast: 1, facility: { facilityId: 'f-1', name: 'Main ABS' } },
 };
 
 const MISMATCH_TEXT = "On the board, B3 East's Mast.Lamp Selection is #8 H2-L; the saved setting is #10 H3-Y.";
-const CLASH_TEXT = /Pin .* is also used by signal mast 1 \(Main ABS\)/;
+const CLASH_TEXT = /Pin .* is also used by Main ABS/;
 
 const snipNode = (userName: string): DiscoveredNode =>
   ({ snip_data: { user_name: userName, model: 'Signal-LCC', manufacturer: 'RR-CirKits, Inc.' } }) as unknown as DiscoveredNode;
@@ -144,8 +144,8 @@ describe('the ABS editor shows the same warning and what Done changes back', () 
 
 describe('the Panel editor shows the same clash and runs the Done check live', () => {
   it('shows the clash, names the lamp\'s own pin as also used by the mast, blocks the lamp and disables Done', async () => {
-    const facts = wiringFacts({ 8: { kind: 'panel', facilityId: 'p-1', name: 'B4 panel', row: 8 } });
-    facts.boards[0].pins[7].alsoUsedBy = [{ kind: 'facility', facilityId: 'f-1', name: 'Main ABS' }];
+    const facts = wiringFacts({ 8: { kind: 'directLamp', row: 8, facility: { facilityId: 'p-1', name: 'B4 panel' } } });
+    facts.boards[0].pins[7].claimants.push({ kind: 'mast', mast: 1, facility: { facilityId: 'f-1', name: 'Main ABS' } });
     panelWiringFactsMock.mockResolvedValue(facts);
     getFacilityEditSeedMock.mockResolvedValue({
       kind: 'panel', entries: [{ entryId: 'e1', blockId: 'blk-1', blockName: 'Main 1', lamp: { nodeKey: BOARD_NODE, output: 8 } }],
@@ -161,9 +161,9 @@ describe('the Panel editor shows the same clash and runs the Done check live', (
     await waitFor(() => expect(panelEditorStore.factsLoaded).toBe(true));
     await fireEvent.click(screen.getByRole('option', { name: /Main 1/ }));
 
-    expect(screen.getByRole('button', { name: /^#8 H2-L/ })).toHaveAccessibleName('#8 H2-L: This block, in conflict: also used by signal mast 1 (Main ABS)');
+    expect(screen.getByRole('button', { name: /^#8 H2-L/ })).toHaveAccessibleName('#8 H2-L: This block, in conflict: also used by Main ABS');
     const lampPane = screen.getByRole('region', { name: 'Lamp' });
-    await waitFor(() => expect(within(lampPane).getAllByText(/^Pin #8 H2-L is also used by signal mast 1 \(Main ABS\)/)).toHaveLength(1));
+    await waitFor(() => expect(within(lampPane).getAllByText(/^#8 H2-L is used by Main ABS\.$/)).toHaveLength(1));
     expect(within(screen.getByRole('option', { name: /Main 1/ })).getByText('blocked')).toBeInTheDocument();
     expect(within(lampPane).queryByText('Pin 8 is used by Main ABS.')).toBeNull();
     expect(screen.getByRole('button', { name: 'Done' })).toBeDisabled();

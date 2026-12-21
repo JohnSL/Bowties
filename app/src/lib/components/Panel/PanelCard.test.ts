@@ -211,18 +211,18 @@ describe('PanelCard board check (Spec 022 / S8)', () => {
     expect(screen.getByText('Wired')).toBeTruthy();
   });
 
-  const clashOf = (entryId: string, owner: PinClashDto['owner']): PinClashDto => ({
-    facilityId: 'p-1', entryId, nodeKey: BOARD, pin: 9, owner,
+  const clashOf = (entryId: string, claimant: PinClashDto['claimant']): PinClashDto => ({
+    facilityId: 'p-1', entryId, nodeKey: BOARD, pin: 9, claimant,
   });
 
   it.each([
-    [{ kind: 'mast', mast: 2 } as const, 'Pin #9 H3-G is also used by signal mast 2'],
-    [{ kind: 'facility', facilityId: 'f-9', facilityName: 'Yard throat' } as const, 'Pin #9 H3-G is also used by Yard throat'],
-    [{ kind: 'samePanel', row: 2 } as const, 'Pin #9 H3-G is also used by another lamp on this panel'],
-    [{ kind: 'outsideRow', row: 5 } as const, 'Pin #9 H3-G is also used by lamp row 5'],
-  ])('warns on the clashing lamp tile for owner %j, without counting it as a mismatch or changing the status', (owner, text) => {
+    [{ kind: 'mast', mast: 2 } as const, 'Pin #9 H3-G is also used by Outside Bowties · Mast 2'],
+    [{ kind: 'mast', mast: 1, facility: { facilityId: 'f-9', name: 'Yard throat' } } as const, 'Pin #9 H3-G is also used by Yard throat'],
+    [{ kind: 'directLamp', row: 2, facility: { facilityId: 'p-1', name: 'Eagle Creek fascia' } } as const, 'Pin #9 H3-G is also used by Eagle Creek fascia'],
+    [{ kind: 'directLamp', row: 5, description: 'Yard lamp' } as const, 'Pin #9 H3-G is also used by Outside Bowties · “Yard lamp”'],
+  ])('warns on the clashing lamp tile for claimant %j, without counting it as a mismatch or changing the status', (claimant, text) => {
     seedWired();
-    mismatchesStore.replace({ mismatches: [], unchecked: [], pinClashes: [clashOf('e1', owner)] }, 1);
+    mismatchesStore.replace({ mismatches: [], unchecked: [], pinClashes: [clashOf('e1', claimant)] }, 1);
     show(panel([
       { entryId: 'e1', blockId: 'b1', lampChannelId: 'l1' },
       { entryId: 'e2', blockId: 'b2', lampChannelId: 'l2' },

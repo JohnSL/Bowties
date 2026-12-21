@@ -89,19 +89,18 @@ class PanelEditorOrchestrator {
       void this.refreshCheck();
       return;
     }
-    const { owner } = pin;
-    const ownPanel = owner.kind === 'panel' && owner.facilityId === store.facilityId;
-    if (owner.kind === 'outside') {
+    const [owner] = pin.claimants;
+    if (owner && !owner.facility) {
       store.setPendingRelease({
-        owner: { nodeKey, owner: owner.row === null ? owner.description : `Direct lamp ${owner.row}` },
+        owner: { nodeKey, owner: owner.kind === 'directLamp' ? `Direct lamp ${owner.row}` : `Mast ${owner.mast}` },
         nodeKey,
         output,
-        description: owner.description,
+        description: owner.kind === 'directLamp' ? (owner.description ?? '') : '',
       });
       return;
     }
     store.setPendingRelease(null);
-    if (owner.kind === 'facility' || (owner.kind === 'panel' && !ownPanel)) return;
+    if (owner?.facility && owner.facility.facilityId !== store.facilityId) return;
 
     store.seatLamp(entry.entryId, nodeKey, output);
     store.setMessage(undefined);

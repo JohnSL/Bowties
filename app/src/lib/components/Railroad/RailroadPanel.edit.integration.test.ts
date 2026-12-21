@@ -366,6 +366,6 @@ describe('Add a second block to a saved facility (E3-T1)', () => {
     expect(await within(editor).findByText('1 of 2 signals wired')).toBeInTheDocument();
     expect(within(editor).getByRole('button', { name: /Configure Mill curve East; .*; 1 to resolve$/ })).toBeInTheDocument();
     await fireEvent.click(within(editor).getByRole('button', { name: /Next unwired signal/ }));
-    expect(within(editor).getByRole('list', { name: 'Choices needing attention' })).toHaveTextContent(/choose a signal lcc/i);
+    expect(within(editor).getByRole('region', { name: 'Lamps' }).querySelector('[role="alert"]')).toHaveTextContent(/choose a signal lcc/i);
   });
 });

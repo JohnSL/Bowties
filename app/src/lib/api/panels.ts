@@ -1,13 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { PanelRecord } from '$lib/api/facilities';
-import type { ReleasedOwner, RemovalEdit } from '$lib/api/signaling';
-
-/** Who holds a board pin, tagged by `kind`. */
-export type PinOwner =
-  | { kind: 'free' }
-  | { kind: 'panel'; facilityId: string; name: string; row: number }
-  | { kind: 'facility'; facilityId: string; name: string }
-  | { kind: 'outside'; row: number | null; description: string };
+import type { PinClaimant, ReleasedOwner, RemovalEdit } from '$lib/api/signaling';
 
 export interface PanelWiringPin {
   output: number;
@@ -15,9 +8,8 @@ export interface PanelWiringPin {
   label: string;
   /** The connector group the pin belongs to, e.g. "H3". */
   group: string;
-  owner: PinOwner;
-  /** The other claimants when the pin is contested (a pin clash); `owner` is the first. */
-  alsoUsedBy?: PinOwner[];
+  /** Everyone who selects this pin: first is the owner, the rest are other users; empty = free. */
+  claimants: PinClaimant[];
 }
 
 export interface PanelWiringBoard {

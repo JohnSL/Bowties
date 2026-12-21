@@ -357,8 +357,8 @@ export function releaseOutsideIpc(): IpcStubs {
           outputs: [
             { ordinal: 1, label: '#1 H1-G', owner: null },
             { ordinal: 2, label: '#2 H2-R', owner: null },
-            { ordinal: 3, label: '#3 H3-R', owner: free ? null : 'Mast 2' },
-            { ordinal: 4, label: '#4 H3-G', owner: free ? null : 'Mast 2' },
+            { ordinal: 3, label: '#3 H3-R', owner: free ? null : 'Mast 2', claimants: free ? [] : [{ kind: 'mast', mast: 2 }] },
+            { ordinal: 4, label: '#4 H3-G', owner: free ? null : 'Mast 2', claimants: free ? [] : [{ kind: 'mast', mast: 2 }] },
           ],
         }],
         outsideOwners: free ? [] : [{ nodeKey: SIGNAL_NODE, owner: 'Mast 2', matchedLogic: [1], keptLogic: [] }],

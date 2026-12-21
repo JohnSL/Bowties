@@ -122,12 +122,12 @@ describe('scope gating on Blocks and Aspects', () => {
 });
 
 describe('BlockSignalsEditor facility warnings (Spec 022 / S8c)', () => {
-  const clash = { facilityId: 'facility-under-edit', entryId: 'e1', nodeKey: '050101010101', pin: 8, owner: { kind: 'samePanel' as const, row: 2 } };
+  const clash = { facilityId: 'facility-under-edit', entryId: 'e1', nodeKey: '050101010101', pin: 8, claimant: { kind: 'directLamp' as const, row: 2, facility: { facilityId: 'facility-under-edit', name: 'Mine' } } };
 
   it('shows the card\'s warnings for the facility being edited', () => {
     mismatchesStore.replace({ mismatches: [], unchecked: [], pinClashes: [clash] }, 1);
     open('wiring', { mode: 'edit' });
-    expect(screen.getByText('Pin #8 is also used by another lamp on this panel')).toBeInTheDocument();
+    expect(screen.getByText('Pin #8 is also used by Mine')).toBeInTheDocument();
     mismatchesStore.reset();
   });
 
@@ -165,5 +165,12 @@ describe('BlockSignalsEditor warning placement (Spec 022 / S8c T10)', () => {
     const list = screen.getByRole('list', { name: 'Done changes these board values back' });
     expect(within(screen.getByTestId('dialog-actions-trailing')).getByRole('list', { name: 'Done changes these board values back' })).toBe(list);
     expect(within(screen.getByTestId('dialog-actions-trailing')).getByRole('button', { name: 'Done' })).toBeEnabled();
+  });
+
+  it('shows the finish error beside Done, not in the signal pane', () => {
+    open('wiring', { finishError: 'Could not stage the changes.' });
+    const error = screen.getByText('Could not stage the changes.');
+    expect(error).toHaveAttribute('role', 'alert');
+    expect(within(screen.getByTestId('dialog-actions-trailing')).getByText('Could not stage the changes.')).toBe(error);
   });
 });

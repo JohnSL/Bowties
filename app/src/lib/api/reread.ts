@@ -7,6 +7,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { toCanonicalNodeKey, type NodeKeyInput } from '$lib/utils/nodeKey';
 import type { OfflineNodeSnapshot } from '$lib/api/layout';
+import type { PinClaimant } from '$lib/api/signaling';
 
 export type RereadFailure =
   | 'offline'
@@ -149,20 +150,14 @@ export interface UncheckedFacilityDto {
   detail: string;
 }
 
-/** Who else holds a panel lamp's pin. */
-export type PinClashOwnerDto =
-  | { kind: 'mast'; mast: number; facilityId?: string; facilityName?: string }
-  | { kind: 'samePanel'; row: number }
-  | { kind: 'outsideRow'; row: number }
-  | { kind: 'facility'; facilityId: string; facilityName: string };
-
 /** A panel lamp whose pin another owner also selects (informational). */
 export interface PinClashDto {
   facilityId: string;
   entryId: string;
   nodeKey: string;
   pin: number;
-  owner: PinClashOwnerDto;
+  /** Who else holds the pin. */
+  claimant: PinClaimant;
 }
 
 /** The layout check: mismatches, facilities that could not be checked, and pin clashes. */

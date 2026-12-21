@@ -128,6 +128,9 @@
         <Button appearance="secondary" onclick={() => intents.navigate('aspects')}>Back</Button>
         <Button appearance="primary" onclick={() => intents.navigate('wiring')}>Next: Wiring</Button>
       {:else if view.step === 'wiring'}
+        {#if view.finishError}
+          <p class="error" role="alert">{view.finishError}</p>
+        {/if}
         {#if view.mode === 'edit'}
           <FacilityEditorWarnings facilityId={view.facilityId} edits={view.checkEdits} show="doneChanges" />
         {/if}

@@ -4,7 +4,7 @@
  * clashing pin names every claimant, and boards use their display names.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import type { PanelWiringFacts } from '$lib/api/panels';
 import type { SignalOutputHost } from '$lib/api/signaling';
 import type { DiscoveredNode } from '$lib/api/tauri';
@@ -38,9 +38,9 @@ beforeEach(() => {
 describe('Panel wiring step with a pin clash', () => {
   it('shows the board by its display name with its pin map, and pin 8 names both claimants', async () => {
     const facts = wiringFacts({
-      8: { kind: 'facility', facilityId: 'abs-1', name: 'East Siding' },
+      8: { kind: 'mast', mast: 1, facility: { facilityId: 'abs-1', name: 'East Siding' } },
     });
-    facts.boards[0].pins[7].alsoUsedBy = [{ kind: 'panel', facilityId: 'pnl-1', name: 'B4 panel', row: 8 }];
+    facts.boards[0].pins[7].claimants.push({ kind: 'directLamp', row: 8, facility: { facilityId: 'pnl-1', name: 'B4 panel' } });
     panelWiringFactsMock.mockResolvedValue(facts);
     panelEditorActions.startPanelEditor('B4');
     panelEditorActions.addBlock({ blockId: 'block:a', name: 'Main 1' });
@@ -70,8 +70,10 @@ describe('ABS wiring step with a pin clash', () => {
       { ordinal: 7, label: '#7 H2-G', owner: null },
       {
         ordinal: 8, label: '#8 H2-L', owner: 'Mast 1',
-        facility: { facilityId: 'abs-1', name: 'East Siding' },
-        contestedBy: [{ owner: 'Direct lamp 8', facility: { facilityId: 'pnl-1', name: 'B4 panel' } }],
+        claimants: [
+          { kind: 'mast', mast: 1, facility: { facilityId: 'abs-1', name: 'East Siding' } },
+          { kind: 'directLamp', row: 8, facility: { facilityId: 'pnl-1', name: 'B4 panel' } },
+        ],
       },
     ],
   };
@@ -96,7 +98,7 @@ describe('ABS wiring step with a pin clash', () => {
     });
     expect(screen.getByRole('group', { name: 'Pins on Yard Signals' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '#8 H2-L: Used by East Siding and B4 panel' })).toBeDisabled();
-    expect(screen.getByRole('list', { name: 'Choices needing attention' })).toHaveTextContent(
+    expect(within(screen.getByRole('region', { name: 'Lamps' })).getByRole('alert')).toHaveTextContent(
       '#8 H2-L is used by East Siding and B4 panel.',
     );
     expect(screen.queryByText(/online/i)).not.toBeInTheDocument();

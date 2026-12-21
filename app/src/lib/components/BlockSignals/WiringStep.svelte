@@ -22,10 +22,11 @@
   import { signalOutputOwnerDescription } from '$lib/utils/signalOutputLabels';
   import { SEARCHLIGHT_TYPE_NAME } from './aspectText';
   import { trackInputFor } from './trackInput';
-  import { attentionText, issueText, claimantNames, lampOfWarning, otherClaimantNames, type PinClaim } from './wiringText';
-  import FacilityEditorWarnings from '$lib/components/Facilities/FacilityEditorWarnings.svelte';
+  import { attentionText, issueText, lampOfWarning } from './wiringText';
+  import FacilityPartMessages, { type PartMessage } from '$lib/components/Facilities/FacilityPartMessages.svelte';
   import { warnedPartIds, warningsForPart } from '$lib/utils/facilityWarningParts';
-  import { alsoUsedByText, conflictSubLabel } from '$lib/utils/pinClaimants';
+  import type { IssueNaming } from '$lib/utils/wiringIssueText';
+  import { pinLegend, pinView, type PinHold, type PinViewContext } from '$lib/utils/pinView';
 
   type Lamp = 'red' | 'green';
   const LAMPS: Array<[Lamp, string]> = [['red', 'Red'], ['green', 'Green']];
@@ -63,9 +64,17 @@
 
   const attention = $derived(signal ? view.wiringAttentionFor(signal.signalId) : []);
   const nextUnwiredId = $derived(signal ? view.nextAttentionSignalId(signal.signalId) : null);
-  const attentionTexts = $derived([
-    ...attention.map((item) => attentionText(item, host?.outputs ?? [])),
-    ...view.facilityWiringIssues.map((issue) => issueText(issue, host?.outputs ?? [])),
+  /** The signal's blocking messages; an in-use pin carries its pin so the clash warning is not repeated. */
+  const partMessages = $derived<PartMessage[]>([
+    ...attention.map((item): PartMessage => ({
+      severity: 'blocking',
+      text: attentionText(item, host?.outputs ?? [], naming),
+      clashPin:
+        item.kind === 'issue' && item.issue.bindingIssue?.kind === 'signalOutputConflict' && wiring
+          ? { nodeKey: wiring.nodeKey, output: item.issue.bindingIssue.output }
+          : undefined,
+    })),
+    ...view.facilityWiringIssues.map((issue): PartMessage => ({ severity: 'blocking', text: issueText(issue, host?.outputs ?? [], naming) })),
   ]);
 
   /** The facility's warnings about the selected signal (a saved facility only); each lamp and the lamp pane read them. */
@@ -81,95 +90,53 @@
   const lampWarned = (lamp: Lamp) => signalWarnings.some((warning) => lampOfWarning(warning) === lamp);
 
   type PinOutput = SignalOutputHost['outputs'][number];
-  type PinState = PinGridState;
 
-  /** The facility being edited owns this pin's mast, so the backend lets its signals reuse it. */
-  const isOwnFacility = (output: PinOutput) => !!output.facility && output.facility.facilityId === view.facilityId;
-
-  /** This facility's own saved signal that drives this pin from its mast, when the board says so. */
-  function ownSignalName(output: PinOutput): string | null {
-    return ownClaimSignal({ owner: output.owner ?? '', facility: output.facility });
-  }
-
-  /** The signal behind one claim on a pin, when the claim is this facility's own mast. */
-  function ownClaimSignal(claim: PinClaim): string | null {
-    const mast = claim.facility?.facilityId === view.facilityId && host ? /^Mast (\d+)$/.exec(claim.owner) : null;
-    return mast ? effectiveLayoutStore.signalOnMast(view.facilityId, host!.nodeKey, Number(mast[1])) : null;
-  }
+  /** How the pin map and the issue text name the other users of a pin: signals by name, this facility's own by the signal. */
+  const naming: IssueNaming = $derived({
+    facilityId: view.facilityId,
+    partName: (claimant) => effectiveLayoutStore.claimantPartName(claimant),
+    nameOwn: (claimant) => (claimant.facility?.facilityId === view.facilityId ? effectiveLayoutStore.claimantPartName(claimant) : null),
+  });
 
   /** The other signal in this edit that holds this pin on the chosen node. */
   const siblingOf = (output: PinOutput) =>
     wiring && signal ? view.pinHolder(signal.signalId, wiring.nodeKey, output.ordinal) : null;
 
-  /** The other users of the pin the selected lamp is on, when it is contested; empty otherwise. */
-  const conflictWith = (output: PinOutput): string[] =>
-    output.ordinal === pinOf(selectedLamp) && output.contestedBy?.length ? otherClaimantNames(output, view.facilityId) : [];
-
-  function pinState(output: PinOutput): PinState {
-    if (conflictWith(output).length > 0) return 'conflict';
-    if (output.ordinal === pinOf(selectedLamp)) return 'selected';
-    if (output.ordinal === wiring?.redOutput || output.ordinal === wiring?.greenOutput) return 'mine';
-    if (siblingOf(output)) return 'sibling';
-    if (output.contestedBy?.length) return 'facility';
-    if (isOwnFacility(output)) return 'free';
-    if (output.facility) return 'facility';
-    return output.owner !== null ? 'outside' : 'free';
-  }
-
   const lampName = (output: PinOutput) => LAMPS.find(([lamp]) => pinOf(lamp) === output.ordinal)?.[1] ?? '';
   const lampOf = (output: PinOutput): Lamp | null => LAMPS.find(([lamp]) => pinOf(lamp) === output.ordinal)?.[0] ?? null;
   /** A pin this signal chose that something outside Bowties still holds. */
-  const heldOutside = (output: PinOutput) => lampOf(output) !== null && output.owner !== null && !output.facility;
+  const heldOutside = (output: PinOutput) => lampOf(output) !== null && !!output.claimants?.length && !output.claimants[0].facility;
 
-  /** The "who" line under a pin: its lamp, its facility, its outside owner, or Free. */
-  function pinWho(output: PinOutput, state: PinState): string {
-    if (state === 'selected' || state === 'mine' || state === 'conflict') return lampName(output);
-    if (state === 'sibling') {
-      const holder = siblingOf(output);
-      return holder ? `${holder.name} · ${holder.lamp === 'red' ? 'Red' : 'Green'}` : '';
-    }
-    if (state === 'facility') return output.contestedBy?.length ? claimantNames(output, ownClaimSignal) : (output.facility?.name ?? '');
-    if (state === 'outside') return output.owner ?? '';
-    return ownSignalName(output) ?? 'Free';
+  /** What this edit holds on a pin: the selected lamp, the signal's other lamp, or another signal's lamp. */
+  function heldBy(ordinal: number): PinHold | null {
+    const output = host?.outputs.find((candidate) => candidate.ordinal === ordinal);
+    if (!output) return null;
+    if (ordinal === pinOf(selectedLamp)) return { kind: 'selected', who: lampName(output) };
+    if (ordinal === wiring?.redOutput || ordinal === wiring?.greenOutput) return { kind: 'ownOther', who: lampName(output) };
+    const holder = siblingOf(output);
+    return holder ? { kind: 'sibling', who: `${holder.name} · ${holder.lamp === 'red' ? 'Red' : 'Green'}` } : null;
   }
 
-  function pinAriaLabel(output: PinOutput, state: PinState): string {
-    if (state === 'conflict') return `${output.label}: ${lampName(output)}, in conflict: ${alsoUsedByText(conflictWith(output))}`;
-    if (heldOutside(output)) return `${output.label}: ${lampName(output)}, held by ${output.owner} outside Bowties. Show details`;
-    if (state === 'selected' || state === 'mine') return `${output.label}: This signal`;
-    if (state === 'sibling') {
-      const holder = siblingOf(output);
-      return `${output.label}: Used by ${holder?.name} (${holder?.lamp})`;
-    }
-    if (state === 'facility') return `${output.label}: Used by ${output.contestedBy?.length ? claimantNames(output, ownClaimSignal) : output.facility?.name}`;
-    if (state === 'outside') return `${output.label}: Used by ${output.owner}, not managed by Bowties. Show details`;
-    const own = ownSignalName(output);
-    return own ? `${output.label}: ${own} (this facility)` : `${output.label}: Free`;
-  }
+  const pinContext = $derived<PinViewContext>({ ...naming, partNoun: 'signal', held: heldBy });
 
-  const PIN_LEGEND: Array<{ state: PinState; text: string }> = [
-    { state: 'selected', text: 'Selected lamp' },
-    { state: 'conflict', text: 'Selected · in conflict' },
-    { state: 'mine', text: 'This signal' },
-    { state: 'facility', text: 'Used by a facility' },
-    { state: 'sibling', text: 'Used by another signal' },
-    { state: 'outside', text: 'Used outside Bowties' },
-    { state: 'free', text: 'Free' },
-  ];
+  /** The pin's claimants as the pin map sees them: an outside holder of a chosen lamp's pin alone is released, not a conflict. */
+  const viewClaimants = (output: PinOutput) => (heldOutside(output) && output.claimants!.length === 1 ? [] : (output.claimants ?? []));
+
+  const PIN_LEGEND = pinLegend('signal', true);
 
   /** What the shared pin grid shows for one pin of the chosen node. */
-  function pinView(ordinal: number): PinGridPinView {
+  function pinViewOf(ordinal: number): PinGridPinView {
     const output = host?.outputs.find((candidate) => candidate.ordinal === ordinal);
     if (!output) return { state: 'free', who: '', ariaLabel: `#${ordinal}`, disabled: true };
-    const state = pinState(output);
-    const owned = state === 'outside' || heldOutside(output);
+    const result = pinView({ output: ordinal, label: output.label, claimants: viewClaimants(output) }, pinContext);
+    const outside = heldOutside(output) && result.state !== 'conflict';
+    const owned = result.state === 'outside' || heldOutside(output);
     return {
-      state,
-      who: pinWho(output, state),
-      ariaLabel: pinAriaLabel(output, state),
-      disabled: state === 'facility' || state === 'sibling',
-      mark: heldOutside(output) && state !== 'conflict',
-      subLabel: state === 'conflict' ? conflictSubLabel(conflictWith(output)) : undefined,
+      ...result,
+      ariaLabel: outside
+        ? `${output.label}: ${lampName(output)}, held by ${output.owner} outside Bowties. Show details`
+        : result.state === 'outside' ? `${result.ariaLabel}. Show details` : result.ariaLabel,
+      mark: outside,
       inspected: owned && output.owner === inspected?.owner,
       dataOwner: owned ? (output.owner ?? undefined) : undefined,
     };
@@ -177,7 +144,7 @@
 
   function pinClick(ordinal: number): void {
     const output = host?.outputs.find((candidate) => candidate.ordinal === ordinal);
-    if (output) pinClicked(output, pinState(output));
+    if (output) pinClicked(output, pinViewOf(ordinal).state);
   }
 
   /** Owner whose details card is open, when it still exists on the chosen node. */
@@ -189,7 +156,7 @@
   });
   const inspected = $derived.by(() => {
     if (!host || inspectedOwner === null) return null;
-    const pins = host.outputs.filter((output) => !output.facility && output.owner === inspectedOwner);
+    const pins = host.outputs.filter((output) => !output.claimants?.[0]?.facility && output.owner === inspectedOwner);
     if (pins.length === 0) return null;
     const tree = nodeTree?.(host.nodeKey);
     const nodeKey = canonicalizeNodeId(host.nodeKey);
@@ -234,7 +201,7 @@
   /** The lamp already on the clicked pin, when it is one this signal chose; otherwise null. */
   let inspectedLamp = $state<Lamp | null>(null);
 
-  function pinClicked(output: PinOutput, state: PinState): void {
+  function pinClicked(output: PinOutput, state: PinGridState): void {
     if (state === 'sibling') return;
     if (state === 'outside' || heldOutside(output)) {
       inspectedOwner = inspectedOwner === output.owner ? null : output.owner;
@@ -288,9 +255,6 @@
         />
       </div>
     {/if}
-    {#if view.finishError}
-      <p class="error" role="alert">{view.finishError}</p>
-    {/if}
   </div>
 
   {#if signal}
@@ -317,24 +281,15 @@
             </div>
           {/each}
         </div>
-        {#if signalWarnings.length > 0}
-          <div class="lamp-warnings">
-            <FacilityEditorWarnings
+        {#if partMessages.length > 0 || signalWarnings.length > 0}
+          <div class="part-messages">
+            <FacilityPartMessages
               facilityId={view.facilityId}
               edits={view.checkEdits}
-              show="part"
               partId={signal.signalId}
+              messages={partMessages}
               select={(warning) => lampOfWarning(warning) === null || lampOfWarning(warning) === selectedLamp}
             />
-          </div>
-        {/if}
-        {#if attentionTexts.length > 0}
-          <div class="attention">
-              <ul class="issues" aria-label="Choices needing attention">
-              {#each attentionTexts as text}
-                <li>{text}</li>
-              {/each}
-            </ul>
           </div>
         {/if}
         <label class="radio-choice unavailable">
@@ -351,7 +306,7 @@
           {:else}
           <PinGrid
             outputs={host.outputs}
-            {pinView}
+            pinView={pinViewOf}
             onPinClick={pinClick}
             legend={PIN_LEGEND}
             ariaLabel={`Pins on ${hostName(host.nodeKey)}`}
@@ -397,12 +352,9 @@
   .wiring-head .field-label { margin: 0; }
   .selected-heading { margin: 10px 0 6px; }
   .evidence-note { margin: 0; }
-  .error { margin: 8px 0 0; color: var(--fluent-dangerBackground); }
   .wiring-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-bottom: 12px; }
   .wiring-title .selected-heading { margin: 0; }
   .wiring-progress { margin-left: auto; color: var(--text-muted, #666); font-size: 12px; }
-  .attention { margin: 10px 0; padding: 10px 12px; border-left: 3px solid #d17b0f; border-radius: 3px; background: #fff7e6; color: var(--text-secondary, #424242); font-size: 12px; }
-  .issues { margin: 0; padding-left: 18px; font-size: 12px; }
   .wiring-columns { grid-template-columns: minmax(260px, .8fr) minmax(0, 1.4fr); }
   .head-card { margin-bottom: 10px; padding: 10px 12px; border: 1px solid var(--abs-border); border-radius: 6px; }
   .head-card h4 { margin: 0; font-size: 13px; }
@@ -416,7 +368,7 @@
   .lamp-pick:disabled { cursor: default; }
   .lamp-row.active .lamp-pick { border: 2px solid var(--abs-brand); padding: 4px 7px; background: var(--abs-selected); font-weight: 650; }
   .lamp-warn { color: var(--fluent-warningGlyph, #bc4b09); font-weight: 700; }
-  .lamp-warnings { margin: 10px 0; }
+  .part-messages { margin: 10px 0; }
   .lamp-pin { color: var(--abs-muted); font-weight: 400; }
   .lamp-pin.none { font-style: italic; }
 </style>

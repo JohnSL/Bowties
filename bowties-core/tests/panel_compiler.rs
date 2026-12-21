@@ -20,7 +20,7 @@ fn clr(n: u8) -> [u8; 8] {
 }
 
 fn free_outputs() -> Vec<SignalOutput> {
-    (1..=16).map(|ordinal| SignalOutput { ordinal, label: format!("#{ordinal}"), owner: None, facility: None, contested_by: Vec::new() }).collect()
+    (1..=16).map(|ordinal| SignalOutput { ordinal, label: format!("#{ordinal}"), owner: None, facility: None, contested_by: Vec::new(), pin_claimants: Vec::new() }).collect()
 }
 
 fn board(node: &str) -> PanelBoardFacts {

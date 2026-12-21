@@ -4,6 +4,8 @@
  * `facilityWarnings`) to text; a new warning kind fails to compile here.
  */
 import type { FieldRoleDto, UncheckedFacilityDto } from '$lib/api/reread';
+import type { PinClaimant } from '$lib/api/signaling';
+import { claimantText } from './pinOwnerText';
 
 const LAMP_WORD = { red: 'Red', green: 'Green' } as const;
 const ASPECT_WORD = { stop: 'Stop', approach: 'Approach', clear: 'Clear' } as const;
@@ -39,7 +41,7 @@ export type FacilityWarning =
       /** The field's domain role from the emit stage, as data (worded by `fieldRoleText`); `null` when none. */
       role: FieldRoleDto | null;
     }
-  | { kind: 'pinClash'; entryId: string; nodeKey: string; pin: number; pinLabel: string; claimant: string }
+  | { kind: 'pinClash'; entryId: string; nodeKey: string; pin: number; pinLabel: string; claimant: PinClaimant; claimantPartName: string | null }
   | { kind: 'unchecked'; reason: UncheckedFacilityDto['reason']; detail: string };
 
 /** Pass this to get the editor form; `outcome` says what Done does with a mismatch. */
@@ -66,7 +68,7 @@ export function facilityWarningText(warning: FacilityWarning, editor?: EditorWor
         : `${base} Done changes it to ${outcome.value}.`;
     }
     case 'pinClash':
-      return `Pin ${warning.pinLabel} is also used by ${warning.claimant}`;
+      return `Pin ${warning.pinLabel} is also used by ${claimantText(warning.claimant, warning.claimantPartName)}`;
     case 'unchecked':
       return editor
         ? "Bowties can't compare this facility with the board, so Done may change values set outside Bowties."

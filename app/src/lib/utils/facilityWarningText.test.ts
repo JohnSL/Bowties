@@ -28,10 +28,11 @@ describe('facilityWarningText', () => {
 
   it('words a pin clash the same in both forms', () => {
     const clash: FacilityWarning = {
-      kind: 'pinClash', entryId: 'e1', nodeKey: '020157000001', pin: 8, pinLabel: '#8 H2-L', claimant: 'signal mast 1',
+      kind: 'pinClash', entryId: 'e1', nodeKey: '020157000001', pin: 8, pinLabel: '#8 H2-L',
+      claimant: { kind: 'mast', mast: 1, facility: { facilityId: 'f-1', name: 'Test' }, partId: 's1', lamp: 'red' }, claimantPartName: 'B3 East',
     };
-    expect(facilityWarningText(clash)).toBe('Pin #8 H2-L is also used by signal mast 1');
-    expect(facilityWarningText(clash, {})).toBe('Pin #8 H2-L is also used by signal mast 1');
+    expect(facilityWarningText(clash)).toBe('Pin #8 H2-L is also used by B3 East · Red (Test)');
+    expect(facilityWarningText(clash, {})).toBe('Pin #8 H2-L is also used by B3 East · Red (Test)');
   });
 
   it('words an unchecked facility for the card and the editor', () => {

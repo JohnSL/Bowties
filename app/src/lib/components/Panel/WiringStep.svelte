@@ -7,17 +7,16 @@
    */
   import type { PanelEditorView } from './panelEditorView';
   import type { PanelEditorActions } from '$lib/orchestration/panelEditorOrchestrator';
-  import type { PanelWiringPin, PinOwner } from '$lib/api/panels';
-  import { conflictSubLabel, joinClaimantNames } from '$lib/utils/pinClaimants';
+  import { pinLegend, pinView, type PinHold, type PinViewContext } from '$lib/utils/pinView';
+  import { pinOwnedElsewhereText } from '$lib/utils/wiringIssueText';
   import { effectiveLayoutStore } from '$lib/layout';
-  import { facilityWarningText } from '$lib/utils/facilityWarningText';
   import { warnedPartIds } from '$lib/utils/facilityWarningParts';
   import { toCanonicalNodeKey } from '$lib/utils/nodeKey';
-  import FacilityEditorWarnings from '$lib/components/Facilities/FacilityEditorWarnings.svelte';
+  import FacilityPartMessages, { type PartMessage } from '$lib/components/Facilities/FacilityPartMessages.svelte';
   import { signalLccName as boardName } from '$lib/components/SignalLcc/signalLccLabel';
   import SignalLccPicker from '$lib/components/SignalLcc/SignalLccPicker.svelte';
   import OutsideOwnerRelease from '$lib/components/SignalLcc/OutsideOwnerRelease.svelte';
-  import PinGrid, { type PinGridPinView, type PinGridState } from '$lib/components/SignalLcc/PinGrid.svelte';
+  import PinGrid, { type PinGridPinView } from '$lib/components/SignalLcc/PinGrid.svelte';
 
   let { view, actions }: { view: PanelEditorView; actions: PanelEditorActions } = $props();
 
@@ -30,87 +29,49 @@
   /** The facility's warnings (one list, read through the facade), and the blocks that have any. */
   const warnings = $derived(effectiveLayoutStore.facilityWarnings(view.facilityId));
   const warnedEntryIds = $derived(new Set(warnedPartIds(warnings, view.entries.map((entry) => entry.entryId))));
-  /** The saved pin clash on this block's pin, which names the other user in the shared wording. */
-  const clashAt = (entryId: string, nodeKey: string, output: number) =>
-    warnings.find(
-      (warning) =>
-        warning.kind === 'pinClash' && warning.entryId === entryId && warning.pin === output &&
-        toCanonicalNodeKey(warning.nodeKey) === toCanonicalNodeKey(nodeKey),
-    );
+  const PIN_LEGEND = pinLegend('block', false);
 
-  const PIN_LEGEND: Array<{ state: PinGridState; text: string }> = [
-    { state: 'free', text: 'Free' },
-    { state: 'selected', text: 'This block' },
-    { state: 'conflict', text: 'Selected · in conflict' },
-    { state: 'sibling', text: 'Used by another block on this panel' },
-    { state: 'outside', text: 'Used outside Bowties' },
-    { state: 'facility', text: 'Used by Bowties elsewhere' },
-  ];
-
-  const claimantName = (owner: PinOwner): string =>
-    owner.kind === 'outside' ? owner.description : owner.kind === 'free' ? '' : owner.name;
-
-  /** Everyone else the board says holds this pin: its claimants other than this panel itself. */
-  const otherClaimants = (pin: PanelWiringPin): string[] =>
-    [pin.owner, ...(pin.alsoUsedBy ?? [])]
-      .filter((claimant) => !(claimant.kind === 'panel' && claimant.facilityId === view.facilityId))
-      .map(claimantName)
-      .filter(Boolean);
-
-  /** The holder of a pin within this editor session, then the saved owner from the facts. */
-  function describe(pin: PanelWiringPin): { state: PinGridState; who: string; subLabel?: string; own?: boolean } {
-    const holder = board ? view.entryHolding(board.nodeKey, pin.output) : undefined;
-    if (holder) {
-      if (holder.entryId !== selected?.entryId) return { state: 'sibling', who: holder.blockName };
-      const others = otherClaimants(pin);
-      const clash = board ? clashAt(holder.entryId, board.nodeKey, pin.output) : undefined;
-      const names = clash?.kind === 'pinClash' ? [clash.claimant] : others;
-      return others.length > 0
-        ? { state: 'conflict', who: 'This block', subLabel: conflictSubLabel(names), own: true }
-        : { state: 'selected', who: 'This block' };
-    }
-    const { owner } = pin;
-    if (pin.alsoUsedBy?.length) {
-      return { state: 'facility', who: joinClaimantNames([owner, ...pin.alsoUsedBy].map(claimantName)) };
-    }
-    switch (owner.kind) {
-      case 'outside': return { state: 'outside', who: `Outside Bowties · “${owner.description}”` };
-      case 'facility': return { state: 'facility', who: owner.name };
-      case 'panel': return owner.facilityId === view.facilityId ? { state: 'free', who: 'Free' } : { state: 'facility', who: owner.name };
-      default: return { state: 'free', who: 'Free' };
-    }
+  /** What the edit holds on a pin: this block's own, or another block's. */
+  function heldBy(output: number): PinHold | null {
+    const holder = board ? view.entryHolding(board.nodeKey, output) : undefined;
+    if (!holder) return null;
+    return holder.entryId === selected?.entryId ? { kind: 'selected', who: 'This block' } : { kind: 'sibling', who: holder.blockName };
   }
+
+  const pinContext = $derived<PinViewContext>({
+    facilityId: view.facilityId,
+    partNoun: 'block',
+    partName: (claimant) => effectiveLayoutStore.claimantPartName(claimant),
+    held: heldBy,
+  });
 
   /**
-   * A lamp's blocking message. A pin clash the layout facade knows by name replaces the core's
-   * generic "another facility or mast" text, so the other user is named once, in the shared wording.
+   * A lamp's blocking message. A pin owned elsewhere names the other users the board reports, in the
+   * shared wording, in place of the core's generic "another facility or mast" text.
    */
-  function issueText(issue: { code: string; entryId: string; detail: string }): string {
+  function issueText(issue: { code: string; entryId: string; nodeKey: string; output: number; detail: string }): string {
     if (issue.code !== 'pinOwnedElsewhere') return issue.detail;
-    const clash = warnings.find((warning) => warning.kind === 'pinClash' && warning.entryId === issue.entryId);
-    return clash ? facilityWarningText(clash) : issue.detail;
+    const pin = view.boards
+      .find((candidate) => toCanonicalNodeKey(candidate.nodeKey) === toCanonicalNodeKey(issue.nodeKey))
+      ?.pins.find((candidate) => candidate.output === issue.output);
+    return pinOwnedElsewhereText(pin?.label ?? `#${issue.output}`, pin?.claimants ?? [], pinContext, issue.detail);
   }
-  /** The block's blocking issue already states its pin clash, so the list does not say it again. */
-  const blockedByClash = $derived(
-    !!selected && view.issuesFor(selected.entryId).some((issue) => issue.code === 'pinOwnedElsewhere'),
-  );
+  /** The selected block's blocking messages: its check issues (a clash carries its pin) and the release issues. */
+  const partMessages = $derived<PartMessage[]>([
+    ...(selected ? view.issuesFor(selected.entryId) : []).map((issue): PartMessage => ({
+      severity: 'blocking',
+      text: issueText(issue),
+      clashPin: issue.code === 'pinOwnedElsewhere' ? { nodeKey: issue.nodeKey, output: issue.output } : undefined,
+    })),
+    ...view.releaseIssues.map((issue): PartMessage => ({ severity: 'blocking', text: issue.detail })),
+  ]);
   const pending = $derived(view.pendingRelease);
   const pendingPinLabel = $derived(pending ? pinLabel(pending.nodeKey, pending.output) : '');
 
-  function pinSummary(pin: PanelWiringPin, info: ReturnType<typeof describe>): string {
-    if (info.state === 'conflict') return `${info.who}, in conflict: ${info.subLabel?.replace(/^Also/, 'also')}`;
-    return !info.own && (info.state === 'sibling' || pin.alsoUsedBy?.length) ? `Used by ${info.who}` : info.who;
-  }
-
-  function pinView(output: number): PinGridPinView {
+  function pinViewOf(output: number): PinGridPinView {
     const pin = board?.pins.find((candidate) => candidate.output === output);
     if (!pin) return { state: 'free', who: '', ariaLabel: `#${output}`, disabled: true };
-    const info = describe(pin);
-    return {
-      ...info,
-      ariaLabel: `${pin.label}: ${pinSummary(pin, info)}`,
-      disabled: !info.own && (info.state === 'facility' || info.state === 'sibling'),
-    };
+    return pinView(pin, pinContext);
   }
 </script>
 
@@ -192,7 +153,7 @@
           <div class="field-label">Pin</div>
           <PinGrid
             outputs={(board?.pins ?? []).map((pin) => ({ ordinal: pin.output, label: pin.label }))}
-            {pinView}
+            pinView={pinViewOf}
             onPinClick={(output) => board && actions.pinClick(board.nodeKey, output)}
             legend={PIN_LEGEND}
             ariaLabel={`Pins on ${board ? boardName(board.nodeKey) : 'board'}`}
@@ -207,19 +168,12 @@
             onRelease={() => void actions.confirmRelease()}
           />
         {/if}
-        {#each view.issuesFor(selected.entryId) as issue (issue.detail)}
-          <div class="note error" role="alert">{issueText(issue)}</div>
-        {/each}
-        <FacilityEditorWarnings
+        <FacilityPartMessages
           facilityId={view.facilityId}
           edits={view.checkEdits}
-          show="part"
           partId={selected.entryId}
-          select={(warning) => !(warning.kind === 'pinClash' && blockedByClash)}
+          messages={partMessages}
         />
-        {#each view.releaseIssues as issue (issue.detail)}
-          <div class="note error" role="alert">{issue.detail}</div>
-        {/each}
         {#if view.message}
           <div class={`note ${view.message.kind}`} role="status">{view.message.text}</div>
         {/if}
