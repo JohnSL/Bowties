@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  export type PinGridState = 'selected' | 'mine' | 'sibling' | 'facility' | 'outside' | 'free';
+  export type PinGridState = 'selected' | 'conflict' | 'mine' | 'sibling' | 'facility' | 'outside' | 'free';
 
   export interface PinGridPinView {
     state: PinGridState;
@@ -9,6 +9,8 @@
     disabled?: boolean;
     /** A warning mark after the who line (a pin held outside Bowties). */
     mark?: boolean;
+    /** `conflict` only: a visible line naming the other user(s) of the pin. */
+    subLabel?: string;
     inspected?: boolean;
     /** Exposed as `data-owner` so a caller can return focus to a pin. */
     dataOwner?: string;
@@ -60,6 +62,9 @@
       >
         <span class="pin-label">{output.label}</span>
         <span class="pin-who">{view.who}{#if view.mark} <span class="held-mark" aria-hidden="true">⚠</span>{/if}</span>
+        {#if view.state === 'conflict'}
+          <span class="pin-conflict"><span class="conflict-mark" aria-hidden="true">⚠</span> {view.subLabel}</span>
+        {/if}
       </button>
     {/each}
   {/each}
@@ -84,7 +89,10 @@
   .pin.mine { border-color: var(--abs-brand, var(--pe-brand, #0f6cbd)); background: var(--abs-selected, var(--pe-selected, #ebf3fc)); }
   .pin.mine .pin-who { color: var(--abs-brand-hover, var(--pe-brand-hover, #115ea3)); font-weight: 650; }
   .pin.selected { border-color: var(--abs-brand, var(--pe-brand, #0f6cbd)); background: var(--abs-brand, var(--pe-brand, #0f6cbd)); color: #fff; box-shadow: 0 0 0 2px var(--abs-selected, var(--pe-selected, #ebf3fc)); }
-  .pin.selected .pin-who { color: #fff; }
+  .pin.selected .pin-who, .pin.conflict .pin-who { color: #fff; }
+  .pin.conflict { border: 2px solid var(--fluent-warningGlyph, #bc4b09); background: var(--abs-brand, var(--pe-brand, #0f6cbd)); color: #fff; box-shadow: 0 0 0 2px var(--abs-selected, var(--pe-selected, #ebf3fc)); }
+  .pin .pin-conflict { max-width: 100%; padding: 0 3px; border-radius: 2px; background: #fff; color: #242424; font-size: 10px; font-weight: 650; white-space: normal; text-align: center; }
+  .pin .conflict-mark { color: var(--fluent-warningGlyph, #bc4b09); font-weight: 700; }
   .pin.facility, .pin.sibling { background: #eef1f5; color: var(--abs-muted, var(--pe-muted, #616161)); }
   .pin.outside { border-style: dashed; border-color: #b07a00; background: #fff8e6; color: var(--abs-text-secondary, var(--pe-text, #424242)); }
   .pin.outside:hover, .pin.outside.inspected { border-style: solid; box-shadow: 0 0 0 2px #f3dca0; }
@@ -95,6 +103,7 @@
   .pin-key span { display: inline-flex; align-items: center; gap: 4px; }
   .pin-key i { display: inline-block; width: 12px; height: 12px; border: 1px solid var(--abs-border, var(--pe-border, #d1d1d1)); border-radius: 3px; background: #fff; }
   .pin-key i.selected { border-color: var(--abs-brand, var(--pe-brand, #0f6cbd)); background: var(--abs-brand, var(--pe-brand, #0f6cbd)); }
+  .pin-key i.conflict { border: 2px solid var(--fluent-warningGlyph, #bc4b09); background: var(--abs-brand, var(--pe-brand, #0f6cbd)); }
   .pin-key i.mine { border-color: var(--abs-brand, var(--pe-brand, #0f6cbd)); background: var(--abs-selected, var(--pe-selected, #ebf3fc)); }
   .pin-key i.facility, .pin-key i.sibling { background: #eef1f5; }
   .pin-key i.outside { border-style: dashed; border-color: #b07a00; background: #fff8e6; }

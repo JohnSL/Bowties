@@ -10,6 +10,7 @@
   import DialogTitle from '$lib/components/Dialog/DialogTitle.svelte';
   import DialogActions from '$lib/components/Dialog/DialogActions.svelte';
   import Button from '$lib/components/Dialog/Button.svelte';
+  import FacilityEditorWarnings from '$lib/components/Facilities/FacilityEditorWarnings.svelte';
   import BlocksStep from './BlocksStep.svelte';
   import WiringStep from './WiringStep.svelte';
 
@@ -35,6 +36,7 @@
     const need = bar.wiring.needLamp;
     return { text: `${need} need${need === 1 ? 's' : ''} a lamp`, tone: 'attn' };
   });
+  const entryIds = $derived(view.entries.map((entry) => entry.entryId));
   const needLamp = $derived(typeof bar.wiring === 'object' ? bar.wiring.needLamp : 0);
 
 </script>
@@ -65,6 +67,9 @@
     {#if view.finishError}
       <p class="error" role="alert">{view.finishError}</p>
     {/if}
+    {#if view.mode === 'edit'}
+      <FacilityEditorWarnings facilityId={view.facilityId} edits={view.checkEdits} partIds={entryIds} />
+    {/if}
     {#if view.step === 'wiring' && needLamp > 0}
       <p class="lamp-note">{needLamp} block{needLamp === 1 ? '' : 's'} without a lamp. Done saves the panel as Incomplete.</p>
     {/if}
@@ -83,8 +88,11 @@
       {#if view.step === 'blocks'}
         <Button appearance="primary" onclick={() => intents.goTo('wiring')}>Next: Wiring</Button>
       {:else}
+        {#if view.mode === 'edit'}
+          <FacilityEditorWarnings facilityId={view.facilityId} edits={view.checkEdits} show="doneChanges" />
+        {/if}
         <Button appearance="secondary" onclick={() => intents.goTo('blocks')}>Back</Button>
-        <Button appearance="primary" onclick={intents.finish}>Done</Button>
+        <Button appearance="primary" disabled={!view.canFinish} onclick={intents.finish}>Done</Button>
       {/if}
     </DialogActions>
   {/snippet}

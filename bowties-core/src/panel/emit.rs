@@ -6,7 +6,7 @@
 //! rows or board row lists, so the same input always produces the same edits.
 //! It also declares which written paths are inputs read back from the node.
 
-use crate::signaling::compiler::{direct_lamp_path, EditValue, NodeConfigEdit};
+use crate::signaling::compiler::{direct_lamp_path, EditValue, FieldRole, NodeConfigEdit, PanelLampField};
 
 /// Every lamp of a panel, resolved, in entry order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -17,6 +17,8 @@ pub struct PanelEmitInput {
 /// One lamp's resolved board data.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LampEmit {
+    /// The panel entry the lamp belongs to, carried onto every edit it writes.
+    pub entry_id: String,
     pub node_key: String,
     /// 1-based Direct Lamp row the lamp occupies.
     pub row: u32,
@@ -42,15 +44,21 @@ pub fn emit_panel(input: &PanelEmitInput) -> PanelEmit {
     let mut out = PanelEmit::default();
     for lamp in &input.lamps {
         let path = direct_lamp_path(lamp.row);
-        let mut push = |leaf: &str, value: EditValue| {
-            out.edits.push(NodeConfigEdit { node_key: lamp.node_key.clone(), path: format!("{path}/{leaf}"), value });
+        let mut push = |leaf: &str, field: PanelLampField, value: EditValue| {
+            out.edits.push(NodeConfigEdit {
+                node_key: lamp.node_key.clone(),
+                path: format!("{path}/{leaf}"),
+                value,
+                part_id: Some(lamp.entry_id.clone()),
+                role: Some(FieldRole::PanelLamp { field }),
+            });
         };
         if let Some(pin) = lamp.pin {
-            push("Lamp Selection", EditValue::Int { value: i64::from(pin) });
+            push("Lamp Selection", PanelLampField::Pin, EditValue::Int { value: i64::from(pin) });
         }
-        push("Lamp On", EditValue::EventId { bytes: lamp.on });
-        push("Lamp Off", EditValue::EventId { bytes: lamp.off });
-        push("Lamp Description", EditValue::String { value: lamp.name.clone() });
+        push("Lamp On", PanelLampField::OnEvent, EditValue::EventId { bytes: lamp.on });
+        push("Lamp Off", PanelLampField::OffEvent, EditValue::EventId { bytes: lamp.off });
+        push("Lamp Description", PanelLampField::Description, EditValue::String { value: lamp.name.clone() });
         out.node_read.push((lamp.node_key.clone(), format!("{path}/Lamp Selection")));
     }
     group_edits_by_node(&mut out.edits);

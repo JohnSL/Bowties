@@ -364,7 +364,7 @@ describe('RailroadPanel Panel edit (Spec 021 / S4)', () => {
     await fireEvent.click(within(editor).getByRole('button', { name: 'Done' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Eagle Creek fascia' })).not.toBeInTheDocument());
 
-    const lamps = (seen[0] as { lamps: Array<{ name: string; output: number }> }).lamps;
+    const lamps = (seen.at(-1) as { lamps: Array<{ name: string; output: number }> }).lamps;
     expect(lamps.map((l) => l.output).sort((a, b) => a - b)).toEqual([3, 12]);
     const drafts = configChangesStore.draftEntries();
     expect(drafts).toHaveLength(1);
@@ -419,7 +419,7 @@ describe('RailroadPanel Panel edit (Spec 021 / S4)', () => {
 
     await fireEvent.click(within(editor).getByRole('button', { name: 'Done' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Eagle Creek fascia' })).not.toBeInTheDocument());
-    expect(seen[0].release).toEqual([{ nodeKey: BOARD, owner: 'Direct lamp 5' }]);
+    expect(seen.at(-1)!.release).toEqual([{ nodeKey: BOARD, owner: 'Direct lamp 5' }]);
     const drafts = configChangesStore.draftEntries();
     expect(drafts.map((d) => (d.value as { value: number }).value).sort((a, b) => a - b)).toEqual([0, 12]);
   }, 15000);

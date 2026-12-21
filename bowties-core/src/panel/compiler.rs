@@ -125,7 +125,7 @@ pub fn compile_panel(input: &PanelCompileInput) -> PanelCompilation {
     for (lamp, row) in input.lamps.iter().zip(assigned) {
         let Some(row) = row else { continue };
         let (on, off) = lamp_events(input, lamp).expect("validated lamp has events");
-        emit.lamps.push(LampEmit { node_key: lamp.node_key.clone(), row, pin: Some(lamp.output), on, off, name: lamp.name.clone() });
+        emit.lamps.push(LampEmit { entry_id: lamp.entry_id.clone(), node_key: lamp.node_key.clone(), row, pin: Some(lamp.output), on, off, name: lamp.name.clone() });
         out.assignments.push(PanelRowAssignment { entry_id: lamp.entry_id.clone(), node_key: lamp.node_key.clone(), row });
     }
     out.edits = emit_panel(&emit).edits;

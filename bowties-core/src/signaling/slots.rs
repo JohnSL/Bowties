@@ -729,7 +729,7 @@ mod tests {
         let tree = tree();
         let indexes = HashMap::from([(NODE.to_string(), LeafPathIndex::new(&tree))]);
         let bytes = [1, 2, 3, 4, 5, 6, 7, 8];
-        let edit = |path: &str, value| NodeConfigEdit { node_key: NODE.into(), path: path.into(), value };
+        let edit = |path: &str, value| NodeConfigEdit { node_key: NODE.into(), path: path.into(), value, part_id: None, role: None };
         let resolved = resolve_edits(
             &indexes,
             &[
@@ -777,7 +777,7 @@ mod tests {
     fn unknown_path_and_type_mismatch_are_errors() {
         let tree = tree();
         let indexes = HashMap::from([(NODE.to_string(), LeafPathIndex::new(&tree))]);
-        let edit = |path: &str, value| NodeConfigEdit { node_key: NODE.into(), path: path.into(), value };
+        let edit = |path: &str, value| NodeConfigEdit { node_key: NODE.into(), path: path.into(), value, part_id: None, role: None };
         let err = resolve_edits(&indexes, &[edit("Rule to Aspect/Mast[9]/Mast Processing", EditValue::Int { value: 1 })])
             .unwrap_err();
         assert!(matches!(err, SlotsError::UnknownPath { .. }));

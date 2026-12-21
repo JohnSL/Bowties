@@ -10,8 +10,11 @@ import BlockSignalsEditor from './BlockSignalsEditor.svelte';
 import WiringStep from './WiringStep.svelte';
 import { fakeView, previewWith, spyActions } from './editorTestSupport';
 import type { SignalOutputHost } from '$lib/api/signaling';
+import { facilitiesStore } from '$lib/stores/facilities.svelte';
 import type { DiscoveredNode } from '$lib/api/tauri';
 import { nodeInfoStore } from '$lib/stores/nodeInfo';
+import { mismatchesStore } from '$lib/stores/mismatches.svelte';
+import type { FieldRoleDto, MismatchDto } from '$lib/api/reread';
 
 const NODE_A = '020157100997';
 const NODE_B = '020157100A01';
@@ -329,6 +332,59 @@ describe('WiringStep', () => {
     expect(actions.placeLamp).toHaveBeenCalledWith('sig-1', 'red', 3);
   });
 
+  it('names the signal of this facility that uses a pin\'s mast, and the pin stays choosable', async () => {
+    facilitiesStore.hydrateBaseline([{
+      facilityId: 'fac-1', templateId: 'automatic-block-signals', name: 'Mill Signals', slotBindings: {},
+      blockSignals: { signals: [{ signalId: 'sig-9', name: 'Mill East', resources: { nodeKey: NODE_A, mast: 2, trackCircuits: [] } }] },
+    } as never]);
+    const actions = show({ facilityId: 'fac-1', wiringFor: chosen(NODE_A, null, null) });
+    const grid = screen.getByRole('group', { name: 'Pins on Yard Signals' });
+    const own = within(grid).getByRole('button', { name: '#3 H2-R: Mill East (this facility)' });
+    expect(own).toBeEnabled();
+    expect(own).toHaveTextContent(/^#3 H2-R\s*Mill East$/);
+    await fireEvent.click(own);
+    expect(actions.placeLamp).toHaveBeenCalledWith('sig-1', 'red', 3);
+    facilitiesStore.reset();
+  });
+  it('names an own mast by its signal beside the other claimants of a contested pin', () => {
+    facilitiesStore.hydrateBaseline([{
+      facilityId: 'fac-1', templateId: 'automatic-block-signals', name: 'Mill Signals', slotBindings: {},
+      blockSignals: { signals: [{ signalId: 'sig-9', name: 'Mill East', resources: { nodeKey: NODE_A, mast: 2, trackCircuits: [] } }] },
+    } as never]);
+    const contested: SignalOutputHost[] = [{
+      ...HOSTS[0],
+      outputs: [{
+        ordinal: 3, label: '#3 H2-R', owner: 'Mast 2', facility: { facilityId: 'fac-1', name: 'Mill Signals' },
+        contestedBy: [{ owner: 'Direct lamp 1', facility: { facilityId: 'pnl-1', name: 'Test Panel' } }],
+      }],
+    }];
+    show({ facilityId: 'fac-1', outputHosts: contested, wiringFor: chosen(NODE_A, null, null) });
+
+    const pin = within(screen.getByRole('group', { name: 'Pins on Yard Signals' })).getByRole('button', { name: /#3 H2-R/ });
+    expect(pin).toHaveAccessibleName('#3 H2-R: Used by Mill East and Test Panel');
+    expect(pin).toHaveTextContent(/^#3 H2-R\s*Mill East and Test Panel$/);
+    facilitiesStore.reset();
+  });
+
+  it('names an own mast by its signal when another claimant is listed first on a contested pin', () => {
+    facilitiesStore.hydrateBaseline([{
+      facilityId: 'fac-1', templateId: 'automatic-block-signals', name: 'Mill Signals', slotBindings: {},
+      blockSignals: { signals: [{ signalId: 'sig-9', name: 'Mill East', resources: { nodeKey: NODE_A, mast: 2, trackCircuits: [] } }] },
+    } as never]);
+    const contested: SignalOutputHost[] = [{
+      ...HOSTS[0],
+      outputs: [{
+        ordinal: 3, label: '#3 H2-R', owner: 'Direct lamp 1', facility: { facilityId: 'pnl-1', name: 'Test Panel' },
+        contestedBy: [{ owner: 'Mast 2', facility: { facilityId: 'fac-1', name: 'Mill Signals' } }],
+      }],
+    }];
+    show({ facilityId: 'fac-1', outputHosts: contested, wiringFor: chosen(NODE_A, null, null) });
+
+    const pin = within(screen.getByRole('group', { name: 'Pins on Yard Signals' })).getByRole('button', { name: /#3 H2-R/ });
+    expect(pin).toHaveAccessibleName('#3 H2-R: Used by Test Panel and Mill East');
+    expect(pin).toHaveTextContent(/^#3 H2-R\s*Test Panel and Mill East$/);
+    facilitiesStore.reset();
+  });
   it('sends the selected lamp and an assigned pin so the store can clear or swap it', async () => {
     const actions = show({ wiringFor: chosen(NODE_A, 1, 2) });
     const grid = screen.getByRole('group', { name: 'Pins on Yard Signals' });
@@ -452,5 +508,92 @@ describe('WiringStep', () => {
       showWithOwners();
       expect(screen.getByRole('button', { name: /#3 H2-R: Used by Mill Signals/ })).toBeDisabled();
     });
+  });
+});
+
+describe('WiringStep facility warnings at the lamp (Spec 022 / S8c T10)', () => {
+  const warned = (role: FieldRoleDto | undefined, offset: string, partId = 'sig-1'): MismatchDto => ({
+    nodeKey: NODE_A, path: `p${offset}`, space: 253, offset, elementPath: null,
+    kind: 'valueBreaksRule', effectiveValue: '8', rule: { kind: 'fixed', value: '10' },
+    owner: { kind: 'facility', facilityId: 'facility-under-edit', name: 'Cedar Hill', partId, ...(role ? { role } : {}) },
+    restoreValue: '10', resolutions: ['restore', 'changeSetup', 'leave'], explanations: [],
+  });
+  const RED = warned({ kind: 'signalLamp', lamp: 'red', lampIndex: 1, aspect: 'stop' }, '0x00000010');
+  const GREEN = warned({ kind: 'signalLamp', lamp: 'green', lampIndex: 1, aspect: 'clear' }, '0x00000020');
+  const RED_TEXT = /Red lamp · Stop is 8; the saved setting is 10\./;
+  const GREEN_TEXT = /Green lamp · Clear is 8; the saved setting is 10\./;
+  const edit = (address: number) => ({ nodeKey: NODE_A, space: 253, address, path: 'p', value: { type: 'int' as const, value: 10 } });
+
+  const showEdit = (mismatches: MismatchDto[], extra = {}) => {
+    mismatchesStore.replace({ mismatches, unchecked: [], pinClashes: [] }, 1);
+    return show({ mode: 'edit', wiringFor: chosen(NODE_A, 1, 2), ...extra });
+  };
+  afterEach(() => mismatchesStore.reset());
+
+  it('marks only the lamp that has a warning, by name and not by colour alone', () => {
+    showEdit([RED]);
+    expect(screen.getByRole('button', { name: 'Red lamp: #1 H1-R, has a warning' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Green lamp: #2 H1-G' })).toBeInTheDocument();
+  });
+
+  it("shows the selected lamp's message below, in the editor wording with what Done does, and the other lamp's on selecting it", async () => {
+    showEdit([RED, GREEN], { checkEdits: [edit(16)] });
+    expect(screen.getByText(/Red lamp · Stop is 8; the saved setting is 10\. Done puts back 10\./)).toBeInTheDocument();
+    expect(screen.queryByText(GREEN_TEXT)).not.toBeInTheDocument();
+    await fireEvent.click(screen.getByRole('button', { name: /^Green lamp/ }));
+    expect(screen.getByText(GREEN_TEXT)).toBeInTheDocument();
+    expect(screen.queryByText(RED_TEXT)).not.toBeInTheDocument();
+  });
+
+  it('shows a warning about the signal but no lamp whenever the signal is selected, and none about another signal', () => {
+    showEdit([warned(undefined, '0x00000030'), warned({ kind: 'signalLamp', lamp: 'red', lampIndex: 1, aspect: 'stop' }, '0x00000040', 'sig-other')]);
+    expect(screen.getByText(/is 8; the saved setting is 10\./)).toBeInTheDocument();
+    expect(screen.getAllByText(/the saved setting is 10/)).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: /^(Red|Green) lamp.*has a warning/ })).not.toBeInTheDocument();
+  });
+
+  it('keeps a mismatch out of the blocking issues, which are what disable Done', () => {
+    showEdit([RED]);
+    expect(screen.queryByRole('list', { name: 'Choices needing attention' })).not.toBeInTheDocument();
+    expect(screen.getByText(RED_TEXT).closest('.attention')).toBeNull();
+  });
+
+  it('marks the warned signal in the diagram and on its heading, not an unwarned one', () => {
+    const second = { ...previewWith().signals[0], signalId: 'sig-2', name: 'Cedar Hill West' };
+    showEdit([RED], { preview: previewWith([previewWith().signals[0], second]) });
+    expect(screen.getByRole('button', { name: /^Configure Cedar Hill East; .*, has a warning$/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Configure Cedar Hill West; protects [^,]*$/ })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Cedar Hill East, has a warning' })).toBeInTheDocument();
+  });
+
+  it('shows no lamp warning while creating a facility', () => {
+    mismatchesStore.replace({ mismatches: [RED], unchecked: [], pinClashes: [] }, 1);
+    show({ wiringFor: chosen(NODE_A, 1, 2) });
+    expect(screen.queryByText(RED_TEXT)).not.toBeInTheDocument();
+  });
+});
+
+describe("WiringStep pin map: the selected lamp's pin in conflict (Spec 022 / S8c T10)", () => {
+  const contested: SignalOutputHost[] = [{
+    ...HOSTS[0],
+    outputs: [
+      { ordinal: 1, label: '#1 H1-R', owner: 'Direct lamp 1', contestedBy: [{ owner: 'Mast 2', facility: { facilityId: 'fac-1', name: 'Mill Signals' } }] },
+      { ordinal: 2, label: '#2 H1-G', owner: null },
+    ],
+  }];
+
+  it("draws the selected lamp's contested pin in the conflict state naming the other users, with a legend entry", () => {
+    show({ outputHosts: contested, wiringFor: chosen(NODE_A, 1, 2) });
+    const pin = within(screen.getByRole('group', { name: 'Pins on Yard Signals' })).getByRole('button', { name: /#1 H1-R/ });
+    expect(pin).toHaveClass('conflict');
+    expect(pin).toHaveTextContent(/Also used by Direct lamp 1 and Mill Signals/);
+    expect(pin).toBeEnabled();
+    expect(screen.getByText('Selected · in conflict')).toBeInTheDocument();
+  });
+
+  it('leaves an uncontested selected pin in the selected state', () => {
+    show({ outputHosts: contested, wiringFor: chosen(NODE_A, 2, 1) });
+    const pin = within(screen.getByRole('group', { name: 'Pins on Yard Signals' })).getByRole('button', { name: /#2 H1-G/ });
+    expect(pin).toHaveClass('selected');
   });
 });

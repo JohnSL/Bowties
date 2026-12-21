@@ -59,6 +59,53 @@ pub struct NodeConfigEdit {
     pub node_key: String,
     pub path: String,
     pub value: EditValue,
+    /// The facility part (ABS signalId, Panel entryId) whose recipe wrote the
+    /// edit, so a later mismatch can say which part drifted. `None` for resets.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part_id: Option<String>,
+    /// The domain role of the field the edit writes, set by the emit stage so a
+    /// later mismatch can name the field without its CDI path. Structured data;
+    /// the frontend owns the wording. `None` when the field has no named role.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<FieldRole>,
+}
+
+/// What a facility-written field is for, by domain role rather than CDI path.
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum FieldRole {
+    /// A lamp slot of a mast rule: the lamp's colour (or unused) in the aspect's rule.
+    SignalLamp { lamp: SignalLamp, lamp_index: u32, aspect: SignalAspect },
+    /// A field of a panel lamp's Direct Lamp row.
+    PanelLamp { field: PanelLampField },
+}
+
+/// The lamp a mast rule's appearance slot lights.
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum SignalLamp {
+    Red,
+    Green,
+    Unused,
+}
+
+/// The aspect a mast rule shows.
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum SignalAspect {
+    Stop,
+    Approach,
+    Clear,
+}
+
+/// Which field of a panel lamp's row an edit writes.
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum PanelLampField {
+    Pin,
+    OnEvent,
+    OffEvent,
+    Description,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
@@ -523,6 +570,7 @@ pub fn compile_block_signals(input: &CompileInput) -> CompiledBlockSignals {
             _ => None,
         };
         emit.signals.push(SignalEmit {
+            signal_id: plan.signal_id.clone(),
             name: plan.name.clone(),
             node_key: plan.wiring.node_key.clone(),
             red_output: plan.wiring.red_output,
@@ -553,6 +601,8 @@ pub fn compile_block_signals(input: &CompileInput) -> CompiledBlockSignals {
                 node_key: board.key.clone(),
                 path,
                 value,
+                part_id: None,
+                role: None,
             }));
         }
     }
@@ -562,6 +612,8 @@ pub fn compile_block_signals(input: &CompileInput) -> CompiledBlockSignals {
                 node_key: plan.wiring.node_key.clone(),
                 path,
                 value,
+                part_id: None,
+                role: None,
             }));
         }
     }
@@ -602,7 +654,7 @@ fn dropped_resets<'a>(
         for circuit in saved.resources.track_circuits.iter().filter(|c| !kept_circuit(board, **c)) {
             writes.extend(track_circuit_reset_edits(*circuit));
         }
-        edits.extend(writes.into_iter().map(|(path, value)| NodeConfigEdit { node_key: board.clone(), path, value }));
+        edits.extend(writes.into_iter().map(|(path, value)| NodeConfigEdit { node_key: board.clone(), path, value, part_id: None, role: None }));
     }
     edits
 }
@@ -945,6 +997,30 @@ fn appearance_lamp_path(mast: u32, rule: u32, appearance: u32) -> String {
     format!("{}/Appearance[{appearance}]/Lamp Selection", rule_path(mast, rule))
 }
 
+/// The role of a mast `Lamp Selection` the recipe writes: the colour of the output
+/// written there (or unused), the slot number and the aspect of its rule. `None`
+/// for any other path.
+pub(super) fn appearance_lamp_role(mast: u32, path: &str, value: &EditValue, wiring: &SignalWiring) -> Option<FieldRole> {
+    const ASPECTS: [SignalAspect; RECIPE_RULES as usize] = [SignalAspect::Stop, SignalAspect::Approach, SignalAspect::Clear];
+    for rule in 1..=RECIPE_RULES {
+        for appearance in 1..=RECIPE_APPEARANCES {
+            if path != appearance_lamp_path(mast, rule, appearance) {
+                continue;
+            }
+            let EditValue::Int { value: output } = value else { return None };
+            let lamp = if *output == i64::from(wiring.red_output) {
+                SignalLamp::Red
+            } else if *output == i64::from(wiring.green_output) {
+                SignalLamp::Green
+            } else {
+                SignalLamp::Unused
+            };
+            return Some(FieldRole::SignalLamp { lamp, lamp_index: appearance, aspect: ASPECTS[rule as usize - 1] });
+        }
+    }
+    None
+}
+
 fn effects_lamp_path(mast: u32, rule: u32) -> String {
     format!("{}/Effects Lamp", rule_path(mast, rule))
 }
@@ -1212,7 +1288,7 @@ pub fn release_slots(targets: &[ReleaseTarget], nodes: &[NodeSlotFacts]) -> Comp
             continue;
         };
         for (path, value) in writes {
-            out.edits.push(NodeConfigEdit { node_key: target.node_key.clone(), path, value });
+            out.edits.push(NodeConfigEdit { node_key: target.node_key.clone(), path, value, part_id: None, role: None });
         }
     }
     if !out.issues.is_empty() {

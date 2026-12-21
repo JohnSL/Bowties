@@ -394,7 +394,7 @@ fn release_targets() -> Vec<ReleaseTarget> {
 }
 
 fn release_edit(path: &str, value: EditValue) -> NodeConfigEdit {
-    NodeConfigEdit { node_key: NODE.into(), path: path.into(), value }
+    NodeConfigEdit { node_key: NODE.into(), path: path.into(), value, part_id: None, role: None }
 }
 
 #[test]
@@ -1694,6 +1694,7 @@ fn emit_stage_writes_the_edits_of_a_resolved_two_signal_line_without_any_board_f
     let emit = BlockSignalsEmitInput {
         signals: vec![
             SignalEmit {
+                signal_id: compiled.resources[0].signal_id.clone(),
                 name: "First signal".into(),
                 node_key: NODE.into(),
                 red_output: 10,
@@ -1711,6 +1712,7 @@ fn emit_stage_writes_the_edits_of_a_resolved_two_signal_line_without_any_board_f
                 }),
             },
             SignalEmit {
+                signal_id: compiled.resources[1].signal_id.clone(),
                 name: "Second signal".into(),
                 node_key: NODE.into(),
                 red_output: 12,

@@ -53,19 +53,47 @@ import type {
   PreviewBowtieCard,
 } from '$lib/types/bowtie';
 import type { ChannelRole, InformationChannel } from '$lib/api/channels';
+import type { Facility } from '$lib/api/facilities';
 import { editKeyForLeaf, offsetHexToAddress } from '$lib/utils/editKey';
 import { formatSnapshotValue } from '$lib/utils/formatters';
 import { toCanonicalNodeKey } from '$lib/utils/nodeKey';
-import type { ManagedFieldSummaryDto, MismatchDto, OwnerDto, PinClashDto, UncheckedFacilityDto } from '$lib/api/reread';
+import type { ManagedFieldSummaryDto, MismatchDto, OwnerDto, PinClashDto, PinClashOwnerDto, UncheckedFacilityDto } from '$lib/api/reread';
 import { isPlaceholderEventId } from '$lib/utils/eventIds';
 import { makeValueResolver } from '$lib/utils/displayResolution';
 import { resolveNodePartsFromSnip, type NodeDisplayParts } from '$lib/utils/nodeDisplayName';
 import { nodeIdToDisplayHex } from '$lib/utils/nodeId';
 import { signalOutputLabel } from '$lib/utils/signalOutputLabels';
+import { fieldRoleText, type FacilityWarning } from '$lib/utils/facilityWarningText';
+import { describeChangedField } from './describeChangedField';
 
 // Re-export the catalog store so consumers of the facade can drive it in tests
 // without reaching into the legacy bowties.svelte module directly.
 export { bowtieCatalogStore };
+
+/** What the rule requires, each value shown through `show` (the saved setting for a fixed rule). */
+function expectedText(m: MismatchDto, show: (raw: string | null) => string): string {
+  if (m.rule.kind === 'fixed') return show(m.rule.value);
+  if (m.rule.kind === 'restricted') return m.rule.allowed.map(show).join(' or ');
+  return `not ${m.rule.denied.map(show).join(', ')}`;
+}
+
+/** The name of the facility part (ABS signal, Panel entry's block) a mismatch came from. */
+function partNameOf(facility: Facility | undefined, partId: string): string | null {
+  const signal = facility?.blockSignals?.signals.find((s) => s.signalId === partId);
+  if (signal) return signal.name;
+  const entry = facility?.panel?.entries.find((e) => e.entryId === partId);
+  return entry ? (channelsStore.channels.find((ch) => ch.id === entry.blockId)?.name ?? null) : null;
+}
+
+/** Who else holds the pin, as the Panel card names it. */
+function claimantText(owner: PinClashOwnerDto): string {
+  switch (owner.kind) {
+    case 'mast': return owner.facilityName ? `signal mast ${owner.mast} (${owner.facilityName})` : `signal mast ${owner.mast}`;
+    case 'facility': return owner.facilityName;
+    case 'samePanel': return 'another lamp on this panel';
+    case 'outsideRow': return `lamp row ${owner.row}`;
+  }
+}
 
 class EffectiveLayoutStore {
   // ── Bowtie cards ─────────────────────────────────────────────────────────
@@ -492,13 +520,67 @@ class EffectiveLayoutStore {
       (m) => m.kind === 'valueBreaksRule' && m.space === leaf.space && offsetHexToAddress(m.offset) === leaf.address,
     );
     if (!hit) return null;
-    const show = (raw: string) => formatSnapshotValue(raw, leaf.elementType, leaf.constraints?.mapEntries);
-    const expected = hit.rule.kind === 'fixed'
-      ? show(hit.rule.value)
-      : hit.rule.kind === 'restricted'
-        ? hit.rule.allowed.map(show).join(' or ')
-        : `not ${hit.rule.denied.map(show).join(', ')}`;
+    const expected = expectedText(hit, (raw) => formatSnapshotValue(raw, leaf.elementType, leaf.constraints?.mapEntries));
     return { expected, explanations: hit.explanations, owner: hit.owner, mismatch: hit };
+  }
+
+  /**
+   * Everything the facility's cards and editors warn about, in one list:
+   * mismatches (board value vs saved setting), pin clashes and a facility
+   * that could not be checked. The wording is `facilityWarningText`.
+   */
+  facilityWarnings(facilityId: string): FacilityWarning[] {
+    const facility = facilitiesStore.facilities.find((f) => f.facilityId === facilityId);
+    const mismatches = this.mismatchesForFacility(facilityId).map((m): FacilityWarning => {
+      const address = offsetHexToAddress(m.offset);
+      const leaf = nodeTreeStore.getLeafByLocation(m.nodeKey, m.space, address);
+      const show = (raw: string | null) =>
+        formatSnapshotValue(raw, leaf?.elementType ?? 'string', leaf?.constraints?.mapEntries);
+      return {
+        kind: 'mismatch',
+        nodeKey: m.nodeKey,
+        space: m.space,
+        address,
+        label: this.mismatchFieldLabel(m),
+        boardValue: show(m.effectiveValue),
+        savedValue: expectedText(m, show),
+        restorable: m.resolutions.includes('restore'),
+        partName: m.owner.kind === 'facility' && m.owner.partId ? partNameOf(facility, m.owner.partId) : null,
+        partId: m.owner.kind === 'facility' ? (m.owner.partId ?? null) : null,
+        role: m.owner.kind === 'facility' ? (m.owner.role ?? null) : null,
+      };
+    });
+    const pinClashes = this.pinClashesForFacility(facilityId).map((c): FacilityWarning => ({
+      kind: 'pinClash',
+      entryId: c.entryId,
+      nodeKey: c.nodeKey,
+      pin: c.pin,
+      pinLabel: this.signalPinLabel(c.nodeKey, c.pin),
+      claimant: claimantText(c.owner),
+    }));
+    const unchecked = this.uncheckedForFacility(facilityId).map((u): FacilityWarning => ({
+      kind: 'unchecked',
+      reason: u.reason,
+      detail: u.detail,
+    }));
+    return [...mismatches, ...pinClashes, ...unchecked];
+  }
+
+  /** The name of the facility's own signal that uses `mast` on the board, or null when none does. */
+  signalOnMast(facilityId: string, nodeKey: string, mast: number): string | null {
+    const key = toCanonicalNodeKey(nodeKey);
+    const signals = facilitiesStore.facilities.find((f) => f.facilityId === facilityId)?.blockSignals?.signals ?? [];
+    return signals.find((s) => s.resources.mast === mast && toCanonicalNodeKey(s.resources.nodeKey) === key)?.name ?? null;
+  }
+
+  /** A mismatch's field label: the facility's domain role, else the element label, else the managed field's label, else its path. */
+  mismatchFieldLabel(m: MismatchDto, managedFields: ManagedFieldSummaryDto | undefined = this.managedFieldsForNode(m.nodeKey)): string {
+    if (m.owner.kind === 'facility' && m.owner.role) return fieldRoleText(m.owner.role);
+    const described = m.elementPath ? describeChangedField(m.nodeKey, m.elementPath, m.effectiveValue, m.restoreValue) : null;
+    const managed = managedFields
+      ?.owners.flatMap((o) => o.fields)
+      .find((f) => f.path === m.path)?.label;
+    return described?.label ?? managed ?? m.path;
   }
 
   /** The node's managed fields by owner. `undefined` until loaded; the first read asks the orchestrator to load it. */

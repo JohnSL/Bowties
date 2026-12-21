@@ -15,6 +15,7 @@ import { editKeyForLeaf, parseEditKey } from '$lib/utils/editKey';
 import {
   composeBlockSignals,
   type BlockSignalsPreviewRequest,
+  type ComposedEdit,
   type ComposeIssue,
   type ReleasedOwner,
   type RemovalEdit,
@@ -60,6 +61,32 @@ export async function syncLayoutDraftsToBackend(): Promise<void> {
 /** Compose-time push: the compose IPC reads drafts through the backend's effective view. */
 export async function syncDraftsForComposition(): Promise<void> {
   await syncLayoutDraftsToBackend();
+}
+
+/** What an editor's live check keeps from a compose dry-run: the issues, and the edits Done would stage. */
+export interface FacilityCheck<I> {
+  issues: I[];
+  /** Edits with a value; a fresh-event-ID edit is generated at Done and compares with nothing on the board. */
+  edits: ComposedEdit[];
+}
+
+/**
+ * The editors' one check sequence (the Done check, run live): sync drafts so
+ * the backend sees unsaved edits, run the compose dry-run, and drop the answer
+ * when `isCurrent()` says a newer request or a close has superseded it.
+ * Returns `null` for a stale answer; a failed sync or compose rejects.
+ */
+export async function runFacilityCheck<I>(
+  compose: () => Promise<{ issues: I[]; edits: RemovalEdit[] }>,
+  isCurrent: () => boolean,
+): Promise<FacilityCheck<I> | null> {
+  await syncDraftsForComposition();
+  const response = await compose();
+  if (!isCurrent()) return null;
+  const edits = response.edits.flatMap((edit): ComposedEdit[] =>
+    edit.value.type === 'freshEventId' ? [] : [{ ...edit, value: edit.value }],
+  );
+  return { issues: response.issues, edits };
 }
 
 /** User-owned channel IDs bound to the facility's slots (snapshot before delete). */

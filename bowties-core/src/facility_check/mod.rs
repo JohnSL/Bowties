@@ -359,6 +359,7 @@ fn compile_block_signals_record(
             None => None,
         };
         emit.signals.push(SignalEmit {
+            signal_id: signal.signal_id.clone(),
             name: signal.name.clone(),
             node_key: wired.node_key.clone(),
             red_output: wired.red_output,

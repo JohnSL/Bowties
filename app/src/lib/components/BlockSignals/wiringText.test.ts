@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ComposeIssue, SignalOutputHost } from '$lib/api/signaling';
-import { attentionText, issueText } from './wiringText';
+import type { FacilityWarning } from '$lib/utils/facilityWarningText';
+import { attentionText, issueText, lampOfWarning } from './wiringText';
 
 const OUTPUTS: SignalOutputHost['outputs'] = [
   { ordinal: 10, label: '#10 H3-Y', owner: 'Mast 1' },
@@ -101,5 +102,24 @@ describe('attentionText', () => {
     expect(attentionText({ kind: 'missing', what: 'greenPin' }, [])).toMatch(/green lamp/);
     const issue = conflict(10, 'Mast 1');
     expect(attentionText({ kind: 'issue', issue }, OUTPUTS)).toBe(issueText(issue, OUTPUTS));
+  });
+});
+
+describe('lampOfWarning', () => {
+  const mismatch = (role: Extract<FacilityWarning, { kind: 'mismatch' }>['role']): FacilityWarning => ({
+    kind: 'mismatch', nodeKey: 'N', space: 253, address: 16, label: 'x', boardValue: '8', savedValue: '10',
+    restorable: true, partName: null, partId: 'sig-1', role,
+  });
+
+  it('reads the lamp from the structured role, not from wording', () => {
+    expect(lampOfWarning(mismatch({ kind: 'signalLamp', lamp: 'red', lampIndex: 1, aspect: 'stop' }))).toBe('red');
+    expect(lampOfWarning(mismatch({ kind: 'signalLamp', lamp: 'green', lampIndex: 2, aspect: 'approach' }))).toBe('green');
+  });
+
+  it('is null for an unused lamp, a panel lamp field, no role, or another warning kind', () => {
+    expect(lampOfWarning(mismatch({ kind: 'signalLamp', lamp: 'unused', lampIndex: 3, aspect: 'clear' }))).toBeNull();
+    expect(lampOfWarning(mismatch({ kind: 'panelLamp', field: 'pin' }))).toBeNull();
+    expect(lampOfWarning(mismatch(null))).toBeNull();
+    expect(lampOfWarning({ kind: 'unchecked', reason: 'signalWiringMissing', detail: 'd' })).toBeNull();
   });
 });

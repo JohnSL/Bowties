@@ -33,12 +33,11 @@ import { configChangesStore } from '$lib/stores/configChanges.svelte';
 import { nodeInfoStore } from '$lib/stores/nodeInfo';
 import { nodeTreeStore } from '$lib/stores/nodeTree.svelte';
 import { editKeyForLeaf } from '$lib/utils/editKey';
-import { formatSnapshotValue } from '$lib/utils/formatters';
 import { makeValueResolver } from '$lib/utils/displayResolution';
 import { resolveNodeDisplayName, resolveEffectiveUserName, resolveNodePartsFromSnip, type NodeDisplayParts } from '$lib/utils/nodeDisplayName';
 import { toCanonicalNodeKey, isPlaceholderInput, type NodeKeyInput } from '$lib/utils/nodeKey';
 import type { LeafConfigNode, TreeConfigValue } from '$lib/types/nodeTree';
-import { buildElementLabel, findLeafByPath, isGroup, isLeaf, type ConfigNode } from '$lib/types/nodeTree';
+import { buildElementLabel, isGroup, isLeaf, type ConfigNode } from '$lib/types/nodeTree';
 import { effectiveNodeStore } from './effectiveNodeStore.svelte';
 import type { ElementSelection } from '$lib/types/bowtie';
 import { get } from 'svelte/store';
@@ -48,6 +47,7 @@ import { get } from 'svelte/store';
 export { effectiveLayoutStore } from './effectiveLayoutStore.svelte';
 export { effectiveNodeStore, type NodeOrigin, type DirtyBreakdown } from './effectiveNodeStore.svelte';
 export type { MismatchDto, OwnerDto, ManagedFieldSummaryDto } from '$lib/api/reread';
+export type { FacilityWarning, BoardOutcome } from '$lib/utils/facilityWarningText';
 
 /**
  * `makeValueResolver(nodeId)` returns a `(leaf) → value` closure suitable for
@@ -185,31 +185,7 @@ export function buildElementSelection(leaf: LeafConfigNode, nodeId: NodeKeyInput
   };
 }
 
-/**
- * Describe one field a re-read found changed on the node: the element label
- * (as the Bowtie element links show it) and the old and new values formatted
- * through the leaf's option list. Returns null when the leaf is not in the live
- * tree (a removed field, or no tree path), so the caller can fall back to the
- * raw strings.
- */
-export function describeChangedField(
-  nodeId: NodeKeyInput,
-  treePath: string[],
-  oldValue: string | null,
-  newValue: string | null,
-): { label: string; was: string; now: string } | null {
-  if (treePath.length === 0) return null;
-  const canonical = toCanonicalNodeKey(nodeId);
-  const tree = nodeTreeStore.getTree(canonical);
-  const leaf = tree ? findLeafByPath(tree, treePath) : undefined;
-  if (!tree || !leaf) return null;
-  const mapEntries = leaf.constraints?.mapEntries;
-  return {
-    label: buildElementLabel(tree, leaf, makeValueResolver(canonical)),
-    was: formatSnapshotValue(oldValue, leaf.elementType, mapEntries),
-    now: formatSnapshotValue(newValue, leaf.elementType, mapEntries),
-  };
-}
+export { describeChangedField } from './describeChangedField';
 
 // ── Save and discard workflows ───────────────────────────────────────────────
 

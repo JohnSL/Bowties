@@ -298,6 +298,8 @@ mod tests {
                 name: "Signal".to_string(),
                 style: "bod4".to_string(),
             },
+            part_id: None,
+            role: None,
             restore_value: None,
             explanations: Vec::new(),
         }

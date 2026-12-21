@@ -201,14 +201,13 @@ describe('PanelCard board check (Spec 022 / S8)', () => {
     restoreValue: '3', resolutions: ['restore', 'changeSetup', 'leave'], explanations: [explanation],
   });
 
-  it('shows the board-check chip with the field count and lists the fields in the tooltip, leaving the status alone', () => {
+  it('warns about each differing field in the card wording, leaving the status alone', () => {
     seedWired();
     mismatchesStore.replace({ unchecked: [], pinClashes: [], mismatches: [
       mismatchOf('seg:0/elem:0', 'Lamp 1 needs pin 3'), mismatchOf('seg:0/elem:1', 'Lamp 2 needs pin 9'),
     ] }, 1);
     show(panel([{ entryId: 'e1', blockId: 'b1', lampChannelId: 'l1' }]));
-    const chip = screen.getByText("Doesn't match the board (2 fields)");
-    expect(chip).toHaveAttribute('title', 'Lamp 1 needs pin 3\nLamp 2 needs pin 9');
+    expect(screen.getAllByText(/^On the board, .* is 9; the saved setting is 3\.$/)).toHaveLength(2);
     expect(screen.getByText('Wired')).toBeTruthy();
   });
 
@@ -217,10 +216,10 @@ describe('PanelCard board check (Spec 022 / S8)', () => {
   });
 
   it.each([
-    [{ kind: 'mast', mast: 2 } as const, 'Pin 9 is also used by signal mast 2'],
-    [{ kind: 'facility', facilityId: 'f-9', facilityName: 'Yard throat' } as const, 'Pin 9 is also used by Yard throat'],
-    [{ kind: 'samePanel', row: 2 } as const, 'Pin 9 is also used by another lamp on this panel'],
-    [{ kind: 'outsideRow', row: 5 } as const, 'Pin 9 is also used by lamp row 5'],
+    [{ kind: 'mast', mast: 2 } as const, 'Pin #9 H3-G is also used by signal mast 2'],
+    [{ kind: 'facility', facilityId: 'f-9', facilityName: 'Yard throat' } as const, 'Pin #9 H3-G is also used by Yard throat'],
+    [{ kind: 'samePanel', row: 2 } as const, 'Pin #9 H3-G is also used by another lamp on this panel'],
+    [{ kind: 'outsideRow', row: 5 } as const, 'Pin #9 H3-G is also used by lamp row 5'],
   ])('warns on the clashing lamp tile for owner %j, without counting it as a mismatch or changing the status', (owner, text) => {
     seedWired();
     mismatchesStore.replace({ mismatches: [], unchecked: [], pinClashes: [clashOf('e1', owner)] }, 1);
@@ -231,7 +230,7 @@ describe('PanelCard board check (Spec 022 / S8)', () => {
     const tiles = screen.getAllByTestId('panel-tile');
     expect(within(tiles[0]).getByText(text)).toBeTruthy();
     expect(within(tiles[1]).queryByText(/is also used by/)).toBeNull();
-    expect(screen.queryByText(/Doesn't match the board/)).toBeNull();
+    expect(screen.queryByText(/On the board/)).toBeNull();
     expect(screen.getByText('Wired')).toBeTruthy();
   });
 
@@ -256,7 +255,7 @@ describe('PanelCard board check (Spec 022 / S8)', () => {
     ] }, 1);
     show(panel([{ entryId: 'e1', blockId: 'b1', lampChannelId: 'l1' }]));
     expect(screen.getByText("Can't check: Tower Signals has not been read yet")).toBeTruthy();
-    expect(screen.queryByText(/Doesn't match the board/)).toBeNull();
+    expect(screen.queryByText(/On the board/)).toBeNull();
     expect(screen.getByText('Wired')).toBeTruthy();
   });
 });

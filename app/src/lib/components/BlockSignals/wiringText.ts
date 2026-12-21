@@ -2,6 +2,7 @@
 import type { ComposeIssue, ComposeIssueCode, SignalOutputHost } from '$lib/api/signaling';
 import type { WiringAttentionItem } from '$lib/stores/blockSignalsEditor.svelte';
 import { joinClaimantNames } from '$lib/utils/pinClaimants';
+import type { FacilityWarning } from '$lib/utils/facilityWarningText';
 
 /** Issues worded from the Logic numbers they name, so they are not in `ISSUE_TEXT`. */
 type LogicIssueCode = Extract<ComposeIssueCode, `logic${string}`>;
@@ -30,10 +31,34 @@ const ISSUE_TEXT: Record<Exclude<ComposeIssueCode, LogicIssueCode | DetailIssueC
   releaseInvalid: 'A released mast or lamp can no longer be released.',
 };
 
-/** Every claimant of a pin by name: its facility, else the owner configured outside Bowties. */
-export function claimantNames(pin: SignalOutputHost['outputs'][number]): string {
-  const claims = [{ owner: pin.owner ?? '', facility: pin.facility }, ...(pin.contestedBy ?? [])];
-  return joinClaimantNames(claims.map((claim) => claim.facility?.name ?? claim.owner));
+type PinOutput = SignalOutputHost['outputs'][number];
+
+/** One claim on a pin: the board owner text ("Mast 2", "Direct lamp 1", an outside description) and its facility, if any. */
+export type PinClaim = { owner: string; facility?: { facilityId: string; name: string } | null };
+
+/** A pin's claims, its own first, then the others that contest it. */
+const claimsOf = (pin: PinOutput): PinClaim[] => [{ owner: pin.owner ?? '', facility: pin.facility }, ...(pin.contestedBy ?? [])];
+
+/**
+ * Every claimant of a pin by name: its facility, else the owner configured outside Bowties.
+ * `nameOwn` names a claim of the edited facility's own mast by its signal, wherever that claim is listed.
+ */
+export function claimantNames(pin: PinOutput, nameOwn: (claim: PinClaim) => string | null = () => null): string {
+  return joinClaimantNames(claimsOf(pin).map((claim) => nameOwn(claim) || claim.facility?.name || claim.owner));
+}
+
+/** The claimants of a pin other than the facility being edited, by name: its facility, else the owner configured outside Bowties. */
+export function otherClaimantNames(pin: PinOutput, facilityId: string): string[] {
+  return claimsOf(pin).filter((claim) => claim.facility?.facilityId !== facilityId).map((claim) => claim.facility?.name || claim.owner);
+}
+
+/**
+ * The lamp a mismatch warning is about, from the structured role its emit stage set; null for a
+ * warning about the signal as a whole (an unused lamp, a panel field, no role).
+ */
+export function lampOfWarning(warning: FacilityWarning): 'red' | 'green' | null {
+  if (warning.kind !== 'mismatch' || warning.role?.kind !== 'signalLamp') return null;
+  return warning.role.lamp === 'unused' ? null : warning.role.lamp;
 }
 
 /** Which pin and owner an outputInUse issue names, as words; null when the issue does not say. */

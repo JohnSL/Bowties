@@ -246,3 +246,33 @@ describe('panelEditorStore release', () => {
     expect(store.releases).toEqual([]);
   });
 });
+
+describe('panelEditorStore live check', () => {
+  beforeEach(() => store.reset());
+  const issue = { code: 'pinOwnedElsewhere' as const, entryId: 'e1', nodeKey: '050101010101', output: 8, detail: 'Pin 8 is used by Main ABS.' };
+  const edit = { nodeKey: '050101010101', space: 253, address: 16, path: 'p', value: { type: 'int' as const, value: 3 } };
+
+  it('keeps the check\'s issues and edits, and Done is offered only while no issue stands', () => {
+    store.start('P');
+    expect(store.canFinish).toBe(true);
+    store.acceptCheck([issue], []);
+    expect(store.canFinish).toBe(false);
+    expect(store.issuesFor('e1')).toEqual([issue]);
+    expect(store.issuesFor('e2')).toEqual([]);
+    store.acceptCheck([], [edit]);
+    expect(store.canFinish).toBe(true);
+    expect(store.checkEdits).toEqual([edit]);
+  });
+
+  it('clears the check, and reset clears it too', () => {
+    store.start('P');
+    store.acceptCheck([issue], [edit]);
+    store.clearCheck();
+    expect(store.issues).toEqual([]);
+    expect(store.checkEdits).toEqual([]);
+    store.acceptCheck([issue], [edit]);
+    store.reset();
+    expect(store.issues).toEqual([]);
+    expect(store.checkEdits).toEqual([]);
+  });
+});

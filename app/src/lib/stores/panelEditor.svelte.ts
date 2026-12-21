@@ -1,6 +1,6 @@
 import type { SelectedDetectedBlock } from '$lib/api/signaling';
-import type { ReleasedOwner } from '$lib/api/signaling';
-import type { PanelWiringBoard } from '$lib/api/panels';
+import type { ComposedEdit, ReleasedOwner } from '$lib/api/signaling';
+import type { ComposePanelIssue, PanelWiringBoard } from '$lib/api/panels';
 import type { LitWhen } from '$lib/api/facilities';
 import { canonicalizeNodeId } from '$lib/utils/nodeRoster';
 import { generateUuidV4 } from '$lib/utils/uuid';
@@ -77,6 +77,8 @@ class PanelEditorStore {
   private _releases = $state<ReleasedOwner[]>([]);
   private _pendingRelease = $state<PendingRelease | null>(null);
   private _releaseIssues = $state<{ nodeKey: string; detail: string }[]>([]);
+  private _issues = $state<ComposePanelIssue[]>([]);
+  private _checkEdits = $state<ComposedEdit[]>([]);
 
   get open(): boolean { return this._open; }
   get facilityId(): string { return this._facilityId; }
@@ -97,6 +99,17 @@ class PanelEditorStore {
   get pendingRelease(): PendingRelease | null { return this._pendingRelease; }
   /** Releases the backend could not honour, from the latest wiring facts. */
   get releaseIssues(): { nodeKey: string; detail: string }[] { return this._releaseIssues; }
+
+  /** The latest live check's issues (the compose dry-run Done runs); empty when it passed or has not run. */
+  get issues(): ComposePanelIssue[] { return this._issues; }
+  /** The edits that check says Done would stage. */
+  get checkEdits(): ComposedEdit[] { return this._checkEdits; }
+  /** Done is offered while no check issue stands. */
+  get canFinish(): boolean { return this._issues.length === 0; }
+
+  issuesFor(entryId: string): ComposePanelIssue[] {
+    return this._issues.filter((issue) => issue.entryId === entryId);
+  }
 
   get stepBar(): PanelStepBar {
     const count = this._entries.length;
@@ -192,6 +205,13 @@ class PanelEditorStore {
     this._factsLoaded = true;
   }
 
+  acceptCheck(issues: ComposePanelIssue[], edits: ComposedEdit[]): void {
+    this._issues = issues;
+    this._checkEdits = edits;
+  }
+
+  clearCheck(): void { this.acceptCheck([], []); }
+
   setPendingRelease(pending: PendingRelease | null): void { this._pendingRelease = pending; }
   setMessage(message: PanelEditorMessage | undefined): void { this._message = message; }
   setFinishError(message: string | null): void { this._finishError = message; }
@@ -243,6 +263,8 @@ class PanelEditorStore {
     this._releases = [];
     this._pendingRelease = null;
     this._releaseIssues = [];
+    this._issues = [];
+    this._checkEdits = [];
   }
 }
 

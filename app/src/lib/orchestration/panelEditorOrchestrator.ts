@@ -1,7 +1,7 @@
-import { panelWiringFacts, type PanelWiringPin } from '$lib/api/panels';
+import { composePanel, panelWiringFacts, type PanelLampRequest, type PanelWiringPin } from '$lib/api/panels';
 import type { SelectedDetectedBlock } from '$lib/api/signaling';
-import type { LitWhen } from '$lib/api/facilities';
-import { createPanelFacility, syncDraftsForComposition, updatePanelFacility } from '$lib/orchestration/facilityOrchestrator';
+import type { LitWhen, PanelRecord } from '$lib/api/facilities';
+import { createPanelFacility, runFacilityCheck, syncDraftsForComposition, updatePanelFacility } from '$lib/orchestration/facilityOrchestrator';
 import { getFacilityEditSeed } from '$lib/api/facilitySeed';
 import { facilitiesStore } from '$lib/stores/facilities.svelte';
 import { panelEditorStore as store, type PanelEditorStep } from '$lib/stores/panelEditor.svelte';
@@ -10,15 +10,18 @@ import { panelEditorStore as store, type PanelEditorStep } from '$lib/stores/pan
  * Sequences the transient Panel editor. The store owns the user's input; this
  * orchestrator loads wiring facts (once per editor session, after syncing
  * drafts so owners reflect the effective layout), decides what a pin click
- * means from each pin's owner, and hands Done to the facility workflow.
+ * means from each pin's owner, runs the Done check live on the wiring step (the
+ * shared unFacilityCheck), and hands Done to the facility workflow.
  * Cancel, Done and layout reset invalidate any request in flight.
  */
 class PanelEditorOrchestrator {
   private requestGeneration = 0;
+  private checkGeneration = 0;
   private finishing = false;
 
   start(name: string): void {
     this.requestGeneration += 1;
+    this.checkGeneration += 1;
     store.start(name);
   }
 
@@ -45,16 +48,20 @@ class PanelEditorOrchestrator {
   addBlocks(blocks: SelectedDetectedBlock[]): void { store.addBlocks(blocks); }
   moveEntry(entryId: string, direction: -1 | 1): void { store.moveEntry(entryId, direction); }
   moveEntryTo(entryId: string, toIndex: number): void { store.moveEntryTo(entryId, toIndex); }
-  setLitWhen(value: LitWhen): void { store.setLitWhen(value); }
-  setEntryLitWhen(entryId: string, value: LitWhen | undefined): void { store.setEntryLitWhen(entryId, value); }
+  setLitWhen(value: LitWhen): void { store.setLitWhen(value); void this.refreshCheck(); }
+  setEntryLitWhen(entryId: string, value: LitWhen | undefined): void { store.setEntryLitWhen(entryId, value); void this.refreshCheck(); }
 
   removeEntry(entryId: string): void {
     store.removeEntry(entryId);
+    void this.refreshCheck();
   }
 
   async goTo(step: PanelEditorStep): Promise<void> {
     store.goTo(step);
-    if (step === 'wiring') await this.loadFacts();
+    if (step === 'wiring') {
+      await this.loadFacts();
+      await this.refreshCheck();
+    }
   }
 
   selectEntry(entryId: string): void {
@@ -63,6 +70,7 @@ class PanelEditorOrchestrator {
 
   chooseBoard(nodeKey: string): void {
     store.setBoard(nodeKey);
+    void this.refreshCheck();
   }
 
   /** Act on a pin for the selected entry according to who holds it. */
@@ -73,6 +81,14 @@ class PanelEditorOrchestrator {
     const pin = this.findPin(nodeKey, output);
     if (!pin) return;
 
+    // The entry's own lamp is the one claimant it can always move, whoever else the board names.
+    if (store.entryHolding(nodeKey, output)?.entryId === entry.entryId) {
+      store.setPendingRelease(null);
+      store.seatLamp(entry.entryId, nodeKey, output);
+      store.setMessage(undefined);
+      void this.refreshCheck();
+      return;
+    }
     const { owner } = pin;
     const ownPanel = owner.kind === 'panel' && owner.facilityId === store.facilityId;
     if (owner.kind === 'outside') {
@@ -89,6 +105,7 @@ class PanelEditorOrchestrator {
 
     store.seatLamp(entry.entryId, nodeKey, output);
     store.setMessage(undefined);
+    void this.refreshCheck();
   }
 
   /** Release the pending outside owner, seat the lamp on its pin, and re-read facts with the release. */
@@ -99,6 +116,7 @@ class PanelEditorOrchestrator {
     store.releaseAndSeat(entryId, pending.owner, pending.nodeKey, pending.output);
     store.setMessage(undefined);
     await this.refreshFacts();
+    await this.refreshCheck();
   }
 
   /** Create the panel from the editor's input; the editor closes only on success. */
@@ -108,23 +126,7 @@ class PanelEditorOrchestrator {
     const generation = ++this.requestGeneration;
     try {
       const save = store.mode === 'edit' ? updatePanelFacility : createPanelFacility;
-      const result = await save({
-        facilityId: store.facilityId,
-        name: store.name,
-        release: store.releases,
-        record: {
-          litWhen: store.litWhen,
-          entries: store.entries.map((e) => ({ entryId: e.entryId, blockId: e.blockId, ...(e.litWhen ? { litWhen: e.litWhen } : {}) })),
-        },
-        lamps: store.entries
-          .filter((e) => e.lamp)
-          .map((e) => ({
-            entryId: e.entryId,
-            nodeKey: e.lamp!.nodeKey,
-            output: e.lamp!.output,
-            name: e.blockName,
-          })),
-      });
+      const result = await save({ facilityId: store.facilityId, name: store.name, release: store.releases, ...this.composeInput() });
       if (generation !== this.requestGeneration) return;
       if (result.ok) {
         this.requestGeneration += 1;
@@ -142,11 +144,43 @@ class PanelEditorOrchestrator {
 
   cancel(): void {
     this.requestGeneration += 1;
+    this.checkGeneration += 1;
     store.reset();
   }
 
   resetForNewLayout(): void {
     this.cancel();
+  }
+
+  /** The record and lamps the editor's input stands for: what Done composes and the live check dry-runs. */
+  private composeInput(): { record: PanelRecord; lamps: PanelLampRequest[] } {
+    return {
+      record: {
+        litWhen: store.litWhen,
+        entries: store.entries.map((e) => ({ entryId: e.entryId, blockId: e.blockId, ...(e.litWhen ? { litWhen: e.litWhen } : {}) })),
+      },
+      lamps: store.entries
+        .filter((e) => e.lamp)
+        .map((e) => ({ entryId: e.entryId, nodeKey: e.lamp!.nodeKey, output: e.lamp!.output, name: e.blockName })),
+    };
+  }
+
+  /** Dry-run the Done compose on the wiring step once facts are loaded; the newest answer wins. */
+  private async refreshCheck(): Promise<void> {
+    if (!store.open || store.step !== 'wiring' || !store.factsLoaded) return;
+    const generation = ++this.checkGeneration;
+    try {
+      const check = await runFacilityCheck(
+        () => composePanel({ facilityId: store.facilityId, release: store.releases, ...this.composeInput() }),
+        () => generation === this.checkGeneration,
+      );
+      if (check) store.acceptCheck(check.issues, check.edits);
+    } catch (error) {
+      if (generation === this.checkGeneration) {
+        store.clearCheck();
+        store.setFinishError(error instanceof Error ? error.message : String(error));
+      }
+    }
   }
 
   private findPin(nodeKey: string, output: number): PanelWiringPin | undefined {

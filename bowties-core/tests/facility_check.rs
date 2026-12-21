@@ -806,7 +806,7 @@ use bowties_core::managed_fields::{
     derive_layout_mismatches, ExpectationOwner, ExpectationRule, MismatchKind, Resolution,
 };
 use bowties_core::node_tree::ConnectorScalarValue;
-use bowties_core::signaling::compiler::EditValue;
+use bowties_core::signaling::compiler::{EditValue, FieldRole, PanelLampField, SignalAspect, SignalLamp};
 
 #[test]
 fn a_drifted_abs_mast_field_is_a_facility_mismatch_with_restore_and_change_setup_but_no_accept() {
@@ -838,6 +838,59 @@ fn a_drifted_abs_mast_field_is_a_facility_mismatch_with_restore_and_change_setup
     assert_eq!(mismatch.kind, MismatchKind::ValueBreaksRule { effective_value: "0".to_string() });
     // Restore, change the setup, or leave the warning (FR-019..FR-021); never accept (FR-022).
     assert_eq!(mismatch.resolutions, [Resolution::Restore, Resolution::ChangeSetup, Resolution::Leave].into());
+}
+
+#[test]
+fn a_drifted_abs_mast_mismatch_names_the_signal_that_produced_it() {
+    let layout = saved_layout();
+    let tree = layout.effective_config_tree(&NodeKey::parse(BOARD).unwrap()).unwrap().into_owned();
+    let found = derive_layout_mismatches(&layout).mismatches;
+    let part_of = |mast: u32| {
+        let at = location(&tree, &mast_processing_path(mast));
+        found
+            .iter()
+            .find(|m| (m.expectation.space, m.expectation.offset) == at)
+            .unwrap_or_else(|| panic!("mast {mast} drifted"))
+            .expectation
+            .part_id
+            .clone()
+    };
+    assert_eq!(part_of(1), Some("sig-a".to_string()));
+    assert_eq!(part_of(2), Some("sig-b".to_string()));
+}
+
+#[test]
+fn a_drifted_abs_lamp_mismatch_names_the_lamp_and_aspect_that_produced_it() {
+    let layout = saved_layout();
+    let tree = layout.effective_config_tree(&NodeKey::parse(BOARD).unwrap()).unwrap().into_owned();
+    let found = derive_layout_mismatches(&layout).mismatches;
+    let role_at = |rule: u32| {
+        let path = format!("Rule to Aspect/Mast[1]/Rule[{rule}]/Appearance[1]/Lamp Selection");
+        let at = location(&tree, &path);
+        found
+            .iter()
+            .find(|m| (m.expectation.space, m.expectation.offset) == at)
+            .unwrap_or_else(|| panic!("rule {rule} lamp drifted"))
+            .expectation
+            .role
+            .clone()
+    };
+    // sig-a: red output 3, green output 1.
+    assert_eq!(role_at(1), Some(FieldRole::SignalLamp { lamp: SignalLamp::Red, lamp_index: 1, aspect: SignalAspect::Stop }));
+    assert_eq!(role_at(3), Some(FieldRole::SignalLamp { lamp: SignalLamp::Green, lamp_index: 1, aspect: SignalAspect::Clear }));
+}
+
+#[test]
+fn a_drifted_panel_lamp_mismatch_names_the_entry_that_produced_it() {
+    let mut tree = panel_board();
+    set_event_read(&mut tree, "Direct Lamp Control/Lamp[5]/Lamp On", [9, 9, 9, 9, 9, 9, 9, 9]);
+    let layout = panel_layout_with(panel_channels(), panel_record(), tree);
+
+    let found = derive_layout_mismatches(&layout).mismatches;
+
+    let lamp_on = found.iter().find(|m| m.expectation.path.ends_with("Lamp On")).expect("Lamp On drifted");
+    assert_eq!(lamp_on.expectation.part_id, Some("e1".to_string()));
+    assert_eq!(lamp_on.expectation.role, Some(FieldRole::PanelLamp { field: PanelLampField::OnEvent }));
 }
 
 // ---- Unchecked facilities and the summary (spec 022 S8, B5b) ----

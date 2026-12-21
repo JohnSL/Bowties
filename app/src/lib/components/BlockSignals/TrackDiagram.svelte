@@ -183,7 +183,7 @@
           role="button"
           tabindex="0"
           aria-pressed={signal.selected}
-          aria-label={`Configure ${signal.name}; protects ${signal.protects}${signal.issueCount ? `; ${signal.issueCount} to resolve` : ''}`}
+          aria-label={`Configure ${signal.name}; protects ${signal.protects}${signal.issueCount ? `; ${signal.issueCount} to resolve` : ''}${signal.warned ? ', has a warning' : ''}`}
           data-signal-id={signal.signalId}
           onclick={() => onSelectSignal?.(signal.signalId)}
           onkeydown={(event) => activate(event, () => onSelectSignal?.(signal.signalId))}
@@ -201,6 +201,9 @@
             stroke-width="1.5"
           />
           {@render signalShape(signal, signal.selected ? 'selected' : 'normal')}
+          {#if signal.warned}
+            <text class="signal-warning" x={mx(cx + w / 2 - 8)} y={signal.sy > 0 ? Y + 28 : Y - 20 - h + 12} font-size="12" font-weight="700" text-anchor="middle" fill="#bc4b09" aria-hidden="true">⚠</text>
+          {/if}
           {#if signal.issueCount}
             <text x={mx(cx)} y={signal.sy > 0 ? Y + 58 : Y - 54} font-size="9" text-anchor="middle" fill="#9d5d00">{signal.issueCount} to resolve</text>
           {/if}

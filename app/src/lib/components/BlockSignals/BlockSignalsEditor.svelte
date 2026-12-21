@@ -15,6 +15,7 @@
   import DialogTitle from '$lib/components/Dialog/DialogTitle.svelte';
   import DialogActions from '$lib/components/Dialog/DialogActions.svelte';
   import Button from '$lib/components/Dialog/Button.svelte';
+  import FacilityEditorWarnings from '$lib/components/Facilities/FacilityEditorWarnings.svelte';
   import BlocksStep from './BlocksStep.svelte';
   import AspectsStep from './AspectsStep.svelte';
   import AppearanceStep from './AppearanceStep.svelte';
@@ -47,6 +48,7 @@
     wiring: 'Wiring',
   };
   const STEPS = $derived(view.steps.map((item) => ({ ...item, title: STEP_TITLE[item.id] })));
+  const signalIds = $derived((view.preview?.signals ?? []).map((signal) => signal.signalId));
   const hasBlocks = $derived(view.blocks.length > 0);
   const dialogHeading = $derived(
     view.mode === 'edit'
@@ -99,6 +101,9 @@
     {#if view.error}
       <p class="error" role="alert">{view.error}</p>
     {/if}
+    {#if view.mode === 'edit'}
+      <FacilityEditorWarnings facilityId={view.facilityId} edits={view.checkEdits} partIds={signalIds} />
+    {/if}
     <div class="workspace">
       {#if view.step === 'blocks'}
         <BlocksStep {view} actions={intents} {detectedBlocks} {occupancy} bind:pickerOpen />
@@ -123,6 +128,9 @@
         <Button appearance="secondary" onclick={() => intents.navigate('aspects')}>Back</Button>
         <Button appearance="primary" onclick={() => intents.navigate('wiring')}>Next: Wiring</Button>
       {:else if view.step === 'wiring'}
+        {#if view.mode === 'edit'}
+          <FacilityEditorWarnings facilityId={view.facilityId} edits={view.checkEdits} show="doneChanges" />
+        {/if}
         <Button appearance="secondary" onclick={() => intents.navigate('appearance')}>Back</Button>
         <Button appearance="primary" disabled={!view.canFinish} onclick={intents.finish}>Done</Button>
       {/if}

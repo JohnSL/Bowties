@@ -425,6 +425,21 @@ describe('blockSignalsEditor compose check and Done (E1a B11b)', () => {
     expect(store.canFinish).toBe(true);
   });
 
+  it('keeps the check\'s edits (not fresh-event-ID ones) for the Done outcome, and drops them with the check', async () => {
+    const edit = { nodeKey: HOST.nodeKey, space: 253, address: 16, path: 'seg:0/elem:0', value: { type: 'int' as const, value: 10 } };
+    composeBlockSignalsMock.mockResolvedValue({
+      edits: [edit, { ...edit, address: 17, value: { type: 'freshEventId' as const } }],
+      signalResources: [{ signalId: 's1', resources: { nodeKey: HOST.nodeKey, mast: 1, trackCircuits: [] } }],
+      logicPlacement: [],
+      issues: [],
+    });
+    await wireSignal();
+    expect(store.checkEdits).toEqual([edit]);
+
+    await placeLamp('s1', 'red', 1);
+    expect(store.checkEdits).toEqual([]);
+  });
+
   it('drops the check and blocks Done when a lamp pin is cleared', async () => {
     await wireSignal();
     expect(store.canFinish).toBe(true);

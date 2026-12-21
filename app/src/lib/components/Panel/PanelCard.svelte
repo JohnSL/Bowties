@@ -8,14 +8,13 @@
    * Edit and Remove emit intent with the facility id.
    */
   import type { Facility } from '$lib/api/facilities';
-  import type { PinClashDto } from '$lib/api/reread';
   import { effectiveLayoutStore } from '$lib/layout/effectiveLayoutStore.svelte';
 
 import { eventStateStore } from '$lib/stores/eventState.svelte';
   import { blockOccupancyMap, occupancyOf } from '$lib/components/BlockSignals/occupancy';
   import ChannelStateIndicator from '$lib/components/Railroad/ChannelStateIndicator.svelte';
   import StatusBadge from '$lib/components/Facilities/StatusBadge.svelte';
-  import BoardCheckNotice from '$lib/components/Facilities/BoardCheckNotice.svelte';
+  import FacilityWarningList from '$lib/components/Facilities/FacilityWarningList.svelte';
   import WriteOutcomeList from '$lib/components/Facilities/WriteOutcomeList.svelte';
 
   let { facility, resolvedEventIds, onEdit, onRemove }: {
@@ -28,12 +27,13 @@ import { eventStateStore } from '$lib/stores/eventState.svelte';
   const status = $derived(effectiveLayoutStore.panelStatus(facility.facilityId));
   const entries = $derived(effectiveLayoutStore.panelCardEntries(facility.facilityId));
   const writeOutcome = $derived(effectiveLayoutStore.facilityWriteOutcome(facility.facilityId));
-  // Spec 022 / S8: the board check is shown beside the status, never folded into it.
-  const mismatches = $derived(effectiveLayoutStore.mismatchesForFacility(facility.facilityId));
-  const unchecked = $derived(effectiveLayoutStore.uncheckedForFacility(facility.facilityId));
-  const mismatchTooltip = $derived(mismatches.flatMap((m) => m.explanations).join('\n'));
-  const pinClashes = $derived(effectiveLayoutStore.pinClashesForFacility(facility.facilityId));
-  const occupancy = $derived(blockOccupancyMap(channelsView.channels, resolvedEventIds, eventStateStore.events));
+  // Spec 022 / S8c: every board warning, shown beside the status and never folded into it.
+  // A pin clash shows on its lamp's tile; one whose lamp has no tile is listed with the rest.
+  const warnings = $derived(effectiveLayoutStore.facilityWarnings(facility.facilityId));
+  const clashesOn = (entryId: string) => warnings.filter((w) => w.kind === 'pinClash' && w.entryId === entryId);
+  const cardWarnings = $derived(
+    warnings.filter((w) => w.kind !== 'pinClash' || !entries.some((entry) => entry.entryId === w.entryId)),
+  );  const occupancy = $derived(blockOccupancyMap(channelsView.channels, resolvedEventIds, eventStateStore.events));
 
   const boards = $derived([...new Set(entries.flatMap((entry) => (entry.lamp ? [entry.lamp.boardName] : [])))]);
   const count = $derived(entries.length);
@@ -43,16 +43,6 @@ import { eventStateStore } from '$lib/stores/eventState.svelte';
       ? `Incomplete · ${status.needsLamp} ${status.needsLamp === 1 ? 'needs' : 'need'} a lamp`
       : status.status,
   );
-
-  function clashText(clash: PinClashDto): string {
-    const owner = clash.owner;
-    const who =
-      owner.kind === 'mast' ? `signal mast ${owner.mast}`
-      : owner.kind === 'facility' ? owner.facilityName
-      : owner.kind === 'samePanel' ? 'another lamp on this panel'
-      : `lamp row ${owner.row}`;
-    return `Pin ${clash.pin} is also used by ${who}`;
-  }
 
   const READING_LABEL = { occupied: 'Block occupied', clear: 'Block clear', unknown: 'No reading' } as const;
 
@@ -84,7 +74,7 @@ import { eventStateStore } from '$lib/stores/eventState.svelte';
   {#if writeOutcome.hasWaiting}
     <WriteOutcomeList boards={writeOutcome.boards} />
   {/if}
-  <BoardCheckNotice {mismatches} {unchecked} />
+  <FacilityWarningList warnings={cardWarnings} />
   <div class="sub">
     {#if count === 0}
       <span>No blocks yet.</span>
@@ -110,9 +100,7 @@ import { eventStateStore } from '$lib/stores/eventState.svelte';
                 needs a lamp{entry.blockMissing ? '' : ` · ${reading(entry.blockId)}`}
               {/if}
             </div>
-            {#each pinClashes.filter((c) => c.entryId === entry.entryId) as clash (clashText(clash))}
-              <div class="t-clash">{clashText(clash)}</div>
-            {/each}
+            <FacilityWarningList warnings={clashesOn(entry.entryId)} compact />
           </div>
         </li>
       {/each}
@@ -196,10 +184,6 @@ import { eventStateStore } from '$lib/stores/eventState.svelte';
   .t-meta {
     font-size: 0.6875rem;
     color: var(--text-muted, #616161);
-  }
-  .t-clash {
-    font-size: 0.6875rem;
-    color: var(--fluent-warningGlyph, #bc4b09);
   }
   .t-meta.problem {
     color: #bc4b09;

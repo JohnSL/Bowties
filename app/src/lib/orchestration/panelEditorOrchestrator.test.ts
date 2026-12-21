@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { PanelWiringFacts, PinOwner } from '$lib/api/panels';
+import type { ComposePanelRequest, ComposePanelResponse, PanelWiringFacts, PinOwner } from '$lib/api/panels';
 
 const panelWiringFactsMock = vi.fn<(nodeKeys?: string[], release?: unknown[]) => Promise<PanelWiringFacts>>();
-vi.mock('$lib/api/panels', () => ({ panelWiringFacts: panelWiringFactsMock }));
+const composePanelMock = vi.fn<(request: ComposePanelRequest) => Promise<ComposePanelResponse>>(async () => ({ edits: [], assignments: [], issues: [] }));
+vi.mock('$lib/api/panels', () => ({ panelWiringFacts: panelWiringFactsMock, composePanel: composePanelMock }));
 
 const createPanelFacilityMock = vi.fn();
 const updatePanelFacilityMock = vi.fn();
@@ -13,6 +14,11 @@ vi.mock('$lib/orchestration/facilityOrchestrator', () => ({
   createPanelFacility: createPanelFacilityMock,
   updatePanelFacility: updatePanelFacilityMock,
   syncDraftsForComposition: syncDraftsMock,
+  runFacilityCheck: async (compose: () => Promise<{ issues: unknown[]; edits: unknown[] }>, isCurrent: () => boolean) => {
+    await syncDraftsMock();
+    const response = await compose();
+    return isCurrent() ? response : null;
+  },
 }));
 
 const { facilitiesStore } = await import('$lib/stores/facilities.svelte');
@@ -429,5 +435,78 @@ describe('panelEditorOrchestrator edit', () => {
     expect(createPanelFacilityMock).not.toHaveBeenCalled();
     expect(updatePanelFacilityMock).not.toHaveBeenCalled();
     expect(facilitiesStore.facilities.find((f) => f.facilityId === SAVED)?.panel?.entries).toHaveLength(2);
+  });
+});
+
+describe('panelEditorOrchestrator live check (Spec 022 / S8c)', () => {
+  const issue = { code: 'pinOwnedElsewhere' as const, entryId: 'e', nodeKey: NODE, output: 8, detail: 'Pin 8 is used by Main ABS.' };
+  const edit = { nodeKey: NODE, space: 253, address: 16, path: 'p', value: { type: 'int' as const, value: 3 } };
+
+  beforeEach(() => {
+    store.reset();
+    panelWiringFactsMock.mockReset();
+    composePanelMock.mockReset();
+    composePanelMock.mockResolvedValue({ edits: [], assignments: [], issues: [] });
+  });
+
+  it('runs the Done check when the wiring step opens, and keeps its issues and edits', async () => {
+    composePanelMock.mockResolvedValue({ edits: [edit], assignments: [], issues: [issue] });
+    const { a } = await openOnWiring();
+    expect(composePanelMock).toHaveBeenCalledTimes(1);
+    expect(composePanelMock.mock.calls[0][0]).toMatchObject({
+      facilityId: store.facilityId,
+      record: { litWhen: 'occupied', entries: [{ entryId: a.entryId, blockId: 'block:a' }, { blockId: 'block:b' }] },
+      lamps: [],
+    });
+    expect(store.issues).toEqual([issue]);
+    expect(store.checkEdits).toEqual([edit]);
+    expect(store.canFinish).toBe(false);
+  });
+
+  it('re-runs the check with the lamp after a pin click, and the newest answer wins', async () => {
+    const { a } = await openOnWiring();
+    actions.selectEntry(a.entryId);
+    composePanelMock.mockResolvedValueOnce({ edits: [], assignments: [], issues: [issue] });
+    actions.pinClick(NODE, 8);
+    await vi.waitFor(() => expect(composePanelMock).toHaveBeenCalledTimes(2));
+    expect(composePanelMock.mock.lastCall![0].lamps).toEqual([{ entryId: a.entryId, nodeKey: NODE, output: 8, name: 'Block A' }]);
+    await vi.waitFor(() => expect(store.issues).toEqual([issue]));
+
+    actions.pinClick(NODE, 8);
+    await vi.waitFor(() => expect(store.issues).toEqual([]));
+    expect(composePanelMock.mock.lastCall![0].lamps).toEqual([]);
+  });
+
+  it('re-runs the check after a release, an entry removal, and a lit-when change', async () => {
+    const { a, b } = await openOnWiring({ 10: { kind: 'outside', row: 4, description: 'Yard lamp' } });
+    actions.selectEntry(a.entryId);
+    actions.pinClick(NODE, 10);
+    composePanelMock.mockClear();
+    panelWiringFactsMock.mockResolvedValue(facts());
+    await panelEditorOrchestrator.confirmRelease();
+    await vi.waitFor(() => expect(composePanelMock).toHaveBeenCalledTimes(1));
+    expect(composePanelMock.mock.lastCall![0].release).toEqual([{ nodeKey: NODE, owner: 'Direct lamp 4' }]);
+
+    actions.setLitWhen('clear');
+    await vi.waitFor(() => expect(composePanelMock).toHaveBeenCalledTimes(2));
+    actions.removeEntry(b.entryId);
+    await vi.waitFor(() => expect(composePanelMock).toHaveBeenCalledTimes(3));
+    expect(composePanelMock.mock.lastCall![0].record.entries).toHaveLength(1);
+  });
+
+  it('keeps no check before the wiring facts are loaded', async () => {
+    actions.startPanelEditor('Panel');
+    actions.addBlock({ blockId: 'block:a', name: 'Block A' });
+    actions.setLitWhen('clear');
+    await Promise.resolve();
+    expect(composePanelMock).not.toHaveBeenCalled();
+  });
+
+  it('a pin the selected entry holds clears even when the board also names another owner first', async () => {
+    const { a } = await openOnWiring({ 8: { kind: 'facility', facilityId: 'f1', name: 'Main ABS' } });
+    actions.selectEntry(a.entryId);
+    store.seatLamp(a.entryId, NODE, 8);
+    actions.pinClick(NODE, 8);
+    expect(store.lampFor(a.entryId)).toBeNull();
   });
 });

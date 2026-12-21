@@ -14,6 +14,7 @@ import { getFacilityEditSeed } from '$lib/api/facilitySeed';
 import type { TurnoutShape } from '$lib/components/BlockSignals/trackGeometry';
 import {
   createBlockSignalsFacility,
+  runFacilityCheck,
   syncDraftsForComposition,
   updateBlockSignalsFacility,
 } from '$lib/orchestration/facilityOrchestrator';
@@ -108,7 +109,7 @@ class BlockSignalsEditorOrchestrator {
         this.requestGeneration += 1;
         store.reset();
       } else if ('issues' in result) {
-        store.acceptCheck(result.issues);
+        store.acceptCheck(result.issues, []);
       } else {
         const { error } = result;
         store.setFinishError(error instanceof Error ? error.message : String(error));
@@ -134,14 +135,11 @@ class BlockSignalsEditorOrchestrator {
     const requestGeneration = ++this.requestGeneration;
     const wiring = store.signalWirings();
     try {
-      await syncDraftsForComposition();
-      const response = await composeBlockSignals({
-        facilityId: store.facilityId,
-        line: store.previewRequest(),
-        wiring,
-        release: store.released,
-      });
-      if (requestGeneration === this.requestGeneration) store.acceptCheck(response.issues);
+      const check = await runFacilityCheck(
+        () => composeBlockSignals({ facilityId: store.facilityId, line: store.previewRequest(), wiring, release: store.released }),
+        () => requestGeneration === this.requestGeneration,
+      );
+      if (check) store.acceptCheck(check.issues, check.edits);
     } catch (error) {
       if (requestGeneration === this.requestGeneration) {
         store.clearCheck();

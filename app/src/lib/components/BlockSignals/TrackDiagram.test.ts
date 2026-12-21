@@ -37,3 +37,22 @@ describe('TrackDiagram summary mode', () => {
     expect(container.querySelector('circle.occupancy.clear')).not.toBeNull();
   });
 });
+
+describe('TrackDiagram signals mode warning marker', () => {
+  const signalsInput = (over: Partial<TrackInput>): TrackInput => ({ ...input, mode: 'signals', ...over });
+
+  it('draws a warning marker and names the warning on a warned signal, apart from the to-resolve count', () => {
+    const { container } = render(TrackDiagram, { input: signalsInput({ warnedSignalIds: ['s1'], issueCounts: { s1: 2 } }) });
+    const pick = screen.getByRole('button', { name: 'Configure Cedar East; protects Cedar Hill; 2 to resolve, has a warning' });
+    expect(pick.querySelector('.signal-warning')).not.toBeNull();
+    expect(pick.textContent).toContain('⚠');
+    expect(screen.getByText('2 to resolve')).toBeTruthy();
+    expect(container.querySelectorAll('.signal-warning')).toHaveLength(1);
+  });
+
+  it('draws no marker on a signal without a warning', () => {
+    const { container } = render(TrackDiagram, { input: signalsInput({}) });
+    expect(screen.getByRole('button', { name: 'Configure Cedar East; protects Cedar Hill' })).toBeTruthy();
+    expect(container.querySelector('.signal-warning')).toBeNull();
+  });
+});

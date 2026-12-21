@@ -181,6 +181,7 @@ pub(super) fn compile_saved_panel(
             LitWhen::Clear => (clear, occupied),
         };
         emit.lamps.push(LampEmit {
+            entry_id: entry.entry_id.clone(),
             node_key: lamp.node_key.clone(),
             row: lamp.row,
             pin: lamp.pin,

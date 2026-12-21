@@ -2,7 +2,7 @@
 
 Branch: 022-node-config-reread
 Generated: 2026-12-13
-Status: 9/13 slices complete
+Status: 10/15 slices complete
 
 Slice IDs match the Architecture Assessment in [plan.md](plan.md). The roadmap lists them in build order: S3 comes before S2, so the captured layer contract and the meaning of `capturedAt` are settled before the read stage is split.
 
@@ -115,7 +115,9 @@ Spec 022 has no mockups, so every UI slice and every worker brief carries this v
 | S7 | Resolve channel mismatches and document the rule | AFK | S6 | done |
 | S8 | Facility mismatches | HITL | S6 | done |
 | S8b | Editors survive a pin clash | AFK | S8 | done |
-| S8c | The editor shows the card's warnings | HITL | S8b | sketched |
+| S8c | The editor shows the card's warnings | HITL | S8b | done |
+| S8d | One pin map presentation | HITL | S8c | sketched |
+| S8e | Signal lamps follow the board | HITL | S8d | sketched |
 | S9 | CDI change | AFK | S4, S6 | sketched |
 | S10 | Catalog reads event usage from the effective trees | REFACTOR | None | sketched |
 | S11 | Bowtie effects and orphan names | AFK | S4, S10 | sketched |
@@ -633,17 +635,102 @@ Spec 022 has no mockups, so every UI slice and every worker brief carries this v
 **Intent**: Whatever the facility card warns about also shows in the facility's editor, and Done says which board values it will put back, so an outside change is never overwritten silently.
 **Boundary**: Layout facade → Component (shared warnings) → Orchestrator (editor checks) → Backend (compose result)
 **Blocked by**: S8b
-**Status**: sketched
+**Status**: done
 
 **Origin**: S8b running-app check, 2026-12-20. The user's rule: "When we have a message about a warning in the facility card, I expect to see the issue show up in the edit dialog." Approved direction (B, 2026-12-20): one facility warning list read by the card and both editors, a Done note naming board values Done changes back, and the Panel wiring step running the existing lamp check live. Rejected: per-editor patches (A; the rule is not enforced); a "use the board's pins" action for ABS lamps (C; reverses D4, and an outside change can move one aspect's lamp only, which a red/green binding cannot hold; capture as an idea if wanted).
 
 **Acceptance criteria**:
-- [ ] One facility warning list (mismatches, pin clashes, can't check) is read by the FacilityCard, the PanelCard and both editors through the same facade calls, and drawn by one shared component.
-- [ ] In the editors each warning says what is on the board and what Done does with it (for example "On the board, B3 East's mast uses #8. Done puts back #10.").
-- [ ] Before Done, an editor lists the board values Done changes back (Done's edits compared with the board's current values). No list when nothing on the board is changed back.
-- [ ] The Panel wiring step shows a lamp blocked by a pin clash as soon as the step loads, from the same core check Done runs; the lamp's own contested pin shows its other claimants.
-- [ ] In the ABS pin map, this facility's own mast on a pin is named by its signal, not by the facility.
-- [ ] Moving one claimant off a clashing pin and saving clears the card's warning (S8b recheck).
+- [x] One facility warning list (mismatches, pin clashes, can't check) is read by the FacilityCard, the PanelCard and both editors through the same facade calls, and drawn by one shared component.
+- [x] In the editors each warning says what is on the board and what Done does with it (for example "On the board, B3 East's mast uses #8. Done puts back #10.").
+- [x] Before Done, an editor lists the board values Done changes back (Done's edits compared with the board's current values). No list when nothing on the board is changed back.
+- [x] The Panel wiring step shows a lamp blocked by a pin clash as soon as the step loads, from the same core check Done runs; the lamp's own contested pin shows its other claimants.
+- [x] In the ABS pin map, this facility's own mast on a pin is named by its signal, not by the facility.
+- [x] Moving one claimant off a clashing pin and saving clears the card's warning (S8b recheck).
+
+**HITL decisions (approved 2026-12-20)**:
+- **D1 (A) One typed list, one wording, one component.** The facade's `facilityWarnings(facilityId)` returns a discriminated union (`mismatch` with nodeKey, space, address, label, board value, saved value, restorable, part name; `pinClash` with entryId, nodeKey, pin, pin label, claimant; `unchecked` with reason and detail), built from the existing three filters and the label chain NodeOverview uses. `utils/facilityWarningText.ts` is the only wording (card form, and editor form with the Done outcome). `Facilities/FacilityWarningList.svelte` renders it in FacilityCard, PanelCard and both editors, replacing `BoardCheckNotice` and PanelCard `clashText`. A facility expectation carries a domain `partId` (signalId / entryId) when core does not already say which part produced it; the facade names it from the record. Rejected: the component calling the filters and wording inline (wrong layer; no forcing function for new kinds).
+- **D2 (A) Done's outcome is a join, not a comparison.** The editors keep the dry-run edits beside the issues (session state). `utils/boardOverwrites.ts` joins this facility's mismatches with the edits on (nodeKey, space, address): an edit equal to `restoreValue` "puts back", any other "changes to". The leaf-value parsing `restoreMismatch` uses is reused, not copied. An unchecked facility's editor warning says Done may change values set outside Bowties. Rejected: comparing every edit with the board (cannot tell back from new); compose returning a revert list (a second channel for mismatch data, against S8 D3).
+- **D3 (A) The live check is the Done check.** One shared check sequence beside `syncDraftsForComposition` (sync, compose dry-run, generation guard, accept issues and edits), used by the ABS `refreshCheck` and a new Panel `refreshCheck` (on entering the wiring step and after each change). The Panel's Done is disabled while issues exist. The Panel pin map shows the lamp's own contested pin as "This block · also used by …" in the conflict state; the ABS pin map names this facility's own mast by its signal. Rejected: an issues-only command (two entry points that can drift; no edits for D2).
+
+**Complexity**: L. **User stories**: 3 (facility mismatches), FR-016 to FR-021.
+
+**Expected surface**: core `managed_fields/mod.rs`, `facility_check/` (part attribution, only if missing) + tests; backend `reread/mod.rs` DTO + tests; frontend `api/reread.ts`, `layout/effectiveLayoutStore.svelte.ts`, `layout/index.ts`, `utils/{facilityWarningText,boardOverwrites}.ts` (new), the leaf-value parse helper's home, `components/Facilities/{FacilityWarningList (new),BoardCheckNotice (removed),FacilityCard}.svelte`, `Panel/{PanelCard,PanelEditor,WiringStep}.svelte`, `BlockSignals/{BlockSignalsEditor,WiringStep}.svelte` + `wiringText.ts`, `NodeOverview` (label helper), `orchestration/{facilityOrchestrator,blockSignalsEditorOrchestrator,panelEditorOrchestrator}.ts`, `stores/{blockSignalsEditor,panelEditor}.svelte.ts`, and their tests; docs (ADR-0004 and ADR-0013 dated notes, aiwiki seams Consumers, user docs).
+
+**Tasks**:
+- [x] T1 Integration test (Vitest, IPC mocked, `SignalLcc/pinClash.integration.test.ts` or beside it): with a facility mismatch (ABS mast lamp on #8, saved #10) and a Panel pin clash on #8, the FacilityCard and the ABS editor show the same warning, the ABS editor says "Done puts back #10" and lists it before Done; the PanelCard and the Panel editor show the same clash, the Panel wiring step shows B4's own pin 8 as also used by the mast, the lamp blocked on load, and Done disabled.
+- [x] T2 Core/backend: facility expectations carry the producing part (signalId / entryId) if not already; `OwnerDto` facility variant carries `partId`. (+ tests)
+- [x] T3 Frontend data: facade `facilityWarnings`; `utils/facilityWarningText.ts`; `utils/boardOverwrites.ts` (reusing the restore parser); `facadeBoundary` passes. (+ unit tests)
+- [x] T4 Component: `FacilityWarningList.svelte` (compact card form, editor form); FacilityCard and PanelCard use it; `BoardCheckNotice` and `clashText` removed; NodeOverview mismatch labels via the shared helper. (+ tests)
+- [x] T5 Editors: shared check sequence; ABS store keeps edits; Panel `refreshCheck`, store `acceptCheck`/`canFinish`; both editors render the list with outcomes and the pre-Done list; Panel own contested pin; ABS own mast named by signal. (+ tests)
+- [x] T6 Docs: ADR-0004 dated extension (one facility warning list; Done's outcome is the mismatch/edit join), ADR-0013 note (editor check equals Done check), aiwiki seams Consumers and owners, user docs.
+- [x] T7 Validation: complete runner, `svelte-check --threshold error`, changed-file set, running-app check (the S8 clash and the drifted ABS mast: card and editor agree; Done note; Panel Done disabled until the clash is fixed; moving one claimant and saving clears the warning).
+  - [x] Complete runner, 2026-12-20: 3615 passed, 0 failed (Vitest 2218, bowties-core 744, tauri-backend 192, lcc-rs 461).
+  - [x] `svelte-check --threshold error`: 0 errors, 2 warnings (existing).
+  - [x] Changed-file set matches the surface, plus `Facilities/FacilityEditorWarnings.svelte` (new: the editors' shared warning block), `layout/describeChangedField.ts` (new: the label helper lifted from `layout/index.ts`), and test-support mocks for `runFacilityCheck`. No formatter ran.
+  - [x] Running-app check (user, 2026-12-20): the Panel editor's "blocked" chip is right. Findings, added below as T8–T11: the ABS warnings show only at the top, with an unreadable field name ("Rule to Aspect.Mast.B3 East (1).Rule.Rule 1.Appearance.Lamp 1.Lamp Selection"); ABS pin #8 reads "Test Panel and Test"; the Panel pin map does not show B4's own pin #8 as selected, nor that it is in conflict; the lamp pane's message is generic. The request to show the board's current ABS pin as selected moved to [S8e](#s8e-signal-lamps-follow-the-board-hitl).
+- **Additions (approved 2026-12-20, from the running-app check)**:
+  - [x] A warning about one part shows at that part, not at the top: in the ABS editor a ⚠ marker beside each lamp with a warning, and selecting the lamp shows its message; in the Panel editor on the block's row ("blocked" chip) and in its lamp pane. Only warnings about no part (can't check) stay at the top. The list of board values Done changes back sits beside Done.
+  - [x] A warning names the field by its role from the emit stage (for example "Stop lamp"), not by its CDI path.
+  - [x] In the ABS pin map, a contested pin that this facility's mast uses names that mast by its signal ("B3 East and Test Panel").
+  - [x] Both pin maps have a "selected, in conflict" pin state: the selected look plus a solid warning outline, a ⚠ glyph and a sub-label naming the other user, with a legend entry; not colour alone. The Panel's selected block's own contested pin uses it.
+  - [x] The Panel lamp pane names the other user in the shared wording ("Pin #8 H2-L is also used by signal mast 1 (Test)").
+- [x] T8 Core/backend/facade: emit stages tag each `NodeConfigEdit` with a domain role (ABS: aspect rule and lamp, for example "Stop lamp"; Panel: lamp field) carried like `part_id` to `Expectation`, `OwnerDto` and `mismatchFieldLabel`; ABS own mast on a contested pin named by its signal. (+ tests)
+  - Done 2026-12-20: roles "Red lamp · Stop", "Green lamp · Clear", "Unused lamp N · Approach" (ABS, colour from the recipe output, aspect from the rule) and "Lamp pin" / "Lamp On event" / "Lamp Off event" / "Lamp description" (Panel); The role is structured (`FieldRole`), carried `NodeConfigEdit.role` → `Expectation.role` → `OwnerDto` facility `role` → `FacilityWarning.role`, and worded only by `fieldRoleText` (follow-up 2026-12-20, after a later batch parsed the English role to find the lamp). `wiringText.claimantNames(pin, ownSignal)` names the own mast by its signal.
+- [x] T9 Shared pin map: `PinGrid` "conflict" state (selected look, solid warning outline, ⚠, sub-label, legend); Panel own contested pin uses it; lamp pane message via `facilityWarningText`. (+ tests)
+  - Done 2026-12-20: `PinGrid` 'conflict' state with `subLabel` (selected fill, solid `--fluent-warningGlyph` outline, ⚠ line, legend "Selected · in conflict"); the Panel wiring step's lamp pane shows the facade's pin-clash sentence in place of the generic core text.
+- [x] T10 Placement: `FacilityEditorWarnings` splits by `partId`; ABS lamp markers and the selected lamp's messages; Panel row and lamp pane; part-less warnings at the top; the Done list beside Done. (+ tests)
+  - Done 2026-12-20: `utils/facilityWarningParts.ts` `splitWarningsByPart`; a warning whose part the editor does not show (a signal removed during the edit) stays at the top, so it is never hidden. ABS: ⚠ beside each warned lamp (lamp from `role.lamp`), the selected signal's warnings under its lamp rows, ⚠ on the signal in the track diagram (`TrackInput.warnedSignalIds`) and its heading; the selected lamp's contested pin in the conflict state. Panel: "⚠ warning" chip for a block with warnings but no blocking issue, the block's warnings in its lamp pane (the clash sentence once), sub-label naming via the facade's pin-clash claimant (a clash made in this session and not yet saved falls back to board names: the Panel pin facts carry no mast number).
+- [x] T11 Validation again: complete runner, `svelte-check`, changed-file set, running-app check of the additions.
+  - [x] Complete runner, 2026-12-20: 3654 passed, 0 failed (Vitest 2255, bowties-core 745, tauri-backend 193, lcc-rs 461).
+  - [x] `svelte-check --threshold error`: 0 errors, 2 warnings (existing).
+  - [x] Changed-file set matches the additions' surface, plus `utils/facilityWarningParts.ts` (new), `utils/pinClaimants.test.ts` (new), and the track diagram files (`TrackDiagram.svelte`, `trackGeometry.ts`, `trackInput.ts`; approved extension for the signal ⚠). Refactor pass: one owner each for the "also used by" wording (`pinClaimants.ts`) and for filtering warnings by part (`facilityWarningParts.ts`). No formatter ran.
+  - [x] Running-app check of the additions (user, 2026-12-20): the ABS and Panel editors show the new markers, messages, conflict pin and Done list. Findings: (1) ABS pin #8 still read "Test Panel and Test": `claimantNames` named only the pin's first claim by its signal, and on #8 the Panel lamp is listed first; fixed so any claim of this facility's mast is named by its signal (`claimantNames(pin, nameOwn)`, `WiringStep.test.ts` "…when another claimant is listed first…", red then green). (2) The two editors present the same pin facts differently (legend wording, who lines, other-user naming, message style and place): each editor maps the board's pin owners itself, and other-user naming lives in three places. Moved to [S8d](#s8d-one-pin-map-presentation-hitl), approved by the user (option A).
+  - [x] Running-app check of the #8 label fix (user, 2026-12-20): pin #8 reads "B3 East and Test Panel".
+- Implementation notes:
+  - `NodeConfigEdit.part_id` is set by the emit stages (ABS signal ID, Panel entry ID) and carried to `Expectation.part_id` and `OwnerDto` facility `partId`; it is per field, so it is not on `ExpectationOwner`.
+  - `facilityOrchestrator.runFacilityCheck(compose, isCurrent)` is the one check sequence; each orchestrator keeps its own generation counter (the ABS one is shared with `finish` and preview).
+  - Panel `pinClick` on the selected entry's own pin now always clears it, even when another owner is listed first, so a clash can be fixed from the pin map.
+  - A pin-clash claimant mast reads "signal mast N (Facility)" when its facility is known.
+  - Evidence: the batch-1 text and join tests were written with their code; every behavior was then mutation-checked and seen to fail. The refactor pass found nothing to change.
+
+### S8d: One pin map presentation [HITL]
+
+**Intent**: The ABS and Panel editors show the same pin facts the same way: one owner-to-pin-view rule, one legend vocabulary, one way to name the other users of a pin, and one style and place for warnings and blocking messages.
+**Boundary**: Backend (one pin-owner shape for both editors) → Frontend utils (one pin-view helper) → `PinGrid` and both wiring steps
+**Blocked by**: S8c
+**Status**: sketched
+
+**Origin**: S8c running-app check, 2026-12-20. The user: "I noticed that the presentation is different between the panel and ABS editors… Given that it's basically the same pin picker, I want to make sure we're not using duplicate code." Both editors share `SignalLcc/PinGrid` for the look, but each wiring step maps the board's pin owners to state, who line and legend itself, and other-user naming lives in three places (`BlockSignals/wiringText.ts` over `SignalOutputHost` outputs, `Panel/WiringStep.svelte` over `PinFact`, `effectiveLayoutStore.claimantText` over the pin-clash owner). Approved direction (option A, 2026-12-20): unify before S8e, so S8e changes the ABS pin selection once, on the shared rule. Rejected: folding it into S8e (two decisions in one large slice); logging it as an idea (S8e would build on the duplication).
+
+**Observed differences** (screenshots, 2026-12-20): legend ("Selected lamp / This signal / Used by a facility / Used by another signal" vs "This block / Used by another block on this panel / Used by Bowties elsewhere"); an outside pin's line ("Direct lamp 1" vs "Outside Bowties · "B4 …""); a pin used by another facility (signal and lamp "Bt East · Red" vs facility "Test"); a contested pin (joined names vs "This block" plus "⚠ Also used by signal mast 1 (Test)"); the message (orange ⚠ text under the lamps, left pane, vs a red box under the grid, right pane; partly intended: a mismatch does not block Done, a clash does).
+
+**Decisions to bring (HITL)**: the shared pin-owner shape (backend DTO for both editors, with mast or row and the other claimants); one legend vocabulary and what each editor names ("This signal" / "This block", a signal's lamp); whether a pin used by another Bowties facility names the facility or its part (signal and lamp, block); an outside pin's line; one style per severity (warning vs blocking) and one place for part messages in both editors.
+
+**Acceptance criteria** (draft; refine at tasking):
+- [ ] One frontend helper maps a pin's owners to its state, who line, sub-label and legend for both editors; each editor supplies only how it names its own parts.
+- [ ] Other users of a pin are named by one rule in both editors and in the facility warnings.
+- [ ] Warnings and blocking messages look the same and sit in the same place in both editors.
+- [ ] Existing pin-choosing behaviour (seat, swap, clear, release, disabled pins) is unchanged.
+
+### S8e: Signal lamps follow the board [HITL]
+
+**Intent**: An ABS signal's lamp pins follow the board, as Panel lamps do: the editor shows the board's current pin as selected (in conflict when it clashes) and says which pin was saved before, so the user can see what happened and choose.
+**Boundary**: Core (signal lamp ownership, facility check) → Backend → Layout facade → ABS editor
+**Blocked by**: S8d
+**Status**: sketched
+
+**Origin**: S8c running-app check, 2026-12-20. The user: "For the ABS editor, yes, I think it should show the "current" pin selected on the board. That makes it obvious why there is a conflict. We can still have a message that provides the information about what pin used to be selected." Reverses part of D4 (S8) and ADR-0013; needs a dated ADR note or a superseding ADR.
+
+**User direction (2026-12-20)**, to feed the HITL decisions:
+1. A lamp moved in one aspect rule only: show it as mixed, with every board pin it uses highlighted and a ⚠ marker beside the lamp; selecting the lamp shows the detail ("On the board, Red is #8 H2-L in Stop and #10 H3-Y in Approach and Clear"). Picking a pin sets it for every rule.
+2. While a lamp is in conflict (a clash or mixed), Done is disabled.
+3. A pin moved outside Bowties with no conflict is accepted as the lamp's new pin, not reported as a mismatch. Open: whether signals keep storing pins (and adopt the board's) or read them from the masts like Panel.
+
+**Acceptance criteria** (draft; refine at tasking):
+- [ ] The ABS editor shows each lamp's board pin as selected, and a message names the previously saved pin when they differ.
+- [ ] A lamp whose board pin clashes, or whose rules disagree, shows the conflict state and a ⚠ marker; Done is disabled until it is resolved.
+- [ ] A lamp moved outside Bowties with no conflict is accepted: no facility mismatch, and Done keeps the board's pin.
+- [ ] The S8 facility check and its tests follow the new ownership rule.
 
 ### S9: CDI change [AFK]
 

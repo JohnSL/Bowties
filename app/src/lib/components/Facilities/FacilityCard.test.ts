@@ -169,7 +169,7 @@ describe('FacilityCard board check (Spec 022 / S8)', () => {
     restoreValue: '5', resolutions: ['restore' as const, 'changeSetup' as const, 'leave' as const], explanations: [explanation],
   });
 
-  it('shows "Doesn\'t match the board" with the field count and lists the fields in the tooltip, leaving the pill alone', async () => {
+  it('warns about each differing field, saying what is on the board and the saved setting, leaving the pill alone', async () => {
     const { mismatchesStore } = await import('$lib/stores/mismatches.svelte');
     const f = facility('f-1', { input: ['ch-bod-1'], output: ['ch-lamp-2'] });
     facilitiesStore.hydrateBaseline([f]);
@@ -179,10 +179,24 @@ describe('FacilityCard board check (Spec 022 / S8)', () => {
 
     render(FacilityCard, { props: { facility: f, template: SUPPORTED_TEMPLATE } });
 
-    const chip = screen.getByText("Doesn't match the board (2 fields)");
-    expect(chip).toHaveAttribute('title', 'Needs Lamp 1 on\nNeeds Lamp 2 on');
+    expect(screen.getAllByText(/^On the board, .* is 9; the saved setting is 5\.$/)).toHaveLength(2);
     expect(screen.getByText(/^Wired$/)).toBeInTheDocument();
     mismatchesStore.replace({ unchecked: [], pinClashes: [], mismatches: [] }, 4);
+  });
+
+  it('names a drifted field by its domain role, not its CDI path', async () => {
+    const { mismatchesStore } = await import('$lib/stores/mismatches.svelte');
+    const f = facility('f-1', { input: ['ch-bod-1'], output: ['ch-lamp-2'] });
+    facilitiesStore.hydrateBaseline([f]);
+    mismatchesStore.replace({ unchecked: [], pinClashes: [], mismatches: [
+      { ...mismatchOf('Rule to Aspect.Mast.B3 East (1).Rule.Rule 1.Appearance.Lamp 1.Lamp Selection', ''), owner: { ...FACILITY_OWNER, role: { kind: 'signalLamp', lamp: 'red', lampIndex: 1, aspect: 'stop' } } },
+    ] }, 10);
+
+    render(FacilityCard, { props: { facility: f, template: SUPPORTED_TEMPLATE } });
+
+    expect(screen.getByText(/^On the board, Red lamp · Stop is 9; the saved setting is 5\.$/)).toBeInTheDocument();
+    expect(screen.queryByText(/Rule to Aspect/)).toBeNull();
+    mismatchesStore.replace({ unchecked: [], pinClashes: [], mismatches: [] }, 11);
   });
 });
 
@@ -193,13 +207,13 @@ describe('FacilityCard can\'t-check notice (Spec 022 / S8)', () => {
     facilitiesStore.hydrateBaseline([f]);
     mismatchesStore.replace({ mismatches: [], pinClashes: [], unchecked: [
       { facilityId: 'f-1', name: 'Mainline', nodeKeys: ['020157000001'], reason: 'signalWiringMissing', detail: 'no signal wiring saved' },
-    ] }, 5);
+    ] }, 12);
 
     render(FacilityCard, { props: { facility: f, template: SUPPORTED_TEMPLATE } });
 
     expect(screen.getByText("Can't check: no signal wiring saved")).toBeInTheDocument();
-    expect(screen.queryByText(/Doesn't match the board/)).toBeNull();
+    expect(screen.queryByText(/On the board/)).toBeNull();
     expect(screen.getByText(/^Wired$/)).toBeInTheDocument();
-    mismatchesStore.replace({ unchecked: [], pinClashes: [], mismatches: [] }, 6);
+    mismatchesStore.replace({ unchecked: [], pinClashes: [], mismatches: [] }, 13);
   });
 });

@@ -1,6 +1,6 @@
 /** Spec 022 / S6 — mismatch reads on the layout facade, against real stores (no mocks). */
 
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { facilitiesStore } from '$lib/stores/facilities.svelte';
 import { behaviorTemplatesStore } from '$lib/stores/behaviorTemplates.svelte';
 import type { BehaviorTemplate } from '$lib/api/behaviorTemplates';
@@ -13,6 +13,9 @@ vi.mock('$lib/api/behaviorTemplates', () => ({ listBehaviorTemplates: async () =
 import { effectiveLayoutStore } from './effectiveLayoutStore.svelte';
 import { effectiveNodeStore } from './effectiveNodeStore.svelte';
 import { mismatchesStore } from '$lib/stores/mismatches.svelte';
+import { nodeTreeStore } from '$lib/stores/nodeTree.svelte';
+import { channelsStore } from '$lib/stores/channels.svelte';
+import { nodeInfoStore } from '$lib/stores/nodeInfo';
 import type { MismatchDto, OwnerDto } from '$lib/api/reread';
 import { editKeyForLeaf } from '$lib/utils/editKey';
 import type { LeafConfigNode } from '$lib/types/nodeTree';
@@ -150,5 +153,121 @@ describe('effectiveLayoutStore mismatch reads (Spec 022 / S6)', () => {
     expect(effectiveLayoutStore.panelStatus('f-1')).toEqual(panelBefore);
     facilitiesStore.reset();
     behaviorTemplatesStore.reset();
+  });
+  describe('facilityWarnings', () => {
+    const PIN_MAP = [{ value: 8, label: '#8 H2-L' }, { value: 10, label: '#10 H3-Y' }];
+    const abs = (facilityId = 'f-1') => ({
+      facilityId, templateId: 'automatic-block-signals', name: 'Main ABS', slotBindings: {},
+      blockSignals: { signals: [{ signalId: 'sig-a', name: 'B3 East' }] },
+    }) as any;
+    const panel = () => ({
+      facilityId: 'f-2', templateId: 'panel', name: 'Yard', slotBindings: {},
+      panel: { litWhen: 'occupied', entries: [{ entryId: 'e1', blockId: 'blk-1' }] },
+    }) as any;
+
+    beforeEach(() => {
+      nodeTreeStore.reset();
+      channelsStore.reset();
+      nodeTreeStore.setTree(NODE, {
+        nodeId: NODE, identity: null, connectorProfile: null,
+        segments: [{
+          name: 'Mast', description: null, origin: 0, space: 253,
+          children: [{
+            kind: 'leaf', name: 'Lamp Selection', description: null, elementType: 'int', address: 16, size: 1, space: 253,
+            path: ['seg:0', 'elem:0'], value: null, eventRole: null,
+            constraints: { min: null, max: null, defaultValue: null, mapEntries: PIN_MAP },
+          }],
+        }],
+      } as any);
+      nodeInfoStore.set(new Map([[NODE, {} as any]]));
+      facilitiesStore.hydrateBaseline([abs(), panel()]);
+    });
+
+    afterEach(() => {
+      nodeInfoStore.set(new Map());
+      nodeTreeStore.reset();
+      channelsStore.reset();
+      facilitiesStore.reset();
+    });
+
+    const drift = (over: Partial<MismatchDto> = {}) => mismatch({
+      owner: { kind: 'facility', facilityId: 'f-1', name: 'Main ABS', partId: 'sig-a' },
+      effectiveValue: '8', rule: { kind: 'fixed', value: '10' }, restoreValue: '10',
+      elementPath: ['seg:0', 'elem:0'], ...over,
+    });
+
+    it('describes a mismatch with the field label, option-list values and the part name', () => {
+      mismatchesStore.replace({ mismatches: [drift()], unchecked: [], pinClashes: [] }, 1);
+
+      expect(effectiveLayoutStore.facilityWarnings('f-1')).toEqual([{
+        kind: 'mismatch', nodeKey: NODE, space: 253, address: 16, label: 'Mast.Lamp Selection',
+        boardValue: '#8 H2-L', savedValue: '#10 H3-Y', restorable: true, partName: 'B3 East', partId: 'sig-a', role: null,
+      }]);
+    });
+
+    it('names the field by the domain role the emit stage set, not by its CDI label', () => {
+      mismatchesStore.replace({ mismatches: [drift({
+        owner: { kind: 'facility', facilityId: 'f-1', name: 'Main ABS', partId: 'sig-a', role: { kind: 'signalLamp', lamp: 'red', lampIndex: 1, aspect: 'stop' } },
+      })], unchecked: [], pinClashes: [] }, 1);
+
+      expect(effectiveLayoutStore.facilityWarnings('f-1')[0]).toMatchObject({ kind: 'mismatch', label: 'Red lamp · Stop', role: { kind: 'signalLamp', lamp: 'red', lampIndex: 1, aspect: 'stop' }, partId: 'sig-a' });
+      expect(effectiveLayoutStore.mismatchFieldLabel(drift({
+        owner: { kind: 'facility', facilityId: 'f-1', name: 'Main ABS', role: { kind: 'signalLamp', lamp: 'red', lampIndex: 1, aspect: 'stop' } },
+      }))).toBe('Red lamp · Stop');
+    });
+
+    it('names a panel part by its block and marks a mismatch without Restore', () => {
+      mismatchesStore.replace({ mismatches: [drift({
+        owner: { kind: 'facility', facilityId: 'f-2', name: 'Yard', partId: 'e1' },
+        resolutions: ['changeSetup', 'leave'],
+      })], unchecked: [], pinClashes: [] }, 1);
+      channelsStore.hydrateBaseline([{ id: 'blk-1', name: 'Block One' } as any]);
+
+      const [warning] = effectiveLayoutStore.facilityWarnings('f-2');
+      expect(warning).toMatchObject({ kind: 'mismatch', restorable: false, partName: 'Block One' });
+    });
+
+    it('has no part name when the mismatch names no part', () => {
+      mismatchesStore.replace({ mismatches: [drift({ owner: { kind: 'facility', facilityId: 'f-1', name: 'Main ABS' } })], unchecked: [], pinClashes: [] }, 1);
+      expect(effectiveLayoutStore.facilityWarnings('f-1')[0]).toMatchObject({ partName: null, partId: null, role: null });
+    });
+
+    it('describes pin clashes by claimant and the board pin label', () => {
+      const clash = (owner: any) => ({ facilityId: 'f-2', entryId: 'e1', nodeKey: NODE, pin: 8, owner });
+      mismatchesStore.replace({ mismatches: [], unchecked: [], pinClashes: [
+        clash({ kind: 'mast', mast: 1 }),
+        clash({ kind: 'mast', mast: 2, facilityId: 'f-1', facilityName: 'Main ABS' }),
+        clash({ kind: 'samePanel', row: 3 }),
+        clash({ kind: 'outsideRow', row: 4 }),
+        clash({ kind: 'facility', facilityId: 'f-9', facilityName: 'Other' }),
+      ] }, 1);
+
+      const warnings = effectiveLayoutStore.facilityWarnings('f-2');
+      expect(warnings.map((w) => w.kind === 'pinClash' && w.claimant)).toEqual([
+        'signal mast 1', 'signal mast 2 (Main ABS)', 'another lamp on this panel', 'lamp row 4', 'Other',
+      ]);
+      expect(warnings[0]).toMatchObject({ entryId: 'e1', nodeKey: NODE, pin: 8, pinLabel: '#8 H2-L' });
+    });
+
+    it('names the signal of a facility that uses a mast on a board', () => {
+      facilitiesStore.hydrateBaseline([{
+        ...abs(),
+        blockSignals: { signals: [
+          { signalId: 'sig-a', name: 'B3 East', resources: { nodeKey: NODE, mast: 1, trackCircuits: [] } },
+          { signalId: 'sig-b', name: 'B3 West', resources: { nodeKey: '020157000099', mast: 1, trackCircuits: [] } },
+        ] },
+      }]);
+      expect(effectiveLayoutStore.signalOnMast('f-1', '02.01.57.00.00.01', 1)).toBe('B3 East');
+      expect(effectiveLayoutStore.signalOnMast('f-1', NODE, 2)).toBeNull();
+      expect(effectiveLayoutStore.signalOnMast('nope', NODE, 1)).toBeNull();
+    });
+
+    it('describes a facility that could not be checked', () => {
+      mismatchesStore.replace({ mismatches: [], pinClashes: [], unchecked: [unchecked('f-1', [NODE])] }, 1);
+      expect(effectiveLayoutStore.facilityWarnings('f-1')).toEqual([
+        { kind: 'unchecked', reason: 'signalWiringMissing', detail: 'd' },
+      ]);
+      expect(effectiveLayoutStore.facilityWarnings('f-2')).toEqual([]);
+    });
   });
 });

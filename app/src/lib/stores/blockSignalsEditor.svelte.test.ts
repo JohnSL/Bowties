@@ -243,7 +243,7 @@ describe('blockSignalsEditorStore wiring attention', () => {
     store.acceptPreview(preview());
     expect(store.steps[3].status).toBe('complete');
     const found = issue({ signalId: 'sig-1' });
-    store.acceptCheck([found]);
+    store.acceptCheck([found], []);
     expect(store.steps[3].status).toBe('needsWork');
     expect(store.wiringAttentionCounts).toEqual({ 'sig-1': 1 });
     expect(store.wiringAttentionFor('sig-1')).toEqual([{ kind: 'issue', issue: found }]);
@@ -260,12 +260,12 @@ describe('blockSignalsEditorStore wiring attention', () => {
     store.acceptPreview(twoSignals());
     const onNode = issue({ nodeKey: 'node-a' });
     const bare = issue({});
-    store.acceptCheck([onNode, bare]);
+    store.acceptCheck([onNode, bare], []);
     expect(store.wiringAttentionCounts).toEqual({ 'sig-1': 1, 'sig-2': 1 });
     expect(store.facilityWiringIssues).toEqual([bare]);
     expect(store.steps[3].status).toBe('needsWork');
     const ownPin = issue({ signalId: 'sig-1', nodeKey: 'node-a' });
-    store.acceptCheck([ownPin]);
+    store.acceptCheck([ownPin], []);
     expect(store.wiringAttentionCounts).toEqual({ 'sig-1': 1 });
   });
 

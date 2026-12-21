@@ -7,7 +7,7 @@
 //! owners, other slots' Logic Functions or hardware evidence, so the same input
 //! always produces the same edits however the board looked when it was planned.
 
-use super::compiler::{internal_edits, mast_edits, terminal_edits, InternalRecipe, NodeConfigEdit, SignalWiring};
+use super::compiler::{appearance_lamp_role, internal_edits, mast_edits, terminal_edits, InternalRecipe, NodeConfigEdit, SignalWiring};
 
 /// Every signal of a Line, resolved, in chain order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -18,6 +18,8 @@ pub struct BlockSignalsEmitInput {
 /// One signal's resolved board data.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignalEmit {
+    /// The signal's id, carried onto every edit its recipe writes.
+    pub signal_id: String,
     pub name: String,
     /// The board the signal's mast, Track Circuit and Logic are on.
     pub node_key: String,
@@ -81,8 +83,10 @@ pub fn emit_block_signals(input: &BlockSignalsEmitInput) -> Vec<NodeConfigEdit> 
         }
         edits.extend(writes.into_iter().map(|(path, value)| NodeConfigEdit {
             node_key: signal.node_key.clone(),
+            role: appearance_lamp_role(signal.mast, &path, &value, &wiring),
             path,
             value,
+            part_id: Some(signal.signal_id.clone()),
         }));
     }
     edits

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { nodeInfoStore } from '$lib/stores/nodeInfo';
-  import { effectiveNodeStore, resolveNodeParts, describeChangedField } from '$lib/layout';
+  import { effectiveLayoutStore, effectiveNodeStore, resolveNodeParts, describeChangedField } from '$lib/layout';
   import ElementLink from '$lib/components/ElementLink.svelte';
   import { nodeIdToDisplayHex } from '$lib/utils/nodeId';
   import { isPlaceholderInput, toCanonicalNodeKey, type NodeKeyInput } from '$lib/utils/nodeKey';
@@ -98,14 +98,11 @@
       const described = m.elementPath
         ? describeChangedField(nodeId, m.elementPath, m.effectiveValue, m.restoreValue)
         : null;
-      const managedLabel = managedFields?.owners
-        .flatMap((o) => o.fields)
-        .find((f) => f.path === m.path)?.label;
       return {
         key: `${m.path}`,
         treePath: m.elementPath ?? [],
         link: described !== null,
-        label: described?.label ?? managedLabel ?? m.path,
+        label: effectiveLayoutStore.mismatchFieldLabel(m, managedFields),
         actual: described?.was ?? shown(m.effectiveValue),
         expected: described?.now ?? shown(m.restoreValue ?? expectedFromRule(m)),
         ownerName: m.owner.name,

@@ -292,8 +292,8 @@ fn emit_panel_writes_the_compiled_edits_and_declares_lamp_selections_as_node_rea
     let compiled = compile_panel(&input(vec![lamp("e1", 9), lamp("e2", 3)]));
     let emit = emit_panel(&PanelEmitInput {
         lamps: vec![
-            LampEmit { node_key: NODE.into(), row: 9, pin: Some(9), on: occ(1), off: clr(1), name: "Lamp e1".into() },
-            LampEmit { node_key: NODE.into(), row: 3, pin: Some(3), on: occ(2), off: clr(2), name: "Lamp e2".into() },
+            LampEmit { entry_id: "e1".into(), node_key: NODE.into(), row: 9, pin: Some(9), on: occ(1), off: clr(1), name: "Lamp e1".into() },
+            LampEmit { entry_id: "e2".into(), node_key: NODE.into(), row: 3, pin: Some(3), on: occ(2), off: clr(2), name: "Lamp e2".into() },
         ],
     });
     assert_eq!(emit.edits, compiled.edits);

@@ -8,7 +8,7 @@
   import type { FacilityDiagramEntry } from '$lib/stores/facilityDiagrams.svelte';
   import WriteOutcomeList from './WriteOutcomeList.svelte';
   import StatusBadge from './StatusBadge.svelte';
-  import BoardCheckNotice from './BoardCheckNotice.svelte';
+  import FacilityWarningList from './FacilityWarningList.svelte';
 
   let {
     facility,
@@ -40,10 +40,8 @@
   // facility staged. While any are waiting the card is not shown as complete.
   const writeOutcome = $derived(effectiveLayoutStore.facilityWriteOutcome(facility.facilityId));
 
-  // Spec 022 / S8: the board check is shown beside the status, never folded into it.
-  const mismatches = $derived(effectiveLayoutStore.mismatchesForFacility(facility.facilityId));
-  const unchecked = $derived(effectiveLayoutStore.uncheckedForFacility(facility.facilityId));
-  const mismatchTooltip = $derived(mismatches.flatMap((m) => m.explanations).join('\n'));
+  // Spec 022 / S8c: every board warning, shown beside the status and never folded into it.
+  const warnings = $derived(effectiveLayoutStore.facilityWarnings(facility.facilityId));
 
   // Spec 020: the Automatic Block Signals editor creates and owns the facility's
   // signals, so its card draws them read-only as a track diagram (edited via the same editor).
@@ -113,7 +111,7 @@
     </div>
   </header>
 
-  <BoardCheckNotice {mismatches} {unchecked} />
+  <FacilityWarningList {warnings} />
 
   {#if writeOutcome.hasWaiting}
     <WriteOutcomeList boards={writeOutcome.boards} />

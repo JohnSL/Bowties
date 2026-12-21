@@ -65,4 +65,21 @@ describe('PinGrid', () => {
     expect(button).toHaveTextContent('⚠');
     expect(button.classList.contains('inspected')).toBe(true);
   });
+  it('draws a conflict pin as selected with a warning glyph and a visible sub-label, and keeps it clickable', async () => {
+    const { onPinClick } = renderGrid({
+      pinView: (ordinal: number) =>
+        ordinal === 2
+          ? { state: 'conflict' as const, who: 'This block', subLabel: 'Also used by signal mast 1 (Test)', ariaLabel: '#2 H1-G: This block, in conflict' }
+          : { state: 'free' as const, who: 'Free', ariaLabel: `#${ordinal}: Free` },
+      legend: [{ state: 'conflict' as const, text: 'Selected · in conflict' }],
+    });
+    const conflict = screen.getByRole('button', { name: '#2 H1-G: This block, in conflict' });
+    expect(conflict).toBeEnabled();
+    expect(conflict).toHaveTextContent('Also used by signal mast 1 (Test)');
+    expect(conflict).toHaveTextContent('⚠');
+    expect(conflict.classList.contains('conflict')).toBe(true);
+    expect(document.querySelector('.pin-key')?.textContent).toContain('Selected · in conflict');
+    await fireEvent.click(conflict);
+    expect(onPinClick).toHaveBeenCalledWith(2);
+  });
 });

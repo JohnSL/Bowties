@@ -12,6 +12,7 @@ use bowties_core::layout::node_snapshot::NodeSnapshot;
 use bowties_core::layout::pending_changes::DispositionStatus;
 use bowties_core::node_tree::{ConfigNode, NodeConfigTree};
 use bowties_core::layout::state::LayoutState;
+use bowties_core::signaling::compiler::FieldRole;
 use bowties_core::node_key::NodeKey;
 use bowties_core::facility_check::{CannotCheckReason, PinClashOwner};
 use bowties_core::managed_fields::{
@@ -44,7 +45,17 @@ pub enum RereadFailure {
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum OwnerDto {
     Channel { channel_id: String, name: String, style: String },
-    Facility { facility_id: String, name: String },
+    /// `part_id` names the facility part (ABS signalId, Panel entryId) that
+    /// produced a mismatch and `role` the domain role of the field (for example
+    /// "Red lamp · Stop"); both are absent on managed-field groups and changes.
+    Facility {
+        facility_id: String,
+        name: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        part_id: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        role: Option<FieldRole>,
+    },
 }
 
 impl From<&ExpectationOwner> for OwnerDto {
@@ -54,7 +65,7 @@ impl From<&ExpectationOwner> for OwnerDto {
                 OwnerDto::Channel { channel_id: channel_id.clone(), name: name.clone(), style: style.clone() }
             }
             ExpectationOwner::Facility { facility_id, name } => {
-                OwnerDto::Facility { facility_id: facility_id.clone(), name: name.clone() }
+                OwnerDto::Facility { facility_id: facility_id.clone(), name: name.clone(), part_id: None, role: None }
             }
         }
     }
@@ -236,7 +247,12 @@ fn mismatch_dto(
             ExpectationRule::Restricted { allowed } => RuleDto::Restricted { allowed: scalars(allowed) },
             ExpectationRule::NotIn { denied } => RuleDto::NotIn { denied: scalars(denied) },
         },
-        owner: OwnerDto::from(&e.owner),
+        owner: match OwnerDto::from(&e.owner) {
+            OwnerDto::Facility { facility_id, name, .. } => {
+                OwnerDto::Facility { facility_id, name, part_id: e.part_id.clone(), role: e.role.clone() }
+            }
+            owner => owner,
+        },
         restore_value: e.restore_value.as_ref().map(scalar_string),
         resolutions: m
             .resolutions
@@ -647,6 +663,7 @@ mod tests {
     use super::*;
     use std::collections::{BTreeMap, HashMap};
     use std::path::{Path, PathBuf};
+    use bowties_core::signaling::compiler::{SignalAspect, SignalLamp};
 
     use bowties_core::layout::io::LayoutDirectoryReadData;
     use bowties_core::layout::manifest::LayoutManifest;
@@ -1028,6 +1045,8 @@ mod tests {
                     name: "Signal".into(),
                     style: "bod4".into(),
                 },
+                part_id: None,
+                role: None,
                 restore_value: Some(ConnectorScalarValue::Integer(1)),
                 explanations: vec!["because".into()],
             },
@@ -1058,6 +1077,40 @@ mod tests {
         assert_eq!(v["resolutions"], serde_json::json!(["restore", "changeSetup", "leave"]));
         assert_eq!(v["explanations"], serde_json::json!(["because"]));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_facility_mismatch_owner_carries_the_producing_part() {
+        let mut mismatch = bad_mode_mismatch();
+        mismatch.expectation.owner = ExpectationOwner::Facility { facility_id: "f1".into(), name: "Main".into() };
+        mismatch.expectation.part_id = Some("sig-a".into());
+        let v = serde_json::to_value(mismatch_dto(&mismatch, &Default::default())).unwrap();
+        assert_eq!(
+            v["owner"],
+            serde_json::json!({ "kind": "facility", "facilityId": "f1", "name": "Main", "partId": "sig-a" })
+        );
+        mismatch.expectation.part_id = None;
+        let v = serde_json::to_value(mismatch_dto(&mismatch, &Default::default())).unwrap();
+        assert!(v["owner"].get("partId").is_none());
+    }
+
+    #[test]
+    fn a_facility_mismatch_owner_carries_the_field_role() {
+        let mut mismatch = bad_mode_mismatch();
+        mismatch.expectation.owner = ExpectationOwner::Facility { facility_id: "f1".into(), name: "Main".into() };
+        mismatch.expectation.role =
+            Some(FieldRole::SignalLamp { lamp: SignalLamp::Red, lamp_index: 1, aspect: SignalAspect::Stop });
+        let v = serde_json::to_value(mismatch_dto(&mismatch, &Default::default())).unwrap();
+        assert_eq!(
+            v["owner"],
+            serde_json::json!({
+                "kind": "facility", "facilityId": "f1", "name": "Main",
+                "role": { "kind": "signalLamp", "lamp": "red", "lampIndex": 1, "aspect": "stop" }
+            })
+        );
+        mismatch.expectation.role = None;
+        let v = serde_json::to_value(mismatch_dto(&mismatch, &Default::default())).unwrap();
+        assert!(v["owner"].get("role").is_none());
     }
 
     #[test]

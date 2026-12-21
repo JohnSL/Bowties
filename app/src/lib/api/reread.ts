@@ -17,10 +17,19 @@ export type RereadFailure =
   | 'busy'
   | 'noLayout';
 
+/** What a facility-written field is for, from the emit stage (contract `FieldRole`). */
+export type FieldRoleDto =
+  | { kind: 'signalLamp'; lamp: 'red' | 'green' | 'unused'; lampIndex: number; aspect: 'stop' | 'approach' | 'clear' }
+  | { kind: 'panelLamp'; field: 'pin' | 'onEvent' | 'offEvent' | 'description' };
+
 /** Who requires a managed field's value. */
 export type OwnerDto =
   | { kind: 'channel'; channelId: string; name: string; style: string }
-  | { kind: 'facility'; facilityId: string; name: string };
+  /**
+   * `partId` names the producing facility part (ABS signalId, Panel entryId) and `role` the
+   * domain role of the field, as data (the wording is `fieldRoleText`), on a mismatch.
+   */
+  | { kind: 'facility'; facilityId: string; name: string; partId?: string; role?: FieldRoleDto };
 
 export type MismatchRuleDto =
   | { kind: 'fixed'; value: string }

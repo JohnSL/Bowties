@@ -22,7 +22,7 @@ use crate::layout::channels::{ChannelBinding, InformationChannel};
 use crate::layout::state::LayoutState;
 use crate::node_key::NodeKey;
 use crate::node_tree::{ConfigNode, ConfigValue, ConnectorScalarValue, LeafNode, NodeConfigTree};
-use crate::signaling::compiler::{EditValue, NodeConfigEdit};
+use crate::signaling::compiler::{EditValue, FieldRole, NodeConfigEdit};
 use crate::signaling::slots::LeafPathIndex;
 use crate::profile::constraint_state::{
     evaluate_connector_constraints_for_path, is_value_compatible, ConnectorConstraintState,
@@ -58,6 +58,12 @@ pub struct Expectation {
     pub offset: u32,
     pub rule: ExpectationRule,
     pub owner: ExpectationOwner,
+    /// The facility part (ABS signalId, Panel entryId) that produced the
+    /// expectation; `None` for Channel expectations.
+    pub part_id: Option<String>,
+    /// The domain role of the field (for example "Red lamp · Stop"), set by the
+    /// facility's emit stage; `None` for Channel expectations and unnamed fields.
+    pub role: Option<FieldRole>,
     /// Fixed: the value. Restricted: the first allowed value. NotIn: `None`.
     pub restore_value: Option<ConnectorScalarValue>,
     pub explanations: Vec<String>,
@@ -245,6 +251,8 @@ fn managed_field_expectations(layout: &LayoutState, node_key: &NodeKey) -> Vec<E
                 offset: indexed.leaf.address,
                 rule,
                 owner: owner_of(channel),
+                part_id: None,
+                role: None,
                 restore_value,
                 explanations: state.explanations,
             });
@@ -365,6 +373,8 @@ fn add_facility_expectations(
                 offset: indexed.leaf.address,
                 rule: ExpectationRule::Fixed(value.clone()),
                 owner: owner.clone(),
+                part_id: edit.part_id.clone(),
+                role: edit.role.clone(),
                 restore_value: Some(value),
                 explanations: Vec::new(),
             });

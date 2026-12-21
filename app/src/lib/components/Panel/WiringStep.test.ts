@@ -1,7 +1,9 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import type { PanelWiringFacts, PinOwner } from '$lib/api/panels';
 import { nodeInfoStore } from '$lib/stores/nodeInfo';
+import { mismatchesStore } from '$lib/stores/mismatches.svelte';
+import type { MismatchDto, PinClashDto } from '$lib/api/reread';
 import type { DiscoveredNode } from '$lib/api/tauri';
 import { BOARD_NODE, OTHER_BOARD_NODE, wiringFacts } from './panelEditorTestSupport';
 
@@ -11,6 +13,7 @@ const createPanelFacilityMock = vi.fn();
 vi.mock('$lib/orchestration/facilityOrchestrator', () => ({
   createPanelFacility: createPanelFacilityMock,
   syncDraftsForComposition: vi.fn(async () => undefined),
+  runFacilityCheck: vi.fn(async () => ({ issues: [], edits: [] })),
 }));
 
 const { default: PanelEditor } = await import('./PanelEditor.svelte');
@@ -142,6 +145,37 @@ describe('Panel editor Wiring step', () => {
     expect(pin(/^#9 H3-G: Free/)).toBeInTheDocument();
   });
 
+  it('shows the selected block\'s own pin as also used by the other claimant, and a click still clears it', async () => {
+    const facts = wiringFacts({ 9: { kind: 'facility', facilityId: 'f-1', name: 'Main ABS' } });
+    facts.boards[0].pins[8].alsoUsedBy = [{ kind: 'outside', row: 5, description: 'Yard lamp' }];
+    panelWiringFactsMock.mockResolvedValue(facts);
+    panelEditorActions.startPanelEditor('Fascia');
+    panelEditorActions.addBlock(DETECTED[0]);
+    render(PanelEditor, { props: { view: panelEditorStore, actions: panelEditorActions, detectedBlocks: DETECTED } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Next: Wiring' }));
+    await waitFor(() => expect(panelEditorStore.factsLoaded).toBe(true));
+    await fireEvent.click(row('Main 1'));
+    panelEditorStore.seatLamp(panelEditorStore.entries[0].entryId, BOARD_NODE, 9);
+
+    const own = await screen.findByRole('button', { name: '#9 H3-G: This block, in conflict: also used by Main ABS and Yard lamp' });
+    expect(own).toBeEnabled();
+    expect(own).toHaveTextContent('Also used by Main ABS and Yard lamp');
+    expect(own).toHaveTextContent('⚠');
+    expect(own).toHaveClass('conflict');
+    expect(screen.getByText('Selected · in conflict')).toBeInTheDocument();
+    await fireEvent.click(own);
+    expect(panelEditorStore.lampFor(panelEditorStore.entries[0].entryId)).toBeNull();
+  });
+
+  it('shows what blocks a lamp, on the block and in the lamp pane', async () => {
+    await openOnWiring();
+    const [entry] = panelEditorStore.entries;
+    panelEditorStore.acceptCheck([{ code: 'pinOwnedElsewhere', entryId: entry.entryId, nodeKey: BOARD_NODE, output: 8, detail: 'Pin 8 is used by Main ABS.' }], []);
+    await fireEvent.click(row('Main 1'));
+    expect(within(row('Main 1')).getByText('blocked')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('Pin 8 is used by Main ABS.');
+    expect(within(row('Main 2')).queryByText('blocked')).toBeNull();
+  });
   it("shows another block's pin as used by that block and not choosable", async () => {
     await openOnWiring();
     await fireEvent.click(row('Main 1'));
@@ -222,5 +256,73 @@ describe('Panel editor Wiring step', () => {
     expect(createPanelFacilityMock).toHaveBeenCalledTimes(1);
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not save');
     expect(screen.getByRole('button', { name: 'Back' })).toBeInTheDocument();
+  });
+});
+
+describe("Panel editor Wiring step: a block's facility warnings at the block (Spec 022 / S8c T10)", () => {
+  const ENTRY = 'e1';
+  const MISMATCH: MismatchDto = {
+    nodeKey: BOARD_NODE, path: 'seg:0/elem:0', space: 253, offset: '0x00000010', elementPath: null,
+    kind: 'valueBreaksRule', effectiveValue: '8', rule: { kind: 'fixed', value: '10' },
+    owner: { kind: 'facility', facilityId: 'p-1', name: 'Fascia', partId: ENTRY, role: { kind: 'panelLamp', field: 'pin' } },
+    restoreValue: '10', resolutions: ['restore', 'changeSetup', 'leave'], explanations: [],
+  };
+  const CLASH: PinClashDto = {
+    facilityId: 'p-1', entryId: ENTRY, nodeKey: BOARD_NODE, pin: 8,
+    owner: { kind: 'mast', mast: 1, facilityId: 'f-1', facilityName: 'Main ABS' },
+  };
+
+  async function openSavedOnWiring(facts = wiringFacts()) {
+    panelWiringFactsMock.mockResolvedValue(facts);
+    panelEditorActions.startPanelEditor('Fascia');
+    panelEditorStore.startEdit({
+      facilityId: 'p-1', name: 'Fascia', litWhen: 'occupied',
+      entries: [
+        { entryId: ENTRY, blockId: 'block:a', blockName: 'Main 1', lamp: { nodeKey: BOARD_NODE, output: 8 } },
+        { entryId: 'e2', blockId: 'block:b', blockName: 'Main 2' },
+      ],
+    });
+    render(PanelEditor, { props: { view: panelEditorStore, actions: panelEditorActions, detectedBlocks: DETECTED } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Next: Wiring' }));
+    await waitFor(() => expect(panelEditorStore.factsLoaded).toBe(true));
+  }
+
+  beforeEach(() => {
+    nodeInfoStore.set(new Map([[BOARD_NODE, snipNode('Eagle Creek Fascia')]]));
+    panelEditorStore.reset();
+    panelWiringFactsMock.mockReset();
+  });
+  afterEach(() => mismatchesStore.reset());
+
+  it('marks a block that has only a mismatch with a warning chip, beside its wired chip', async () => {
+    mismatchesStore.replace({ mismatches: [MISMATCH], unchecked: [], pinClashes: [] }, 1);
+    await openSavedOnWiring();
+    expect(within(row('Main 1')).getByText('warning')).toBeInTheDocument();
+    expect(within(row('Main 1')).getByText('wired')).toBeInTheDocument();
+    expect(within(row('Main 2')).queryByText('warning')).toBeNull();
+  });
+
+  it("shows the selected block's mismatch in its lamp pane, not another block's", async () => {
+    mismatchesStore.replace({ mismatches: [MISMATCH], unchecked: [], pinClashes: [] }, 1);
+    await openSavedOnWiring();
+    await fireEvent.click(row('Main 2'));
+    expect(screen.queryByText(/the saved setting is 10/)).toBeNull();
+    await fireEvent.click(row('Main 1'));
+    const lampPane = screen.getByRole('region', { name: 'Lamp' });
+    expect(within(lampPane).getByText(/Lamp pin is 8; the saved setting is 10\./)).toBeInTheDocument();
+  });
+
+  it('shows a pin clash once, in the lamp pane, and names the other user the same way in the pin sub-label', async () => {
+    mismatchesStore.replace({ mismatches: [], unchecked: [], pinClashes: [CLASH] }, 1);
+    const facts = wiringFacts({ 8: { kind: 'panel', facilityId: 'p-1', name: 'Fascia', row: 8 } });
+    facts.boards[0].pins[7].alsoUsedBy = [{ kind: 'facility', facilityId: 'f-1', name: 'Main ABS' }];
+    await openSavedOnWiring(facts);
+    await fireEvent.click(row('Main 1'));
+    const lampPane = screen.getByRole('region', { name: 'Lamp' });
+    expect(within(lampPane).getAllByText(/is also used by signal mast 1 \(Main ABS\)/)).toHaveLength(1);
+    const own = within(lampPane).getByRole('button', { name: /^#8 H2-L/ });
+    expect(own).toHaveTextContent('Also used by signal mast 1 (Main ABS)');
+    expect(own).toHaveAccessibleName('#8 H2-L: This block, in conflict: also used by signal mast 1 (Main ABS)');
+    expect(within(row('Main 1')).getByText('warning')).toBeInTheDocument();
   });
 });

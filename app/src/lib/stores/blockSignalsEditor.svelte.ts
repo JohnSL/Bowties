@@ -4,6 +4,7 @@ import type {
   EntranceEnd,
   ExitEnd,
   FacilitySignalSettings,
+  ComposedEdit,
   ComposeIssue,
   ListedBlock,
   Movements,
@@ -95,6 +96,8 @@ export interface BlockSignalsEditorView {
   readonly wiringComplete: boolean;
   readonly outOfScopeSettings: OutOfScopeSetting[];
   readonly issues: ComposeIssue[];
+  /** The edits the latest check says Done would stage; empty until a check passes. */
+  readonly checkEdits: ComposedEdit[];
   readonly finishError: string | null;
   readonly canFinish: boolean;
   /** What the Wiring page needs from the user for one signal. */
@@ -141,6 +144,7 @@ class BlockSignalsEditorStore implements BlockSignalsEditorView {
   private _error = $state<string | null>(null);
   private _wiring = $state<Record<string, SignalWiringChoice>>({});
   private _issues = $state<ComposeIssue[]>([]);
+  private _checkEdits = $state<ComposedEdit[]>([]);
   private _checkFresh = $state(false);
   private _finishError = $state<string | null>(null);
   private _released = $state<ReleasedOwner[]>([]);
@@ -276,6 +280,7 @@ class BlockSignalsEditorStore implements BlockSignalsEditorView {
   }
 
   get issues(): ComposeIssue[] { return this._issues; }
+  get checkEdits(): ComposedEdit[] { return this._checkEdits; }
   get finishError(): string | null { return this._finishError; }
 
   /** Done is offered only for complete, in-scope wiring whose latest check found nothing. */
@@ -290,16 +295,19 @@ class BlockSignalsEditorStore implements BlockSignalsEditorView {
   /** Any edit makes the last compose check stale. */
   invalidateCheck(): void {
     this._checkFresh = false;
+    this._checkEdits = [];
     this._finishError = null;
   }
 
-  acceptCheck(issues: ComposeIssue[]): void {
+  acceptCheck(issues: ComposeIssue[], edits: ComposedEdit[]): void {
     this._issues = issues;
+    this._checkEdits = edits;
     this._checkFresh = true;
   }
 
   clearCheck(): void {
     this._issues = [];
+    this._checkEdits = [];
     this._checkFresh = false;
   }
 
@@ -557,6 +565,7 @@ class BlockSignalsEditorStore implements BlockSignalsEditorView {
     this._error = null;
     this._wiring = {};
     this._issues = [];
+    this._checkEdits = [];
     this._checkFresh = false;
     this._finishError = null;
     this._released = [];
