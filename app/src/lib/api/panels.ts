@@ -16,11 +16,12 @@ export interface PanelWiringPin {
   /** The connector group the pin belongs to, e.g. "H3". */
   group: string;
   owner: PinOwner;
+  /** The other claimants when the pin is contested (a pin clash); `owner` is the first. */
+  alsoUsedBy?: PinOwner[];
 }
 
 export interface PanelWiringBoard {
   nodeKey: string;
-  name: string;
   pins: PanelWiringPin[];
 }
 

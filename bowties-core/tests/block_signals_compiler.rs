@@ -45,7 +45,7 @@ fn host() -> SignalHardwareHost {
         evidence: SignalHardwareEvidence::Complete,
         evidence_detail: None,
         outputs: (1..=16)
-            .map(|ordinal| SignalOutput { ordinal, label: format!("#{ordinal}"), owner: None, facility: None })
+            .map(|ordinal| SignalOutput { ordinal, label: format!("#{ordinal}"), owner: None, facility: None, contested_by: Vec::new() })
             .collect(),
     }
 }
@@ -334,6 +334,34 @@ fn recompile_still_conflicts_with_pins_of_another_mast() {
     let result = compile_block_signals(&c);
     assert!(codes(&result).contains(&CompileIssueCode::OutputInUse), "{:?}", result.issues);
     assert!(result.edits.is_empty());
+}
+
+/// Pin 10 is contested by this facility's own Mast 2 and a Direct lamp 3
+/// outside it, in either reading order.
+fn contested_pin_input(own_first: bool) -> CompileInput {
+    use bowties_core::signaling::OutputClaim;
+    let mut c = recompile_input();
+    let other = OutputClaim { owner: SignalOutputOwner::DirectLamp(3), facility: None };
+    let pin = &mut c.hardware.hosts[0].outputs[9];
+    if own_first {
+        pin.contested_by = vec![other];
+    } else {
+        pin.contested_by = vec![OutputClaim { owner: SignalOutputOwner::Mast(2), facility: None }];
+        pin.owner = Some(SignalOutputOwner::DirectLamp(3));
+    }
+    c
+}
+
+#[test]
+fn a_pin_contested_with_an_outside_owner_is_in_use_in_either_order() {
+    for own_first in [true, false] {
+        let result = compile_block_signals(&contested_pin_input(own_first));
+        let in_use: Vec<_> =
+            result.issues.iter().filter(|i| i.code == CompileIssueCode::OutputInUse).collect();
+        assert_eq!(in_use.len(), 1, "own_first={own_first}: {:?}", result.issues);
+        assert!(in_use[0].detail.contains("Direct lamp 3"), "{}", in_use[0].detail);
+        assert!(result.edits.is_empty());
+    }
 }
 
 #[test]

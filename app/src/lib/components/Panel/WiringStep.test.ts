@@ -71,6 +71,20 @@ describe('Panel editor Wiring step', () => {
     expect(pin(/^#16 H4-L: Free/)).toBeInTheDocument();
   });
 
+  it('labels boards with the shared display name', async () => {
+    const facts = wiringFacts();
+    panelWiringFactsMock.mockResolvedValue(facts);
+    panelEditorActions.startPanelEditor('Fascia');
+    panelEditorActions.addBlock(DETECTED[0]);
+    render(PanelEditor, { props: { view: panelEditorStore, actions: panelEditorActions, detectedBlocks: DETECTED } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Next: Wiring' }));
+    await waitFor(() => expect(panelEditorStore.factsLoaded).toBe(true));
+    await fireEvent.click(row('Main 1'));
+    await fireEvent.click(pin(/^#9 H3-G/));
+    expect(within(row('Main 1')).getByText('Eagle Creek Fascia · #9 H3-G')).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Pins on Eagle Creek Fascia' })).toBeInTheDocument();
+  });
+
   it('chooses another board through the picker dialog and shows its pins', async () => {
     await openOnWiring();
     await fireEvent.click(row('Main 1'));

@@ -96,6 +96,8 @@ export interface SignalOutputHost {
     owner: string | null;
     /** The Bowties facility that owns this pin's mast; absent when configured outside Bowties. */
     facility?: { facilityId: string; name: string };
+    /** The other owners selecting this pin when more than one does (a pin clash); `owner`/`facility` stay the first claimant. */
+    contestedBy?: Array<{ owner: string; facility?: { facilityId: string; name: string } }>;
   }>;
 }
 

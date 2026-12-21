@@ -9,7 +9,7 @@
 //! output capacity.
 
 
-use super::{OutputFacility, SignalHardwareHost, SignalOutput, SignalOutputOwner};
+use super::{OutputClaim, OutputFacility, SignalHardwareHost, SignalOutput, SignalOutputOwner};
 use crate::layout::channels::ChannelsDocument;
 use crate::layout::facilities::{FacilitiesDocument, Facility};
 use crate::panel::panel_lamp_rows;
@@ -30,7 +30,15 @@ pub struct OutputClaimants {
     by_output: std::collections::BTreeMap<u32, Vec<SignalOutputOwner>>,
     /// What could not be read or does not add up, in reading order. The first
     /// is the error the strict interpretation returns.
-    problems: Vec<String>,
+    problems: Vec<Problem>,
+}
+
+/// One thing that does not add up. A clash (two owners on one output) leaves
+/// the board readable; a structural problem does not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Problem {
+    text: String,
+    clash: bool,
 }
 
 impl OutputClaimants {
@@ -39,12 +47,39 @@ impl OutputClaimants {
         self.by_output.get(&ordinal).map(Vec::as_slice).unwrap_or(&[])
     }
 
+    /// The first problem that makes the board unreadable (anything but a
+    /// clash), in reading order.
+    pub fn structural_problem(&self) -> Option<&str> {
+        self.problems.iter().find(|p| !p.clash).map(|p| p.text.as_str())
+    }
+
+    /// One [`SignalOutput`] per physical output: the first claimant as owner,
+    /// any others as `contested_by`. Facilities are attributed later.
+    pub fn outputs(&self) -> Vec<SignalOutput> {
+        (1..=self.output_count)
+            .map(|ordinal| {
+                let mut owners = self.on_output(ordinal).iter().copied();
+                SignalOutput {
+                    ordinal,
+                    label: signal_lcc_output_label(ordinal),
+                    owner: owners.next(),
+                    facility: None,
+                    contested_by: owners.map(|owner| OutputClaim { owner, facility: None }).collect(),
+                }
+            })
+            .collect()
+    }
+
+    fn problem(&mut self, text: String) {
+        self.problems.push(Problem { text, clash: false });
+    }
+
     fn claim(&mut self, selection: i64, owner: SignalOutputOwner) {
         if selection == 0 {
             return;
         }
         let Some(ordinal) = u32::try_from(selection).ok().filter(|o| (1..=self.output_count).contains(o)) else {
-            self.problems.push(format!("{owner} selects invalid output {selection}."));
+            self.problem(format!("{owner} selects invalid output {selection}."));
             return;
         };
         let owners = self.by_output.entry(ordinal).or_default();
@@ -52,7 +87,8 @@ impl OutputClaimants {
             return;
         }
         if let Some(previous) = owners.last() {
-            self.problems.push(format!("Output {ordinal} is claimed by both {previous} and {owner}."));
+            let text = format!("Output {ordinal} is claimed by both {previous} and {owner}.");
+            self.problems.push(Problem { text, clash: true });
         }
         owners.push(owner);
     }
@@ -63,31 +99,31 @@ pub fn output_claimants(tree: &NodeConfigTree) -> OutputClaimants {
     let mut out = OutputClaimants::default();
     let Some(direct_lamp_segment) = tree.segments.iter().find(|segment| segment.name == "Direct Lamp Control")
     else {
-        out.problems.push("Direct Lamp Control configuration is unavailable.".to_string());
+        out.problem("Direct Lamp Control configuration is unavailable.".to_string());
         return out;
     };
     let lamps = replication_instances(&direct_lamp_segment.children, "Lamp");
     if lamps.is_empty() {
-        out.problems.push("Direct Lamp Control has no authoritative output rows.".to_string());
+        out.problem("Direct Lamp Control has no authoritative output rows.".to_string());
         return out;
     }
     out.output_count = lamps.len() as u32;
     for lamp in lamps {
         match required_int_leaf(&lamp.children, "Lamp Selection") {
             Ok(selection) => out.claim(selection, SignalOutputOwner::DirectLamp(lamp.instance)),
-            Err(problem) => out.problems.push(problem),
+            Err(problem) => out.problem(problem),
         }
     }
 
     let Some(mast_segment) = tree.segments.iter().find(|segment| segment.name == "Rule to Aspect") else {
-        out.problems.push("Rule to Aspect configuration is unavailable.".to_string());
+        out.problem("Rule to Aspect configuration is unavailable.".to_string());
         return out;
     };
     for mast in replication_instances(&mast_segment.children, "Mast") {
         let processing = match required_int_leaf(&mast.children, "Mast Processing") {
             Ok(processing) => processing,
             Err(problem) => {
-                out.problems.push(problem);
+                out.problem(problem);
                 continue;
             }
         };
@@ -95,14 +131,14 @@ pub fn output_claimants(tree: &NodeConfigTree) -> OutputClaimants {
             continue;
         }
         if !(1..=2).contains(&processing) {
-            out.problems.push(format!("Mast {} has an unknown Mast Processing value {}.", mast.instance, processing));
+            out.problem(format!("Mast {} has an unknown Mast Processing value {}.", mast.instance, processing));
             continue;
         }
         for rule in replication_instances(&mast.children, "Rule") {
             for appearance in replication_instances(&rule.children, "Appearance") {
                 match required_int_leaf(&appearance.children, "Lamp Selection") {
                     Ok(selection) => out.claim(selection, SignalOutputOwner::Mast(mast.instance)),
-                    Err(problem) => out.problems.push(problem),
+                    Err(problem) => out.problem(problem),
                 }
             }
         }
@@ -114,17 +150,10 @@ pub fn output_claimants(tree: &NodeConfigTree) -> OutputClaimants {
 /// Strict: the first problem [`output_claimants`] reads is the error.
 pub fn signal_outputs_from_configuration(tree: &NodeConfigTree) -> Result<Vec<SignalOutput>, String> {
     let claimants = output_claimants(tree);
-    if let Some(problem) = claimants.problems.into_iter().next() {
-        return Err(problem);
+    if let Some(problem) = claimants.problems.first() {
+        return Err(problem.text.clone());
     }
-    Ok((1..=claimants.output_count)
-        .map(|ordinal| SignalOutput {
-            ordinal,
-            label: signal_lcc_output_label(ordinal),
-            owner: claimants.by_output.get(&ordinal).and_then(|owners| owners.first().copied()),
-            facility: None,
-        })
-        .collect())
+    Ok(claimants.outputs())
 }
 
 /// Name the Bowties facility behind each claimed output: the facility with
@@ -139,11 +168,16 @@ pub fn attribute_output_facilities(
     for host in hosts {
         let Ok(host_key) = NodeKey::parse(&host.node_key) else { continue };
         for output in &mut host.outputs {
-            let Some(owner) = output.owner else { continue };
-            output.facility = owning_facility(owner, &host_key, facilities, channels).map(|facility| OutputFacility {
-                facility_id: facility.facility_id.clone(),
-                name: facility.name.clone(),
-            });
+            let attribute = |owner| {
+                owning_facility(owner, &host_key, facilities, channels).map(|facility| OutputFacility {
+                    facility_id: facility.facility_id.clone(),
+                    name: facility.name.clone(),
+                })
+            };
+            output.facility = output.owner.and_then(attribute);
+            for claim in &mut output.contested_by {
+                claim.facility = attribute(claim.owner);
+            }
         }
     }
 }
@@ -356,6 +390,38 @@ mod tests {
             facility(9),
             Some(OutputFacility { facility_id: "pnl-1".into(), name: "Yard Panel".into() }),
             "panel-claimed direct lamp names the panel"
+        );
+    }
+
+    #[test]
+    fn contested_claims_name_their_own_facility() {
+        let mut tree = tree();
+        set_int(&mut tree, "Direct Lamp Control/Lamp[1]/Lamp Selection", 3);
+        set_int(&mut tree, &mast_processing(1), 1);
+        set_int(&mut tree, &mast_lamp(1, 1, 1), 3);
+        let claimants = output_claimants(&tree);
+        assert_eq!(claimants.structural_problem(), None);
+        let mut hosts = vec![crate::signaling::SignalHardwareHost {
+            node_key: "05.01.01.01.07.00".to_string(),
+            node_name: "host".into(),
+            style: crate::signaling::SignalStyle {
+                style_id: "s".into(),
+                binding_kind: "signalLccRgOutputs".into(),
+                appearances: crate::signaling::SignalAppearanceSet { stop: vec![], approach: vec![], clear: vec![] },
+            },
+            evidence: crate::signaling::SignalHardwareEvidence::Complete,
+            evidence_detail: None,
+            outputs: claimants.outputs(),
+        }];
+        attribute_output_facilities(&mut hosts, &mast_facility_doc("050101010700", 1), &ChannelsDocument::default());
+        let pin = &hosts[0].outputs[2];
+        assert_eq!(pin.facility, None, "outside Direct lamp 1 has no facility");
+        assert_eq!(
+            pin.contested_by,
+            vec![crate::signaling::OutputClaim {
+                owner: SignalOutputOwner::Mast(1),
+                facility: Some(OutputFacility { facility_id: "fac-1".into(), name: "East Siding".into() }),
+            }]
         );
     }
 

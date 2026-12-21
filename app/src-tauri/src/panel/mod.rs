@@ -21,7 +21,7 @@ use bowties_core::{
     signaling::{
         compiler::{merge_release_edits, release_slots, ReleaseSlot, ReleaseTarget},
         slots::{claimed_slots_from_facilities, node_slot_facts, resolve_edits, LeafPathIndex, ResolvedEdit},
-        ReleaseRequest, SignalHardwareEvidence, SignalHardwareHost, SignalOutput, SignalOutputOwner,
+        OutputClaim, ReleaseRequest, SignalHardwareEvidence, SignalHardwareHost, SignalOutputOwner,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -58,14 +58,17 @@ pub struct PinFact {
     pub output: u32,
     pub label: String,
     pub group: String,
+    /// The first claimant of this pin.
     pub owner: PinOwner,
+    /// The other claimants when the pin is contested (a pin clash).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also_used_by: Vec<PinOwner>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BoardWiring {
     pub node_key: String,
-    pub name: String,
     pub pins: Vec<PinFact>,
 }
 
@@ -145,14 +148,18 @@ fn wiring_facts_from_layout(
         let pins = host
             .outputs
             .iter()
-            .map(|output| PinFact {
-                output: output.ordinal,
-                label: output.label.clone(),
-                group: output.label.split([' ', '-']).nth(1).unwrap_or_default().to_string(),
-                owner: pin_owner(output, facilities, tree),
+            .map(|output| {
+                let mut claimants = output.claimants().into_iter().map(|c| classify_claim(&c, facilities, tree));
+                PinFact {
+                    output: output.ordinal,
+                    label: output.label.clone(),
+                    group: output.label.split([' ', '-']).nth(1).unwrap_or_default().to_string(),
+                    owner: claimants.next().unwrap_or(PinOwner::Free),
+                    also_used_by: claimants.collect(),
+                }
             })
             .collect();
-        response.boards.push(BoardWiring { node_key: host.node_key.clone(), name: host.node_name.clone(), pins });
+        response.boards.push(BoardWiring { node_key: host.node_key.clone(), pins });
     }
     for key in wanted.iter().flatten() {
         if !response.boards.iter().any(|b| NodeKey::parse(&b.node_key).is_ok_and(|k| k == *key))
@@ -167,9 +174,10 @@ fn wiring_facts_from_layout(
     Ok(response)
 }
 
-fn pin_owner(output: &SignalOutput, facilities: &FacilitiesDocument, tree: Option<&NodeConfigTree>) -> PinOwner {
-    let Some(owner) = output.owner else { return PinOwner::Free };
-    if let Some(claimant) = &output.facility {
+/// The one classifier of a pin claimant: panel lamp, ABS facility, or outside owner.
+fn classify_claim(claim: &OutputClaim, facilities: &FacilitiesDocument, tree: Option<&NodeConfigTree>) -> PinOwner {
+    let owner = claim.owner;
+    if let Some(claimant) = &claim.facility {
         let is_panel = facilities
             .facilities
             .iter()
@@ -427,6 +435,31 @@ mod tests {
         );
         let json = serde_json::to_value(&out).unwrap();
         assert_eq!(json["releaseIssues"][0]["nodeKey"], BOARD);
+    }
+
+    #[test]
+    fn wiring_facts_keep_a_board_with_a_pin_clash_and_name_every_claimant() {
+        let mut tree = signal_lcc_tree();
+        // Direct lamp 8 (a panel lamp) and active mast 1 both drive pin 8.
+        set_int(&mut tree, "Direct Lamp Control/Lamp[8]/Lamp Selection", 8);
+        set_int(&mut tree, &mast_processing(1), 1);
+        set_int(&mut tree, &mast_lamp(1), 8);
+        let layout = layout(
+            tree,
+            vec![lamp_channel("lamp-8", 8)],
+            vec![panel_facility("pnl-1", "B4 panel", &["lamp-8"]), abs_facility("abs-1", "East Siding", 1)],
+        );
+        let out = wiring_facts_from_layout(&layout, &profiles(), &PanelWiringFactsRequest::default()).unwrap();
+        assert!(out.issues.is_empty(), "{:?}", out.issues);
+        assert_eq!(out.boards.len(), 1, "the clash must not remove the board");
+        let pin = &out.boards[0].pins[7];
+        assert_eq!(pin.owner, PinOwner::Panel { facility_id: "pnl-1".into(), name: "B4 panel".into(), row: 8 });
+        let json = serde_json::to_value(&out).unwrap();
+        let pin_json = &json["boards"][0]["pins"][7];
+        assert_eq!(pin_json["alsoUsedBy"][0]["kind"], "facility");
+        assert_eq!(pin_json["alsoUsedBy"][0]["facilityId"], "abs-1");
+        assert_eq!(pin_json["alsoUsedBy"].as_array().unwrap().len(), 1);
+        assert!(json["boards"][0]["pins"][0].get("alsoUsedBy").is_none(), "omitted when no clash");
     }
 
     fn compose_request(pins: [u32; 3]) -> ComposePanelRequest {

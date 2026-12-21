@@ -2,7 +2,7 @@
 
 Branch: 022-node-config-reread
 Generated: 2026-12-13
-Status: 8/12 slices complete
+Status: 9/13 slices complete
 
 Slice IDs match the Architecture Assessment in [plan.md](plan.md). The roadmap lists them in build order: S3 comes before S2, so the captured layer contract and the meaning of `capturedAt` are settled before the read stage is split.
 
@@ -95,6 +95,7 @@ Spec 022 has no mockups, so every UI slice and every worker brief carries this v
 | S7: Resolve channel mismatches and document the rule | Restore, unbind, leave; user docs | Yes |
 | S8: Facility mismatches | Drifted facility fields shown on FacilityCard; Restore or Edit facility | Yes |
 | S8b: Editors survive a pin clash | A board with a pin clash keeps its pin map in both editors; boards use their display names | Yes |
+| S8c: The editor shows the card's warnings | Every facility warning on the card also shows in its editor; Done says which board values it puts back | Yes |
 | S9: CDI change | Firmware change reported; added/removed fields; conflicts | Yes |
 | S10: Catalog reads event usage from effective trees | Invariant preserved: catalog identical | No (REFACTOR) |
 | S11: Bowtie effects and orphan names | Summary reports bowtie effects; orphaned names removed with the re-read | Yes |
@@ -113,7 +114,8 @@ Spec 022 has no mockups, so every UI slice and every worker brief carries this v
 | S6 | Channel mismatches | HITL | S4 | done |
 | S7 | Resolve channel mismatches and document the rule | AFK | S6 | done |
 | S8 | Facility mismatches | HITL | S6 | done |
-| S8b | Editors survive a pin clash | AFK | S8 | sketched |
+| S8b | Editors survive a pin clash | AFK | S8 | done |
+| S8c | The editor shows the card's warnings | HITL | S8b | sketched |
 | S9 | CDI change | AFK | S4, S6 | sketched |
 | S10 | Catalog reads event usage from the effective trees | REFACTOR | None | sketched |
 | S11 | Bowtie effects and orphan names | AFK | S4, S10 | sketched |
@@ -585,7 +587,7 @@ Spec 022 has no mockups, so every UI slice and every worker brief carries this v
 **Intent**: A board with a pin clash stays usable in the ABS and Panel editors, so the clash the PanelCard warns about can be fixed where it is reported. Boards are labelled with their display names.
 **Boundary**: Backend domain (core facts) → Backend command → Component
 **Blocked by**: S8
-**Status**: sketched
+**Status**: done
 
 **Origin**: S8 running-app check, 2026-12-20. Both problems predate S8, but S8 accepts pin changes made outside Bowties and warns about clashes, so the editors must be able to show and fix them.
 
@@ -594,11 +596,54 @@ Spec 022 has no mockups, so every UI slice and every worker brief carries this v
 - **Board names (A).** The editors label boards with the shared frontend display-name rule (`resolveNodeNameForKey`), not the backend's `model · Node ID` string (`signaling/facts.rs`). Prevents: a second copy of the naming rule.
 
 **Acceptance criteria**:
-- [ ] A Signal LCC with two owners on one pin shows its pin map in the Panel wiring step and the ABS wiring dialog; the clashing pin shows all its claimants.
-- [ ] Neither editor says the node may be offline for a board that was read but has a clash.
-- [ ] A new lamp or signal cannot be placed on a clashing pin; moving an existing claimant off it clears the clash after Save.
-- [ ] Both editors label boards with the display name (user name first), the same as the rest of the app.
-- [ ] Proposal output for boards without a clash is unchanged (existing compiler fixtures green).
+- [x] A Signal LCC with two owners on one pin shows its pin map in the Panel wiring step and the ABS wiring dialog; the clashing pin shows all its claimants.
+- [x] Neither editor says the node may be offline for a board that was read but has a clash.
+- [x] A new lamp or signal cannot be placed on a clashing pin; moving an existing claimant off it clears the clash after Save.
+- [x] Both editors label boards with the display name (user name first), the same as the rest of the app.
+- [x] Proposal output for boards without a clash is unchanged (existing compiler fixtures green).
+
+**Complexity**: M. **User stories**: 3 (facility mismatches: fix a clash the PanelCard reports).
+
+**Shape (tasking, 2026-12-20)**:
+- `SignalOutput` keeps `owner` and `facility` as the first claimant and gains `contestedBy: [{ owner, facility }]` for the other claimants (empty when there is no clash). `SignalOutput::claimants()` is the one way to read every claimant; every plan-stage ownership check (`held_by_other` in `project_signal_binding`, `classify_pin_claim` in `check_lamp`) goes through it.
+- `output_claimants` tells a clash apart from a structural problem (missing segment, unreadable leaf, out-of-range selection, unknown Mast Processing). `signal_hardware_host` builds from it: only a structural problem makes the host Invalid; a clash leaves it Complete with contested outputs. `signal_outputs_from_configuration` (the strict wrapper) is unchanged.
+- A contested pin is taken for every claimant: each claimant's editor reports it as in use by the other one(s), so the user moves their own lamp or signal or releases the outside owner.
+
+**Expected surface**: core `signaling/{mod,outputs,facts}.rs`, `signaling/compiler.rs` (issue mapping only if needed), `panel/compiler.rs`, core tests; backend `panel/mod.rs`, `signaling/mod.rs` (facility attribution of contested claimants) + tests; frontend `api/signaling.ts`, `api/panel*.ts`, `components/BlockSignals/{WiringStep.svelte,wiringText.ts}`, `components/Panel/WiringStep.svelte`, the pin-map component they share if any, the editors' board-name source, and their tests; docs (ADR-0013 note, aiwiki, user docs if the pin map wording changes).
+
+**Tasks**:
+- [x] T1 Integration test (Vitest, IPC mocked): a Panel editor whose board facts have pin 8 claimed by Direct lamp 8 (this panel) and Mast 1 (an ABS facility) shows the board under its display name with a pin map, and pin 8 names both claimants; the ABS wiring step for the same board shows its pin map, no "Check that the node is online" text, and an in-use issue for pin 8.
+- [x] T2 Core: `output_claimants` separates clashes from structural problems; `signal_hardware_host` gives a Complete host with `contestedBy` on a clashing pin and Invalid only for a structural problem; the strict wrapper keeps its errors. (`signaling/{outputs,facts,mod}.rs` + tests)
+- [x] T3 Core: the plan stage treats a contested pin as taken for every claimant (ABS `project_signal_binding`, Panel `check_lamp`) through `SignalOutput::claimants()`; proposal output for boards without a clash is unchanged. (`signaling/mod.rs`, `panel/compiler.rs` + tests)
+- [x] T4 Backend: facility attribution names the facility of every claimant; Panel `wiring_facts_from_layout` keeps a board with a clash and its pins list every claimant. (`app/src-tauri/src/{signaling,panel}/mod.rs` + tests)
+- [x] T5 Frontend: API types; both pin maps show a contested pin as used by every claimant; boards are labelled through `effectiveLayoutStore.boardName` (the shared display-name rule) in both editors. (+ tests)
+- [x] T6 Docs: ADR-0013 dated note (a clash keeps the board usable; one claimant reader), aiwiki, user docs.
+- [x] T7 Validation: complete runner, `svelte-check --threshold error`, changed-file set, running-app check (the S8 clash: both editors show the board by name with its pin map; moving one claimant off pin 8 and saving clears the PanelCard warning).
+  - [x] Complete runner, 2026-12-20: 3572 passed, 0 failed (Vitest 2178, bowties-core 742, tauri-backend 191, lcc-rs 461).
+  - [x] `svelte-check --threshold error`: 0 errors, 2 warnings (existing).
+  - [x] Changed-file set matches: core `signaling/{mod,outputs,facts,slots}.rs`, `panel/compiler.rs` and tests; backend `panel/mod.rs`; frontend `api/{signaling,panels}.ts`, `utils/pinClaimants.ts` (new), both WiringSteps, `wiringText.ts`, `SignalLcc/pinClash.integration.test.ts` (new) and fixtures; docs ADR-0013 note, aiwiki, user docs. No formatter ran.
+  - [x] Running-app check (user, 2026-12-20): both editors show the clashing board by name with its pin map, and the "online" message is gone. Finding moved to [S8c](#s8c-the-editor-shows-the-cards-warnings-hitl): neither editor shows the warning the card shows. The Panel step marks the lamp's own contested pin "This block" and checks conflicts only on Done; the ABS step shows the saved lamps (by design, D4) without saying the board differs, and Done silently puts them back. "Moving a claimant off pin 8 clears the warning after Save" is rechecked in S8c.
+- Implementation notes:
+  - Board names use `signalLccName` (the existing picker rule, already used by the ABS step), not `effectiveLayoutStore.boardName`, so the two editors and their pickers agree. The two frontend name rules are recorded in `aiwiki/architecture-health.md`.
+  - Refactor removed the dead Panel wiring-facts `name` field (Rust and TS).
+  - `signal_outputs_from_configuration` (strict) now has no production caller; only tests use it.
+
+### S8c: The editor shows the card's warnings [HITL]
+
+**Intent**: Whatever the facility card warns about also shows in the facility's editor, and Done says which board values it will put back, so an outside change is never overwritten silently.
+**Boundary**: Layout facade → Component (shared warnings) → Orchestrator (editor checks) → Backend (compose result)
+**Blocked by**: S8b
+**Status**: sketched
+
+**Origin**: S8b running-app check, 2026-12-20. The user's rule: "When we have a message about a warning in the facility card, I expect to see the issue show up in the edit dialog." Approved direction (B, 2026-12-20): one facility warning list read by the card and both editors, a Done note naming board values Done changes back, and the Panel wiring step running the existing lamp check live. Rejected: per-editor patches (A; the rule is not enforced); a "use the board's pins" action for ABS lamps (C; reverses D4, and an outside change can move one aspect's lamp only, which a red/green binding cannot hold; capture as an idea if wanted).
+
+**Acceptance criteria**:
+- [ ] One facility warning list (mismatches, pin clashes, can't check) is read by the FacilityCard, the PanelCard and both editors through the same facade calls, and drawn by one shared component.
+- [ ] In the editors each warning says what is on the board and what Done does with it (for example "On the board, B3 East's mast uses #8. Done puts back #10.").
+- [ ] Before Done, an editor lists the board values Done changes back (Done's edits compared with the board's current values). No list when nothing on the board is changed back.
+- [ ] The Panel wiring step shows a lamp blocked by a pin clash as soon as the step loads, from the same core check Done runs; the lamp's own contested pin shows its other claimants.
+- [ ] In the ABS pin map, this facility's own mast on a pin is named by its signal, not by the facility.
+- [ ] Moving one claimant off a clashing pin and saving clears the card's warning (S8b recheck).
 
 ### S9: CDI change [AFK]
 

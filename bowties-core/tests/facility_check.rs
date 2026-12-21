@@ -548,7 +548,7 @@ fn panel_layout_with(channels: Vec<InformationChannel>, record: PanelRecord, boa
 
 /// The proposal compiler over the equivalent input: saved rows kept, the board free of owners.
 fn free_outputs() -> Vec<SignalOutput> {
-    (1..=16).map(|ordinal| SignalOutput { ordinal, label: format!("#{ordinal}"), owner: None, facility: None }).collect()
+    (1..=16).map(|ordinal| SignalOutput { ordinal, label: format!("#{ordinal}"), owner: None, facility: None, contested_by: Vec::new() }).collect()
 }
 
 fn panel_proposal(pins: [u32; 2]) -> bowties_core::panel::compiler::PanelCompilation {

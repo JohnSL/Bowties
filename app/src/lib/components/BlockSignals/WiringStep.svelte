@@ -21,7 +21,7 @@
   import { signalOutputOwnerDescription } from '$lib/utils/signalOutputLabels';
   import { SEARCHLIGHT_TYPE_NAME } from './aspectText';
   import { trackInputFor } from './trackInput';
-  import { attentionText, issueText } from './wiringText';
+  import { attentionText, issueText, claimantNames } from './wiringText';
 
   type Lamp = 'red' | 'green';
   const LAMPS: Array<[Lamp, string]> = [['red', 'Red'], ['green', 'Green']];
@@ -78,6 +78,7 @@
     if (output.ordinal === pinOf(selectedLamp)) return 'selected';
     if (output.ordinal === wiring?.redOutput || output.ordinal === wiring?.greenOutput) return 'mine';
     if (siblingOf(output)) return 'sibling';
+    if (output.contestedBy?.length) return 'facility';
     if (isOwnFacility(output)) return 'free';
     if (output.facility) return 'facility';
     return output.owner !== null ? 'outside' : 'free';
@@ -95,7 +96,7 @@
       const holder = siblingOf(output);
       return holder ? `${holder.name} · ${holder.lamp === 'red' ? 'Red' : 'Green'}` : '';
     }
-    if (state === 'facility') return output.facility?.name ?? '';
+    if (state === 'facility') return output.contestedBy?.length ? claimantNames(output) : (output.facility?.name ?? '');
     if (state === 'outside') return output.owner ?? '';
     return 'Free';
   }
@@ -107,7 +108,7 @@
       const holder = siblingOf(output);
       return `${output.label}: Used by ${holder?.name} (${holder?.lamp})`;
     }
-    if (state === 'facility') return `${output.label}: Used by ${output.facility?.name}`;
+    if (state === 'facility') return `${output.label}: Used by ${output.contestedBy?.length ? claimantNames(output) : output.facility?.name}`;
     if (state === 'outside') return `${output.label}: Used by ${output.owner}, not managed by Bowties. Show details`;
     return `${output.label}: Free`;
   }

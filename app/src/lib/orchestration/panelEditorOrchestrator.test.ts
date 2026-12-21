@@ -27,7 +27,6 @@ function facts(owners: Record<number, PinOwner> = {}): PanelWiringFacts {
   return {
     boards: [{
       nodeKey: NODE,
-      name: 'Board 1',
       pins: [8, 9, 10].map((output) => ({
         output,
         label: `#${output} H3-G`,
@@ -347,7 +346,7 @@ describe('panelEditorOrchestrator edit', () => {
     expect(store.factsLoaded).toBe(false);
     resolveFacts({
       ...facts(),
-      boards: [...facts().boards, { ...facts().boards[0], nodeKey: otherNode, name: 'Board 2' }],
+      boards: [...facts().boards, { ...facts().boards[0], nodeKey: otherNode }],
     });
     await loading;
     expect(store.boardNodeKey).toBe(otherNode);

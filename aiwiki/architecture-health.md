@@ -43,6 +43,17 @@ Open candidates:
 
 ## Entries
 
+### Two frontend board-name rules (open, 2026-12-20, Spec 022 S8b)
+- **Area**: `components/SignalLcc/signalLccLabel.ts` (`signalLccName`: user name, else "model · address") and `layout/effectiveLayoutStore.svelte.ts` `resolveNodeNameForKey` / `boardName` (user name, else model).
+- **Risk**: the editors (picker, Wiring step labels) and the Panel card / Channels panel can label the same board differently when it has no user name.
+- **Evidence**: S8b moved the Panel Wiring step onto `signalLccName` to match the ABS step and the picker; `boardName` stays on the card side.
+- **Suggested action**: make one helper the owner (likely `resolveNodeParts`-based) and have the other delegate.
+
+### Panel pin clashes read claimants twice (open, 2026-12-20, Spec 022 S8b)
+- **Area**: `facility_check::panel_pin_clashes` calls `output_claimants(tree)` directly; the editors read `SignalOutput::claimants()` from profile-backed hosts.
+- **Risk**: the two paths classify the same scan, but `panel_pin_clashes` reports a same-panel other-row claimant as a clash while `check_lamp` skips it. Small divergence, same underlying scan.
+- **Suggested action**: align the SamePanelOtherRow rule when either path next changes.
+
 ### Facility expectations recompile every facility on each call (open, 2026-12-20)
 - **Area**: `bowties_core::managed_fields::layout_expectations` → `facility_check::compile_saved_facility` (Spec 022 S8).
 - **Risk**: every mismatch refresh and every re-read recompiles every saved ABS and Panel facility in the layout, and per-node callers (`derive_mismatches(layout, key)`, `apply_reread_read`) still pay the cost of the whole layout. This is cheap at today's layout sizes, but it grows with the number of facilities times their signals and lamps.

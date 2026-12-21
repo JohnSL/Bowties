@@ -18,8 +18,8 @@ export function wiringFacts(owners: Record<number, PinOwner> = {}): PanelWiringF
     );
   return {
     boards: [
-      { nodeKey: BOARD_NODE, name: 'Eagle Creek Fascia', pins: pins(owners) },
-      { nodeKey: OTHER_BOARD_NODE, name: 'West Signals', pins: pins({}) },
+      { nodeKey: BOARD_NODE, pins: pins(owners) },
+      { nodeKey: OTHER_BOARD_NODE, pins: pins({}) },
     ],
     issues: [],
     releaseIssues: [],

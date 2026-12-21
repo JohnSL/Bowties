@@ -194,18 +194,22 @@ fn check_lamp(input: &PanelCompileInput, index: usize, issues: &mut Vec<PanelIss
         issues.push(lamp_issue(PanelIssueCode::DuplicatePin, lamp, "Another lamp of this panel uses the same output."));
     }
     if let Some(output) = board.outputs.iter().find(|o| o.ordinal == lamp.output) {
-        if let Some(owner) = output.owner {
-            match classify_pin_claim(owner, output.facility.as_ref(), saved_row(input, lamp), &input.facility_id) {
-                PinClaim::Own | PinClaim::SamePanelOtherRow => {}
-                PinClaim::OutsideRow => issues.push(lamp_issue(
-                    PanelIssueCode::PinOutsideNotReleased,
-                    lamp,
-                    "A Direct Lamp row configured outside Bowties uses this output; release it first.",
-                )),
-                PinClaim::Elsewhere => {
-                    issues.push(lamp_issue(PanelIssueCode::PinOwnedElsewhere, lamp, "Another facility or mast uses this output."))
-                }
+        // A contested pin is taken by every claimant: report the first one
+        // that is neither this lamp's own row nor another row of this panel.
+        let blocking = output.claimants().into_iter().find_map(|claim| {
+            match classify_pin_claim(claim.owner, claim.facility.as_ref(), saved_row(input, lamp), &input.facility_id) {
+                PinClaim::Own | PinClaim::SamePanelOtherRow => None,
+                blocked => Some(blocked),
             }
+        });
+        match blocking {
+            None => {}
+            Some(PinClaim::OutsideRow) => issues.push(lamp_issue(
+                PanelIssueCode::PinOutsideNotReleased,
+                lamp,
+                "A Direct Lamp row configured outside Bowties uses this output; release it first.",
+            )),
+            Some(_) => issues.push(lamp_issue(PanelIssueCode::PinOwnedElsewhere, lamp, "Another facility or mast uses this output.")),
         }
     }
     issues.len() == before
@@ -223,9 +227,9 @@ impl<'a> RowAllocator<'a> {
         let mut taken = Vec::new();
         for board in &input.boards {
             let key = canonical_node_key(&board.node_key);
-            let owned = board.outputs.iter().filter_map(|o| match o.owner {
-                Some(SignalOutputOwner::DirectLamp(row)) => Some(row),
-                _ => None,
+            let owned = board.outputs.iter().flat_map(|o| o.claimants()).filter_map(|claim| match claim.owner {
+                SignalOutputOwner::DirectLamp(row) => Some(row),
+                SignalOutputOwner::Mast(_) => None,
             });
             taken.extend(owned.chain(board.claimed_rows.iter().copied()).map(|row| (key.clone(), row)));
         }

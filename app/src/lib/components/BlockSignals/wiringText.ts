@@ -1,6 +1,7 @@
 /** Product wording for the problems found when checking the signals' wiring. */
 import type { ComposeIssue, ComposeIssueCode, SignalOutputHost } from '$lib/api/signaling';
 import type { WiringAttentionItem } from '$lib/stores/blockSignalsEditor.svelte';
+import { joinClaimantNames } from '$lib/utils/pinClaimants';
 
 /** Issues worded from the Logic numbers they name, so they are not in `ISSUE_TEXT`. */
 type LogicIssueCode = Extract<ComposeIssueCode, `logic${string}`>;
@@ -29,6 +30,12 @@ const ISSUE_TEXT: Record<Exclude<ComposeIssueCode, LogicIssueCode | DetailIssueC
   releaseInvalid: 'A released mast or lamp can no longer be released.',
 };
 
+/** Every claimant of a pin by name: its facility, else the owner configured outside Bowties. */
+export function claimantNames(pin: SignalOutputHost['outputs'][number]): string {
+  const claims = [{ owner: pin.owner ?? '', facility: pin.facility }, ...(pin.contestedBy ?? [])];
+  return joinClaimantNames(claims.map((claim) => claim.facility?.name ?? claim.owner));
+}
+
 /** Which pin and owner an outputInUse issue names, as words; null when the issue does not say. */
 function outputInUseText(issue: ComposeIssue, outputs: SignalOutputHost['outputs']): string | null {
   const conflict = issue.bindingIssue;
@@ -39,6 +46,7 @@ function outputInUseText(issue: ComposeIssue, outputs: SignalOutputHost['outputs
   if (conflict?.kind !== 'signalOutputConflict') return null;
   const pin = outputs.find((output) => output.ordinal === conflict.output);
   const label = pin?.label ?? `#${conflict.output}`;
+  if (pin?.contestedBy?.length) return `${label} is used by ${claimantNames(pin)}.`;
   return pin?.facility
     ? `${label} is used by ${pin.facility.name}.`
     : `${label} is used by ${conflict.owner}, configured outside Bowties.`;

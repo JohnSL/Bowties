@@ -189,7 +189,7 @@ Some mismatches cannot be restored, for example when the rule only rules out som
 
 ### Panel lamp pins
 
-Which output pin a Panel lamp uses belongs to the board. If you move a lamp to another pin with another tool, a re-read takes in the new pin as an ordinary change: the Panel card shows the new pin, and **Save** keeps it, as if you had changed it in Bowties. If the new pin is already used by a signal mast, another lamp or another lamp row, the Panel card warns about the clash until you fix it.
+Which output pin a Panel lamp uses belongs to the board. If you move a lamp to another pin with another tool, a re-read takes in the new pin as an ordinary change: the Panel card shows the new pin, and **Save** keeps it, as if you had changed it in Bowties. If the new pin is already used by a signal mast, another lamp or another lamp row, the Panel card warns about the clash until you fix it. The Panel and Automatic Block Signals editors still show that board and its pins: the clashing pin is shown as used by both owners, and each editor asks you to move its lamp or signal to a free pin (or release the outside owner).
 
 ### When Bowties can't check a facility
 

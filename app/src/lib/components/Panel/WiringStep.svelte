@@ -7,7 +7,9 @@
    */
   import type { PanelEditorView } from './panelEditorView';
   import type { PanelEditorActions } from '$lib/orchestration/panelEditorOrchestrator';
-  import type { PanelWiringPin } from '$lib/api/panels';
+  import type { PanelWiringPin, PinOwner } from '$lib/api/panels';
+  import { joinClaimantNames } from '$lib/utils/pinClaimants';
+  import { signalLccName as boardName } from '$lib/components/SignalLcc/signalLccLabel';
   import SignalLccPicker from '$lib/components/SignalLcc/SignalLccPicker.svelte';
   import OutsideOwnerRelease from '$lib/components/SignalLcc/OutsideOwnerRelease.svelte';
   import PinGrid, { type PinGridPinView, type PinGridState } from '$lib/components/SignalLcc/PinGrid.svelte';
@@ -17,7 +19,6 @@
   const selected = $derived(view.entries.find((entry) => entry.entryId === view.selectedEntryId));
   const board = $derived(view.boards.find((candidate) => candidate.nodeKey === view.boardNodeKey));
   const wiredCount = $derived(view.entries.filter((entry) => entry.lamp).length);
-  const boardName = (nodeKey: string) => view.boards.find((candidate) => candidate.nodeKey === nodeKey)?.name ?? nodeKey;
   const pinLabel = (nodeKey: string, output: number) =>
     view.boards.find((candidate) => candidate.nodeKey === nodeKey)?.pins.find((pin) => pin.output === output)?.label ?? '';
 
@@ -29,6 +30,9 @@
     { state: 'facility', text: 'Used by Bowties elsewhere' },
   ];
 
+  const claimantName = (owner: PinOwner): string =>
+    owner.kind === 'outside' ? owner.description : owner.kind === 'free' ? '' : owner.name;
+
   /** The holder of a pin within this editor session, then the saved owner from the facts. */
   function describe(pin: PanelWiringPin): { state: PinGridState; who: string } {
     const holder = board ? view.entryHolding(board.nodeKey, pin.output) : undefined;
@@ -38,6 +42,9 @@
         : { state: 'sibling', who: holder.blockName };
     }
     const { owner } = pin;
+    if (pin.alsoUsedBy?.length) {
+      return { state: 'facility', who: joinClaimantNames([owner, ...pin.alsoUsedBy].map(claimantName)) };
+    }
     switch (owner.kind) {
       case 'outside': return { state: 'outside', who: `Outside Bowties · “${owner.description}”` };
       case 'facility': return { state: 'facility', who: owner.name };
@@ -55,7 +62,7 @@
     const info = describe(pin);
     return {
       ...info,
-      ariaLabel: `${pin.label}: ${info.state === 'sibling' ? `Used by ${info.who}` : info.who}`,
+      ariaLabel: `${pin.label}: ${info.state === 'sibling' || pin.alsoUsedBy?.length ? `Used by ${info.who}` : info.who}`,
       disabled: info.state === 'facility' || info.state === 'sibling',
     };
   }
@@ -135,7 +142,7 @@
             {pinView}
             onPinClick={(output) => board && actions.pinClick(board.nodeKey, output)}
             legend={PIN_LEGEND}
-            ariaLabel={`Pins on ${board?.name ?? 'board'}`}
+            ariaLabel={`Pins on ${board ? boardName(board.nodeKey) : 'board'}`}
           />
         </div>
         {#if pending}

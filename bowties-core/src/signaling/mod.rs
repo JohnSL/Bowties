@@ -353,6 +353,31 @@ pub struct SignalOutput {
     /// Absent for direct lamps and for masts configured outside Bowties.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub facility: Option<OutputFacility>,
+    /// The other owners selecting this output when more than one does (a pin
+    /// clash). `owner`/`facility` stay the first claimant.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contested_by: Vec<OutputClaim>,
+}
+
+impl SignalOutput {
+    /// Every owner selecting this output: the first claimant, then the
+    /// contesting ones. The one way to read all claimants.
+    pub fn claimants(&self) -> Vec<OutputClaim> {
+        self.owner
+            .map(|owner| OutputClaim { owner, facility: self.facility.clone() })
+            .into_iter()
+            .chain(self.contested_by.iter().cloned())
+            .collect()
+    }
+}
+
+/// One owner of a contested output, with its Bowties facility when attributed.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct OutputClaim {
+    pub owner: SignalOutputOwner,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub facility: Option<OutputFacility>,
 }
 
 /// A Bowties facility that owns a physical output through a claimed mast.
@@ -610,12 +635,15 @@ fn project_signal_binding(
     own_masts: &[u32],
     issues: &mut Vec<ProposalIssue>,
 ) {
-    // Pins held by the facility's own masts are free to it.
-    let held_by_other = |output: &SignalOutput| match output.owner {
-        None => false,
-        Some(SignalOutputOwner::Mast(n)) => !own_masts.contains(&n),
-        Some(SignalOutputOwner::DirectLamp(_)) => true,
+    // Pins held only by the facility's own masts are free to it; a pin
+    // contested by any other claimant is taken.
+    let other_claimant = |output: &SignalOutput| {
+        output.claimants().into_iter().map(|claim| claim.owner).find(|owner| match owner {
+            SignalOutputOwner::Mast(n) => !own_masts.contains(n),
+            SignalOutputOwner::DirectLamp(_) => true,
+        })
     };
+    let held_by_other = |output: &SignalOutput| other_claimant(output).is_some();
     if selection.role != ChannelRole::SignalIndication {
         issues.push(ProposalIssue::InvalidSignalBinding {
             signal_id: signal.signal_id.clone(),
@@ -720,7 +748,7 @@ fn project_signal_binding(
             .iter()
             .find(|output| output.ordinal == output_ordinal)
             .expect("validated output remains present");
-        if let Some(owner) = output.owner.filter(|_| held_by_other(output)) {
+        if let Some(owner) = other_claimant(output) {
             issues.push(ProposalIssue::SignalOutputConflict {
                 signal_id: signal.signal_id.clone(),
                 node_key: node_key.clone(),

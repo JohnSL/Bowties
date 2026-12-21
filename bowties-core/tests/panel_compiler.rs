@@ -20,7 +20,7 @@ fn clr(n: u8) -> [u8; 8] {
 }
 
 fn free_outputs() -> Vec<SignalOutput> {
-    (1..=16).map(|ordinal| SignalOutput { ordinal, label: format!("#{ordinal}"), owner: None, facility: None }).collect()
+    (1..=16).map(|ordinal| SignalOutput { ordinal, label: format!("#{ordinal}"), owner: None, facility: None, contested_by: Vec::new() }).collect()
 }
 
 fn board(node: &str) -> PanelBoardFacts {
@@ -177,6 +177,39 @@ fn pin_owned_by_this_panels_own_row_is_not_elsewhere() {
     i.boards[0].outputs[8].facility = Some(OutputFacility { facility_id: PANEL.into(), name: "Panel".into() });
     let out = compile_panel(&i);
     assert!(out.issues.is_empty(), "{:?}", out.issues);
+}
+
+#[test]
+fn pin_contested_with_another_owner_blocks_even_when_the_lamps_own_row_is_first() {
+    use bowties_core::signaling::OutputClaim;
+    let own = Some(OutputFacility { facility_id: PANEL.into(), name: "Panel".into() });
+    let other = Some(OutputFacility { facility_id: "abs:other".into(), name: "Main".into() });
+    let cases = [
+        (SignalOutputOwner::Mast(1), other, PanelIssueCode::PinOwnedElsewhere),
+        (SignalOutputOwner::DirectLamp(7), None, PanelIssueCode::PinOutsideNotReleased),
+    ];
+    for (contester, facility, expected) in cases {
+        let claim = OutputClaim { owner: contester, facility };
+        // The lamp's own row 4 is the first claimant.
+        let mut own_first = input(vec![lamp("e1", 9)]);
+        own_first.saved_rows = vec![saved("e1", NODE, 4)];
+        let pin = &mut own_first.boards[0].outputs[8];
+        pin.owner = Some(SignalOutputOwner::DirectLamp(4));
+        pin.facility = own.clone();
+        pin.contested_by = vec![claim.clone()];
+        // The contester is first and the lamp's own row contests it.
+        let mut own_second = input(vec![lamp("e1", 9)]);
+        own_second.saved_rows = vec![saved("e1", NODE, 4)];
+        let pin = &mut own_second.boards[0].outputs[8];
+        pin.owner = Some(claim.owner);
+        pin.facility = claim.facility.clone();
+        pin.contested_by = vec![OutputClaim { owner: SignalOutputOwner::DirectLamp(4), facility: own.clone() }];
+        for i in [own_first, own_second] {
+            let out = compile_panel(&i);
+            assert_eq!(codes(&out), vec![expected], "{contester}");
+            assert_nothing_compiled(&out);
+        }
+    }
 }
 
 #[test]
