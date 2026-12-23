@@ -60,16 +60,18 @@ export interface ConfigAcquisitionDeps {
   downloadCdi: (nodeId: string) => Promise<GetCdiXmlResponse>;
   readAllConfigValues: (
     nodeId: string,
+    readId: string,
     nodeIndex: number,
     totalNodes: number,
   ) => Promise<ReadAllConfigValuesResponse>;
-  cancelConfigReading: () => Promise<void>;
+  /** Cancel the in-flight read identified by `readId`. */
+  cancelConfigReading: (readId: string) => Promise<void>;
   markNodeConfigRead: (nodeId: string) => void;
   /** Reload a node's tree after a direct read (preserves expansion). */
   refreshTree: (nodeId: string) => Promise<unknown>;
   /** Load a node's tree after a post-download read (fresh build). */
   loadTree: (nodeId: string) => Promise<unknown>;
-  recomputeConnectorCompatibility: (nodeId: string) => Promise<void> | void;
+  refreshConnectorCompatibilityWarnings: (nodeId: string) => Promise<void> | void;
   /** Surface a workflow error to the route's error banner (route-owned). */
   setErrorMessage: (message: string) => void;
   warn?: (message: string, error?: unknown) => void;
@@ -154,6 +156,8 @@ export class ConfigAcquisitionOrchestrator {
   #discoveryPhase = $state<ConfigReadPhase>('reading');
   #discoveryModalVisible = $state(false);
   #isCancelling = $state(false);
+  /** Id of the node read currently in flight; the target of `cancel()`. */
+  #currentReadId: string | null = null;
   #readingRemaining = $state(false);
   #cdiDownloadDialogVisible = $state(false);
   #cdiMissingNodes = $state<CdiNodeCandidate[]>([]);
@@ -246,9 +250,9 @@ export class ConfigAcquisitionOrchestrator {
       const execution = await executeConfigReadCandidates({
         nodes: preflight.pendingNodes,
         markNodeConfigRead: this.#deps.markNodeConfigRead,
-        readAllConfigValues: this.#deps.readAllConfigValues,
+        readAllConfigValues: this.#readWithId,
         reloadTree: (candidateNodeId) => this.#deps.refreshTree(candidateNodeId),
-        afterReloadTree: (candidateNodeId) => this.#deps.recomputeConnectorCompatibility(candidateNodeId),
+        afterReloadTree: (candidateNodeId) => this.#deps.refreshConnectorCompatibilityWarnings(candidateNodeId),
         setNodeReadStates: (states) => { this.#nodeReadStates = states; },
         warn: this.#warn,
       });
@@ -264,12 +268,23 @@ export class ConfigAcquisitionOrchestrator {
     }
   }
 
+  /** Starts one node read under a fresh read id and remembers it for `cancel()`. */
+  #readWithId = async (nodeId: string, nodeIndex: number, totalNodes: number) => {
+    const readId = crypto.randomUUID();
+    this.#currentReadId = readId;
+    try {
+      return await this.#deps.readAllConfigValues(nodeId, readId, nodeIndex, totalNodes);
+    } finally {
+      if (this.#currentReadId === readId) this.#currentReadId = null;
+    }
+  };
+
   /** Request cancellation of an in-flight config read. */
   async cancel(): Promise<void> {
-    if (this.#isCancelling) return;
+    if (this.#isCancelling || this.#currentReadId === null) return;
     this.#isCancelling = true;
     try {
-      await this.#deps.cancelConfigReading();
+      await this.#deps.cancelConfigReading(this.#currentReadId);
     } catch (e) {
       this.#deps.setErrorMessage(`Cancel failed: ${e}`);
       this.#isCancelling = false;
@@ -319,9 +334,9 @@ export class ConfigAcquisitionOrchestrator {
         nodes: nodesToRead,
         hasCachedCdi: (nodeId) => this.#hasCachedCdi(nodeId),
         markNodeConfigRead: this.#deps.markNodeConfigRead,
-        readAllConfigValues: this.#deps.readAllConfigValues,
+        readAllConfigValues: this.#readWithId,
         reloadTree: (nodeId) => this.#deps.loadTree(nodeId),
-        afterReloadTree: (nodeId) => this.#deps.recomputeConnectorCompatibility(nodeId),
+        afterReloadTree: (nodeId) => this.#deps.refreshConnectorCompatibilityWarnings(nodeId),
         setNodeReadStates: (states) => { this.#nodeReadStates = states; },
         warn: this.#warn,
       });
@@ -376,9 +391,9 @@ export class ConfigAcquisitionOrchestrator {
       await executeConfigReadCandidates({
         nodes,
         markNodeConfigRead: this.#deps.markNodeConfigRead,
-        readAllConfigValues: this.#deps.readAllConfigValues,
+        readAllConfigValues: this.#readWithId,
         reloadTree,
-        afterReloadTree: (nodeId) => this.#deps.recomputeConnectorCompatibility(nodeId),
+        afterReloadTree: (nodeId) => this.#deps.refreshConnectorCompatibilityWarnings(nodeId),
         setNodeReadStates: (states) => { this.#nodeReadStates = states; },
         warn: this.#warn,
       });

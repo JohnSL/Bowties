@@ -7,13 +7,16 @@
 pub mod behavior_templates;
 pub mod bowtie;
 pub mod channel_events;
+pub mod facility_check;
 pub mod node_key;
 pub mod panel;
 pub mod layout;
+pub mod managed_fields;
 pub mod node_tree;
 pub mod node_proxy;
 pub mod node_registry;
 pub mod placeholder;
 pub mod profile;
+pub mod reread;
 pub mod signaling;
 pub mod sync;

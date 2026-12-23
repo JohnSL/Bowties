@@ -9,7 +9,7 @@ use super::compiler::{
     mast_processing_path, release_slots, untracked_release_targets, CompileIssue, CompileIssueCode, EditValue,
     NodeConfigEdit, NodeSlotFacts, UntrackedOwnerRelease,
 };
-use super::outputs::signal_outputs_from_configuration;
+use super::outputs::output_claimants;
 use super::slots::{node_slot_facts, LeafPathIndex};
 use super::{
     ReleaseRequest, SignalAppearanceSet, SignalDriver, SignalHardwareEvidence, SignalHardwareFacts,
@@ -230,24 +230,14 @@ fn signal_hardware_host(
         })?;
     let style = signal_style_from_profile(style).ok()?;
     let node_name = format!("{} · {}", model, tree.node_id);
-    match signal_outputs_from_configuration(tree) {
-        Ok(outputs) => Some(SignalHardwareHost {
-            node_key: node_key.to_string(),
-            node_name,
-            style,
-            evidence: SignalHardwareEvidence::Complete,
-            evidence_detail: None,
-            outputs,
-        }),
-        Err(detail) => Some(SignalHardwareHost {
-            node_key: node_key.to_string(),
-            node_name,
-            style,
-            evidence: SignalHardwareEvidence::Invalid,
-            evidence_detail: Some(detail),
-            outputs: Vec::new(),
-        }),
-    }
+    let claimants = output_claimants(tree);
+    // Only a structural problem leaves the board unreadable; a pin clash keeps
+    // it usable, with the clashing outputs listing every claimant.
+    let (evidence, evidence_detail, outputs) = match claimants.structural_problem() {
+        None => (SignalHardwareEvidence::Complete, None, claimants.outputs()),
+        Some(detail) => (SignalHardwareEvidence::Invalid, Some(detail.to_string()), Vec::new()),
+    };
+    Some(SignalHardwareHost { node_key: node_key.to_string(), node_name, style, evidence, evidence_detail, outputs })
 }
 
 fn signal_style_from_profile(style: &crate::profile::Style) -> Result<SignalStyle, String> {
@@ -394,6 +384,37 @@ mod tests {
     fn mast_slot_in_use(layout: &LayoutState) -> bool {
         let trees = effective_trees(layout);
         node_slot_facts(NODE, &trees[&NodeKey::parse(NODE).unwrap()], &[]).masts[0].in_use
+    }
+
+    fn host_with_direct_lamp_selection(selection: i64) -> SignalHardwareHost {
+        let mut tree = active_mast_tree();
+        let path = "Direct Lamp Control/Lamp[3]/Lamp Selection";
+        let at = LeafPathIndex::new(&tree).leaf(path).map(|l| (l.space, l.address)).expect(path);
+        for seg in &mut tree.segments {
+            set_leaf(&mut seg.children, at.0, at.1, selection);
+        }
+        let trees = HashMap::from([(NodeKey::parse(NODE).unwrap(), tree)]);
+        signal_hardware_facts(&trees, &profiles()).hosts.remove(0)
+    }
+
+    #[test]
+    fn a_pin_clash_keeps_the_host_complete_with_every_claimant() {
+        let host = host_with_direct_lamp_selection(3);
+        assert_eq!(host.evidence, SignalHardwareEvidence::Complete);
+        assert_eq!(host.outputs.len(), 16);
+        let pin = &host.outputs[2];
+        assert_eq!(pin.owner, Some(SignalOutputOwner::DirectLamp(3)));
+        let claimed: Vec<_> = pin.claimants().into_iter().map(|c| c.owner).collect();
+        assert_eq!(claimed, vec![SignalOutputOwner::DirectLamp(3), SignalOutputOwner::Mast(1)]);
+        assert!(host.outputs[3].claimants().is_empty());
+    }
+
+    #[test]
+    fn a_structural_problem_still_makes_the_host_invalid() {
+        let host = host_with_direct_lamp_selection(99);
+        assert_eq!(host.evidence, SignalHardwareEvidence::Invalid);
+        assert_eq!(host.evidence_detail.as_deref(), Some("Direct lamp 3 selects invalid output 99."));
+        assert!(host.outputs.is_empty());
     }
 
     #[test]

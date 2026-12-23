@@ -23,6 +23,7 @@ function emptyBreakdown(): DirtyBreakdown {
     channels: 0,
     facilities: 0,
     connectorSelections: 0,
+    capturedChanges: 0,
     pendingDrafts: 0,
     revertedPendingChanges: 0,
     layoutStruct: 0,
@@ -114,6 +115,12 @@ describe('UnsavedChangesDialog — lines', () => {
     expect(screen.getByText('Layout structure edits')).toBeInTheDocument();
     expect(screen.getByText('New nodes not yet added to the layout')).toBeInTheDocument();
     expect(screen.getByText('Removed nodes not yet saved')).toBeInTheDocument();
+  });
+
+  it('folds changes read from nodes into the configuration changes line', () => {
+    render(UnsavedChangesDialog, { props: baseProps({ configChanges: 2, capturedChanges: 3 }) });
+    expect(screen.getByText('5 configuration changes')).toBeInTheDocument();
+    expect(screen.queryByText(/read from nodes/)).toBeNull();
   });
 
   it('lists the rows waiting for the board with a count', () => {

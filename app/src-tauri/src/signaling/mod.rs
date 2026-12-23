@@ -5,19 +5,19 @@ pub mod compose;
 use std::collections::HashMap;
 
 use bowties_core::{
-    layout::channels::{ChannelBinding, ChannelRole, InformationChannel},
-    layout::state::LayoutState,
+    layout::channels::{ChannelRole, InformationChannel},
     node_key::NodeKey,
-    node_tree::{parse_event_id_hex, NodeConfigTree},
+    node_tree::NodeConfigTree,
     profile::StructureProfile,
     signaling::{
         compiler::{BlockOccupancyEvents, CompileIssue, NodeConfigEdit, UntrackedOwnerRelease},
+        detection::{block_occupancy_events, resolved_detection_events},
         facts::{effective_trees, outside_mast_owners, overlay_releases, signal_hardware_facts},
         outputs::attribute_output_facilities,
         preview_block_signals_with_hardware,
         slots::claimed_slots_from_facilities,
         ProposalIssue, ReleaseRequest, SignalHardwareFacts,
-        BlockSignalsPreview, BlockSignalsRequest, SavedSignalIdentity,
+        BlockSignalsPreview, BlockSignalsRequest,
     },
 };
 
@@ -87,7 +87,7 @@ pub fn propose(
         // The layout owns the block's name; the list keeps its order, joins and turnouts.
         selected.name = channel.name.clone();
 
-        let event_ids = resolved_detection_events(facts, channel);
+        let event_ids = resolved_detection_events(channel, |key| facts.trees.get(key));
         let missing_states = ["occupied", "clear"]
             .into_iter()
             .filter(|state| !event_ids.contains_key(*state))
@@ -107,77 +107,12 @@ pub fn propose(
     Ok(preview)
 }
 
-/// The saved signals of an existing facility, so editing keeps their IDs.
-/// Empty when the facility is new or has no Automatic Block Signals record.
-pub(crate) fn saved_signals_from_layout(
-    layout: &LayoutState,
-    facility_id: &str,
-) -> Vec<SavedSignalIdentity> {
-    layout
-        .effective_facilities()
-        .facilities
-        .iter()
-        .find(|f| f.facility_id == facility_id)
-        .and_then(|f| f.block_signals.as_ref())
-        .map(|record| {
-            record
-                .signals
-                .iter()
-                .map(|s| SavedSignalIdentity {
-                    signal_id: s.signal_id.clone(),
-                    protected_block: s.protected_block.clone(),
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-}
+pub(crate) use bowties_core::facility_check::{saved_signal_boards_from_layout, saved_signals_from_layout};
 
 /// A block's occupied/clear events as resolved from the effective trees; each
 /// is `None` when the block has no occupancy channel or the event is unknown.
 pub(crate) fn occupancy_events(facts: &ProposalFacts, block_id: &str) -> BlockOccupancyEvents {
-    let events = facts
-        .channels
-        .iter()
-        .find(|c| c.id == block_id && c.role == ChannelRole::BlockOccupancy)
-        .map(|channel| resolved_detection_events(facts, channel))
-        .unwrap_or_default();
-    let event = |state: &str| events.get(state).and_then(|hex| parse_event_id_hex(hex));
-    BlockOccupancyEvents { block_id: block_id.to_string(), occupied: event("occupied"), clear: event("clear") }
-}
-
-fn resolved_detection_events(
-    facts: &ProposalFacts,
-    channel: &InformationChannel,
-) -> HashMap<String, String> {
-    let ChannelBinding::ConnectorInput {
-        node_key,
-        connector,
-        input,
-    } = &channel.binding
-    else {
-        return HashMap::new();
-    };
-    let Ok(node_key) = NodeKey::parse(node_key) else {
-        return HashMap::new();
-    };
-    let Some(tree) = facts.trees.get(&node_key) else {
-        return HashMap::new();
-    };
-    let Some(mapping) = detection_event_mapping(&channel.style) else {
-        return HashMap::new();
-    };
-
-    bowties_core::channel_events::resolve_channel_event_ids(tree, connector, *input, &mapping)
-}
-
-fn detection_event_mapping(style: &str) -> Option<HashMap<String, u32>> {
-    match style {
-        "bod-block-detector-input" => Some(HashMap::from([
-            ("occupied".to_string(), 0),
-            ("clear".to_string(), 1),
-        ])),
-        _ => None,
-    }
+    block_occupancy_events(&facts.channels, block_id, |key| facts.trees.get(key))
 }
 
 /// Index the effective trees of the named nodes by the caller's node-key string,
@@ -214,7 +149,9 @@ pub(crate) fn proposal_facts_from_layout(
     let claimed = claimed_slots_from_facilities(layout.effective_facilities(), layout.effective_channels(), None);
     let overlay = overlay_releases(effective_trees(layout), release, &claimed);
     let mut hardware = signal_hardware_facts(&overlay.trees, profiles);
-    attribute_output_facilities(&mut hardware.hosts, layout.effective_facilities(), layout.effective_channels());
+    attribute_output_facilities(&mut hardware.hosts, layout.effective_facilities(), layout.effective_channels(), |key| {
+        overlay.trees.get(key)
+    });
     let outside_owners = outside_mast_owners(&overlay.trees, &hardware.hosts, &claimed);
     ProposalFacts {
         release_edits: overlay.edits,
@@ -238,6 +175,7 @@ pub async fn preview(
             return propose(&ProposalFacts::default(), request);
         };
         request.saved_signals = saved_signals_from_layout(layout, &request.facility_id);
+        request.signal_boards = saved_signal_boards_from_layout(layout, &request.facility_id);
         let profiles = state.profiles.read().await;
         proposal_facts_from_layout(layout, &profiles, &request.release)
     };
@@ -594,7 +532,7 @@ pub(crate) mod tests {
             HashMap::from([(NodeKey::parse("05010101FF01").unwrap(), tree.clone())]),
         );
         let state = AppState::new();
-        *state.layout_state.write().await =
+        *state.layout_write().await =
             Some(layout_with_authoritative_detection(vec![channel.clone()], Some(tree)));
         let request = test_request(vec![test_block("block-west-yard", "stale client name")]);
 
@@ -634,6 +572,64 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn preview_ships_each_saved_signals_lamp_records_from_the_layout() {
+        use bowties_core::layout::facilities::{
+            BlockSignalsRecord, FacilitiesDocument, Facility, SignalRecord, SignalResources,
+        };
+        use bowties_core::signaling::compiler::SignalLamp;
+
+        let signal_id = "signal:abs:westbound-main:block-west-yard:eastward".to_string();
+        let facility = Facility {
+            facility_id: "abs:westbound-main".to_string(),
+            template_id: "automatic-block-signals".to_string(),
+            name: "Westbound main".to_string(),
+            slot_bindings: Default::default(),
+            block_signals: Some(BlockSignalsRecord {
+                direction: Default::default(),
+                movements: Default::default(),
+                entrance_end: Default::default(),
+                exit_end: Default::default(),
+                blocks: vec![test_block("block-west-yard", "West Yard")],
+                settings: Default::default(),
+                signals: vec![SignalRecord {
+                    signal_id: signal_id.clone(),
+                    name: "West".to_string(),
+                    protected_block: "block-west-yard".to_string(),
+                    channel_id: "ch-west".to_string(),
+                    resources: SignalResources {
+                        node_key: "05010101FF02".to_string(),
+                        mast: 1,
+                        track_circuits: vec![],
+                    },
+                }],
+            }),
+            panel: None,
+        };
+        let mut layout = layout_with_facilities(
+            vec![detected_block()],
+            FacilitiesDocument::new(vec![facility]),
+            Some(detected_block_tree()),
+        );
+        layout.record_captured(
+            NodeKey::parse("05010101FF02").unwrap(),
+            CapturedNode { tree: Some(signal_lcc_tree()), ..Default::default() },
+        );
+        let state = AppState::new();
+        *state.layout_write().await = Some(layout);
+        let request = test_request(vec![test_block("block-west-yard", "West Yard")]);
+
+        let previewed = preview(&state, request).await.expect("preview input is selectable");
+
+        let lamps = &previewed.signals[0].lamps;
+        assert_eq!(previewed.signals[0].signal_id, signal_id);
+        assert_eq!(
+            lamps.iter().map(|l| l.lamp).collect::<Vec<_>>(),
+            vec![SignalLamp::Red, SignalLamp::Green],
+            "the preview carries the saved signal's red and green lamp records"
+        );
+    }
+
+    #[tokio::test]
     async fn app_state_adapter_and_headless_proposal_share_profile_backed_rg_hosts_without_detector_channels() {
         let channel = detected_block();
         let mut layout = layout_with_authoritative_detection(
@@ -648,7 +644,7 @@ pub(crate) mod tests {
             },
         );
         let state = AppState::new();
-        *state.layout_state.write().await = Some(layout);
+        *state.layout_write().await = Some(layout);
         let profile: StructureProfile = serde_yaml_ng::from_str(include_str!(
             "../../profiles/RR-CirKits_Inc._Signal-LCC.profile.yaml"
         ))
@@ -662,11 +658,9 @@ pub(crate) mod tests {
                 signal_id: "signal:abs:westbound-main:block-west-yard:eastward".to_string(),
                 role: ChannelRole::SignalIndication,
                 style: "two-driver-rg-signal".to_string(),
-                binding: ChannelBinding::SignalLccRgOutputs {
-                    node_key: "05010101FF02".to_string(),
-                    green_output: 1,
-                    red_output: 3,
-                },
+                binding: ChannelBinding::SignalLccRgOutputs { node_key: "05010101FF02".to_string() },
+                green_output: Some(1),
+                red_output: Some(3),
             }],
             ..test_request(vec![test_block("block-west-yard", "stale client name")])
         };
@@ -696,6 +690,15 @@ pub(crate) mod tests {
             Some(bowties_core::signaling::SignalOutputOwner::Mast(1)),
             "current active mast appearances must make their physical output unavailable",
         );
+        assert!(
+            matches!(
+                guided.output_hosts[0].outputs[1].pin_claimants.as_slice(),
+                [bowties_core::signaling::PinClaimant::Mast { mast: 1, facility: None, .. }]
+            ),
+            "the pin map reads the owner as a structured claimant, not the Mast N string",
+        );
+        let pin = bowties_core::signaling::PinFact::from(&guided.output_hosts[0].outputs[1]);
+        assert_eq!(serde_json::to_value(&pin).unwrap()["claimants"][0]["kind"], "mast");
         assert_eq!(
             guided.signals[0].display.as_ref().unwrap().appearances[1].indication,
             SignalIndication::Approach,

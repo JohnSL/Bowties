@@ -29,11 +29,14 @@ import { nodeRoster } from '$lib/stores/nodeRoster.svelte';
 import { nodeTreeStore } from '$lib/stores/nodeTree.svelte';
 import { clearConfigReadStatus } from '$lib/stores/configReadStatus';
 import { partialCaptureNodesStore } from '$lib/stores/partialCaptureNodes.svelte';
+import { layoutNodeSnapshotsStore } from '$lib/stores/layoutNodeSnapshots.svelte';
+import { nodeRereadStore } from '$lib/stores/nodeReread.svelte';
 import { layoutStore, type ActiveLayoutMode } from '$lib/stores/layout.svelte';
 import { configChangesStore } from '$lib/stores/configChanges.svelte';
 import { bowtieMetadataStore } from '$lib/stores/bowtieMetadata.svelte';
 import { pendingChangesStore } from '$lib/stores/pendingChanges.svelte';
 import { configSidebarStore } from '$lib/stores/configSidebar';
+import { capturedChangesStore } from '$lib/stores/capturedChanges.svelte';
 import { connectorSelectionsStore } from '$lib/stores/connectorSelections.svelte';
 import { channelsStore } from '$lib/stores/channels.svelte';
 import { facilitiesStore } from '$lib/stores/facilities.svelte';
@@ -46,6 +49,7 @@ import { connectorSlotFocusStore } from '$lib/stores/connectorSlotFocus.svelte';
 import { facilityCascadeOrchestrator } from '$lib/orchestration/facilityCascadeOrchestrator.svelte';
 import { blockSignalsEditorOrchestrator } from '$lib/orchestration/blockSignalsEditorOrchestrator';
 import { panelEditorOrchestrator } from '$lib/orchestration/panelEditorOrchestrator';
+import { mismatchRefreshOrchestrator } from '$lib/orchestration/mismatchRefreshOrchestrator.svelte';
 import { facilityDiagramOrchestrator } from '$lib/orchestration/facilityDiagramOrchestrator';
 
 import type { CloseLayoutResult } from '$lib/api/layout';
@@ -70,12 +74,15 @@ const configReadStatusParticipant: LayoutScopedParticipant = {
  */
 export const layoutScopedParticipants: LayoutScopedParticipant[] = [
   partialCaptureNodesStore,
+  layoutNodeSnapshotsStore,
+  nodeRereadStore,
   nodeRoster,
   bowtieMetadataStore,
   pendingChangesStore,
   configChangesStore,
   layoutStore,
   connectorSelectionsStore,
+  capturedChangesStore,
   channelsStore,
   facilitiesStore,
   facilityCascadeOrchestrator,
@@ -90,6 +97,7 @@ export const layoutScopedParticipants: LayoutScopedParticipant[] = [
   blockSignalsEditorOrchestrator,
   panelEditorOrchestrator,
   facilityDiagramOrchestrator,
+  mismatchRefreshOrchestrator,
   configReadStatusParticipant,
 ];
 

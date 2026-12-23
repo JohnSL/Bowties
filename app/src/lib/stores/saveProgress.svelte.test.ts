@@ -122,11 +122,11 @@ describe('saveProgressStore.finish (E3b-1 B3: Save result reports leftovers)', (
     saveProgressStore.reset();
   });
 
-  const counts = { written: 0, failed: 0, readOnly: 0, waiting: 0 };
+  const counts = { failed: 0, waiting: 0 };
 
   it('completes silently when nothing is left over', () => {
     saveProgressStore.begin();
-    saveProgressStore.finish({ counts: { ...counts, written: 3 }, errors: [] });
+    saveProgressStore.finish({ counts: { ...counts }, errors: [] });
     expect(saveProgressStore.phase).toBe('complete');
     expect(saveProgressStore.notice).toBeNull();
   });

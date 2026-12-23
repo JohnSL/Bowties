@@ -14,6 +14,10 @@ import { eventStateStore } from '$lib/stores/eventState.svelte';
   import { blockOccupancyMap, occupancyOf } from '$lib/components/BlockSignals/occupancy';
   import ChannelStateIndicator from '$lib/components/Railroad/ChannelStateIndicator.svelte';
   import StatusBadge from '$lib/components/Facilities/StatusBadge.svelte';
+  import FacilityAttentionSummary from '$lib/components/Facilities/FacilityAttentionSummary.svelte';
+  import AttentionMark from '$lib/components/Attention/AttentionMark.svelte';
+  import { facilityWarningText } from '$lib/utils/facilityWarningText';
+  import { withAttentionStatus } from '$lib/utils/facilityAttention';
   import WriteOutcomeList from '$lib/components/Facilities/WriteOutcomeList.svelte';
 
   let { facility, resolvedEventIds, onEdit, onRemove }: {
@@ -26,15 +30,28 @@ import { eventStateStore } from '$lib/stores/eventState.svelte';
   const status = $derived(effectiveLayoutStore.panelStatus(facility.facilityId));
   const entries = $derived(effectiveLayoutStore.panelCardEntries(facility.facilityId));
   const writeOutcome = $derived(effectiveLayoutStore.facilityWriteOutcome(facility.facilityId));
+  // Spec 022 / S8c: every board warning, shown beside the status and never folded into it.
+  // A pin clash shows on its lamp's tile; one whose lamp has no tile is listed with the rest.
+  const warnings = $derived(effectiveLayoutStore.facilityWarnings(facility.facilityId));
+  // A pin clash marks its lamp's tile (the sentence is the mark's tooltip and spoken label).
+  const clashTextOn = (entryId: string) =>
+    warnings.filter((w) => w.kind === 'pinClash' && w.entryId === entryId).map((w) => facilityWarningText(w)).join(' ');
   const occupancy = $derived(blockOccupancyMap(channelsView.channels, resolvedEventIds, eventStateStore.events));
 
   const boards = $derived([...new Set(entries.flatMap((entry) => (entry.lamp ? [entry.lamp.boardName] : [])))]);
   const count = $derived(entries.length);
 
-  const statusText = $derived(
-    status.status === 'Incomplete' && status.needsLamp > 0
-      ? `Incomplete · ${status.needsLamp} ${status.needsLamp === 1 ? 'needs' : 'need'} a lamp`
-      : status.status,
+  const chip = $derived(
+    withAttentionStatus(
+      {
+        text:
+          status.status === 'Incomplete' && status.needsLamp > 0
+            ? `Incomplete · ${status.needsLamp} ${status.needsLamp === 1 ? 'needs' : 'need'} a lamp`
+            : status.status,
+        tone: status.status === 'Wired' ? 'wired' : status.status === 'Incomplete' ? 'incomplete' : 'neutral',
+      },
+      warnings.length,
+    ),
   );
 
   const READING_LABEL = { occupied: 'Block occupied', clear: 'Block clear', unknown: 'No reading' } as const;
@@ -57,7 +74,7 @@ import { eventStateStore } from '$lib/stores/eventState.svelte';
     {#if writeOutcome.hasWaiting}
       <StatusBadge tone="incomplete" text="Waiting" />
     {:else}
-      <StatusBadge tone={status.status === 'Wired' ? 'wired' : status.status === 'Incomplete' ? 'incomplete' : 'neutral'} text={statusText} />
+      <StatusBadge tone={chip.tone} text={chip.text} />
     {/if}
     <div class="actions">
       <button type="button" class="btn-link" onclick={() => onEdit?.(facility.facilityId)} aria-label="Edit facility">Edit</button>
@@ -67,6 +84,7 @@ import { eventStateStore } from '$lib/stores/eventState.svelte';
   {#if writeOutcome.hasWaiting}
     <WriteOutcomeList boards={writeOutcome.boards} />
   {/if}
+  <FacilityAttentionSummary count={warnings.length} />
   <div class="sub">
     {#if count === 0}
       <span>No blocks yet.</span>
@@ -80,7 +98,7 @@ import { eventStateStore } from '$lib/stores/eventState.svelte';
         <li class="tile" data-testid="panel-tile">
           <ChannelStateIndicator state={readingState(entry.blockId)} label={READING_LABEL[readingState(entry.blockId)]} size="tile" />
           <div>
-            <div class="t-name">{entry.blockMissing ? 'Block no longer detected' : entry.blockName}</div>
+            <div class="t-name">{entry.blockMissing ? 'Block no longer detected' : entry.blockName}{#if clashTextOn(entry.entryId)}<AttentionMark size={12} title={clashTextOn(entry.entryId)} label={`, ${clashTextOn(entry.entryId)}`} />{/if}</div>
             <div class="t-meta" class:problem={entry.blockMissing || !entry.lamp || entry.lamp.boardMissing || entry.lamp.pin === null}>
               {#if entry.lamp?.boardMissing}
                 Board missing

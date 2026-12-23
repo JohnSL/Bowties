@@ -20,7 +20,7 @@ fn clr(n: u8) -> [u8; 8] {
 }
 
 fn free_outputs() -> Vec<SignalOutput> {
-    (1..=16).map(|ordinal| SignalOutput { ordinal, label: format!("#{ordinal}"), owner: None, facility: None }).collect()
+    (1..=16).map(|ordinal| SignalOutput { ordinal, label: format!("#{ordinal}"), owner: None, facility: None, contested_by: Vec::new(), pin_claimants: Vec::new() }).collect()
 }
 
 fn board(node: &str) -> PanelBoardFacts {
@@ -180,6 +180,39 @@ fn pin_owned_by_this_panels_own_row_is_not_elsewhere() {
 }
 
 #[test]
+fn pin_contested_with_another_owner_blocks_even_when_the_lamps_own_row_is_first() {
+    use bowties_core::signaling::OutputClaim;
+    let own = Some(OutputFacility { facility_id: PANEL.into(), name: "Panel".into() });
+    let other = Some(OutputFacility { facility_id: "abs:other".into(), name: "Main".into() });
+    let cases = [
+        (SignalOutputOwner::Mast(1), other, PanelIssueCode::PinOwnedElsewhere),
+        (SignalOutputOwner::DirectLamp(7), None, PanelIssueCode::PinOutsideNotReleased),
+    ];
+    for (contester, facility, expected) in cases {
+        let claim = OutputClaim { owner: contester, facility };
+        // The lamp's own row 4 is the first claimant.
+        let mut own_first = input(vec![lamp("e1", 9)]);
+        own_first.saved_rows = vec![saved("e1", NODE, 4)];
+        let pin = &mut own_first.boards[0].outputs[8];
+        pin.owner = Some(SignalOutputOwner::DirectLamp(4));
+        pin.facility = own.clone();
+        pin.contested_by = vec![claim.clone()];
+        // The contester is first and the lamp's own row contests it.
+        let mut own_second = input(vec![lamp("e1", 9)]);
+        own_second.saved_rows = vec![saved("e1", NODE, 4)];
+        let pin = &mut own_second.boards[0].outputs[8];
+        pin.owner = Some(claim.owner);
+        pin.facility = claim.facility.clone();
+        pin.contested_by = vec![OutputClaim { owner: SignalOutputOwner::DirectLamp(4), facility: own.clone() }];
+        for i in [own_first, own_second] {
+            let out = compile_panel(&i);
+            assert_eq!(codes(&out), vec![expected], "{contester}");
+            assert_nothing_compiled(&out);
+        }
+    }
+}
+
+#[test]
 fn same_pin_twice_on_a_node_is_duplicate() {
     let out = compile_panel(&input(vec![lamp("e1", 9), lamp("e2", 9)]));
     assert_eq!(codes(&out), vec![PanelIssueCode::DuplicatePin]);
@@ -251,4 +284,24 @@ fn saved_rows_of_removed_or_lampless_entries_are_released_and_kept_rows_are_not(
     let out = compile_panel(&i);
     assert!(out.issues.is_empty() && out.edits.is_empty() && out.assignments.is_empty());
     assert_eq!(out.released, i.saved_rows);
+}
+
+#[test]
+fn emit_panel_writes_the_compiled_edits_and_declares_lamp_selections_as_node_reads() {
+    use bowties_core::panel::emit::{emit_panel, LampEmit, PanelEmitInput};
+    let compiled = compile_panel(&input(vec![lamp("e1", 9), lamp("e2", 3)]));
+    let emit = emit_panel(&PanelEmitInput {
+        lamps: vec![
+            LampEmit { entry_id: "e1".into(), node_key: NODE.into(), row: 9, pin: Some(9), on: occ(1), off: clr(1), name: "Lamp e1".into() },
+            LampEmit { entry_id: "e2".into(), node_key: NODE.into(), row: 3, pin: Some(3), on: occ(2), off: clr(2), name: "Lamp e2".into() },
+        ],
+    });
+    assert_eq!(emit.edits, compiled.edits);
+    assert_eq!(
+        emit.node_read,
+        vec![
+            (NODE.to_string(), "Direct Lamp Control/Lamp[9]/Lamp Selection".to_string()),
+            (NODE.to_string(), "Direct Lamp Control/Lamp[3]/Lamp Selection".to_string()),
+        ]
+    );
 }

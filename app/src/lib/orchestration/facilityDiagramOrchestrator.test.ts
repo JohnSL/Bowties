@@ -4,9 +4,15 @@ import type { BlockSignalsPreview, BlockSignalsPreviewRequest } from '$lib/api/s
 
 const previewBlockSignalsMock = vi.fn<(request: BlockSignalsPreviewRequest) => Promise<BlockSignalsPreview>>();
 const syncDraftsMock = vi.fn(async () => undefined);
+const getFacilityEditSeedMock = vi.fn(async (facilityId: string) => ({
+  kind: 'blockSignals' as const,
+  line: { facilityId, facilityName: facilityId, seededByBackend: true } as unknown as BlockSignalsPreviewRequest,
+  wiring: [],
+}));
+vi.mock('$lib/api/facilitySeed', () => ({ getFacilityEditSeed: getFacilityEditSeedMock }));
 
 vi.mock('$lib/api/signaling', () => ({ previewBlockSignals: previewBlockSignalsMock }));
-vi.mock('$lib/orchestration/facilityOrchestrator', () => ({ syncDraftsForComposition: syncDraftsMock }));
+vi.mock('$lib/orchestration/facilityOrchestrator', () => ({ syncDraftsForComposition: syncDraftsMock, syncLayoutDraftsToBackend: syncDraftsMock }));
 
 const { facilityDiagramsStore: store } = await import('$lib/stores/facilityDiagrams.svelte');
 const { facilityDiagramOrchestrator: orchestrator } = await import('./facilityDiagramOrchestrator');
@@ -55,6 +61,13 @@ describe('facilityDiagramOrchestrator', () => {
     expect(store.get('a')).toMatchObject({ status: 'ready', preview: { facilityName: 'a' } });
     expect(store.get('b')?.status).toBe('ready');
     expect(store.get('other')).toBeUndefined();
+  });
+
+  it('previews the line core maps from the saved facility, after syncing drafts', async () => {
+    previewBlockSignalsMock.mockImplementation(async (r) => previewOf(r.facilityId));
+    await orchestrator.sync([abs('a')]);
+    expect(getFacilityEditSeedMock).toHaveBeenCalledWith('a');
+    expect(previewBlockSignalsMock).toHaveBeenCalledWith(expect.objectContaining({ facilityId: 'a', seededByBackend: true }));
   });
 
   it('marks the entry loading while the preview is pending', async () => {

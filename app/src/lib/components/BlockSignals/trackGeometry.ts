@@ -41,6 +41,8 @@ export interface TrackInput {
   selectedSignalId?: string | null;
   /** Signals mode: number of items to resolve per signal. */
   issueCounts?: Record<string, number>;
+  /** Signals mode: signals with a facility warning (a mismatch with the board), apart from the blocking count. */
+  warnedSignalIds?: readonly string[];
   /** Text shown at each end, or null for nothing (Blocks shows "+ Plant"). */
   endLabels: { start: string | null; end: string | null };
 }
@@ -81,7 +83,7 @@ export interface TrackModel {
   shade: { x0: number; x1: number } | null;
   blocks: Array<{ blockId: string; name: string; cx: number }>;
   turnouts: DrawnTurnout[];
-  signals: Array<DrawnSignal & { signalId: string; selected: boolean; issueCount: number; protects: string }>;
+  signals: Array<DrawnSignal & { signalId: string; selected: boolean; issueCount: number; warned: boolean; protects: string }>;
   ghosts: Array<{ blockId: string; between: string; signals: DrawnSignal[] }>;
   ends: Array<{ end: 'start' | 'end'; cx: number; label: string | null }>;
   arrows: { west: boolean; east: boolean };
@@ -203,6 +205,7 @@ export function buildTrackModel(input: TrackInput): TrackModel {
       sy: (signal.governs === 'eastward' ? 1 : -1) as 1 | -1,
       selected: !summaryMode && signal.signalId === input.selectedSignalId,
       issueCount: summaryMode ? 0 : input.issueCounts?.[signal.signalId] ?? 0,
+      warned: input.warnedSignalIds?.includes(signal.signalId) ?? false,
       protects: signal.protectedBlockIds.map((id) => nameOf.get(id) ?? id).join(', '),
     }];
   });

@@ -78,7 +78,6 @@ export interface DaughterboardView {
   displayName: string;
   kind?: string;
   description?: string;
-  validityRules?: ConnectorConstraintRuleView[];
   channelInputs?: ChannelInputMapping[];
 }
 

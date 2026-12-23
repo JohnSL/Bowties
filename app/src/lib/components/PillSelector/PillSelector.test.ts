@@ -15,8 +15,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/svelte';
-import PillSelector from './PillSelector.svelte';
-import type { PillItem } from './PillSelector.svelte';
+import PillSelector, { type PillItem } from './PillSelector.svelte';
 
 function makeItems(count: number): PillItem[] {
   return Array.from({ length: count }, (_, i) => ({

@@ -7,6 +7,10 @@ mod cdi;
 mod connection_session;
 mod menu;
 mod state;
+pub mod layout_access;
+pub mod config_read;
+pub mod config_read_guard;
+pub mod reread;
 mod events;
 mod traffic;
 pub mod layout;
@@ -328,6 +332,9 @@ pub fn run() {
             };
             let mut state = AppState::new();
             state.tuning = tuning;
+            state.layout_changes.set_emitter(std::sync::Arc::new(
+                crate::layout_access::TauriLayoutChangeEmitter(app.handle().clone()),
+            ));
             app.manage(state);
 
             // Build and set the native menu
@@ -397,6 +404,9 @@ pub fn run() {
             commands::read_config_value,  // T034: Register read_config_value command
             commands::read_all_config_values,  // T055: Register read_all_config_values command
             commands::cancel_config_reading,
+            commands::reread_node_config,  // Spec 022: re-read a saved node
+            commands::get_layout_mismatches,  // Spec 022: managed-field mismatches
+            commands::get_managed_fields,  // Spec 022: node overview managed fields
             commands::cancel_cdi_download,
             commands::get_card_elements,
             commands::get_bowties,  // T011: Feature 006 bowtie catalog
@@ -444,9 +454,11 @@ pub fn run() {
             commands::compose_facility_removal,
             panel_wiring_facts,
             compose_panel,
+            commands::get_facility_edit_seed,      // Spec 022 S8: saved facility -> editor seed
             commands::list_facilities,             // Spec 018 / S1: facility inventory (read-only; CRUD via delta save)
             commands::sync_layout_drafts,          // Spec 018 / S6 bugfix: mirror frontend drafts into LayoutState
             commands::clear_layout_drafts,         // Spec 018 / S6 bugfix: drop LayoutState drafts on Discard / after Save
+            commands::discard_captured_changes,    // Spec 022 S4: drop unsaved re-read captures
             commands::channel_events::resolve_channel_event_ids,  // Spec 016 / S1: batch event ID resolution
             diagnostics::get_diagnostic_report,
             update_menu_state,

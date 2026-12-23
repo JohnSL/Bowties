@@ -64,6 +64,7 @@ export function fakeView(overrides: Partial<BlockSignalsEditorView> = {}): Block
     wiringComplete: false,
     outOfScopeSettings: [],
     issues: [],
+    checkEdits: [],
     finishError: null,
     canFinish: false,
     wiringAttentionFor: () => [],

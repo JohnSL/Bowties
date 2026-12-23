@@ -555,3 +555,30 @@ layout-membership participant that projects into `nodeRoster`.
 
 Invariant: adding an edit-bearing store requires a `layoutEditParticipants` entry
 (or a reasoned exemption) in the same slice as its `dirtyBreakdown` bucket.
+
+## 2026-12-13 extension: read results are not user edits (Spec 022 S2)
+
+The rule above covers **user edits**. A journaled write may happen outside
+Save when it records only what the bus reported, never persists draft state,
+and never changes the dirty state. Two writes qualify:
+
+- **Sync Apply baselines** (`sync_panel.rs`): after a confirmed bus write, the
+  node file's baseline and `capturedAt` record what the node now holds. This
+  was an unrecorded exception until now.
+- **Re-read with no changes** (`app/src-tauri/src/reread/mod.rs`): when a
+  re-read finds the node identical to its saved snapshot, only that node's
+  `capturedAt` is rewritten, through
+  `bowties_core::layout::update_node_captured_at` (read the node file, set
+  `capturedAt`, write it through the journaled `update_node_snapshots`). The
+  write patches the file on disk, not the in-memory snapshot, so it cannot
+  persist anything except the read time even if memory and disk differ. The
+  saved layer is then updated from the persisted result, and the frontend
+  `layoutNodeSnapshotsStore` is replaced from the returned snapshot (ADR-0002).
+
+A re-read that finds changes writes nothing: its values become unsaved
+captured values, committed by Save and dropped by Discard (ADR-0015).
+
+Invariant (amends the first invariant): outside the save workflow, the only
+layout writes are journaled read-result writes that change nothing but
+bus-reported values and their read time. Audit: callers of
+`layout::update_node_snapshots` and `layout::update_node_captured_at`.

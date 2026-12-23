@@ -5,59 +5,77 @@
    * facility) is mapped here onto the shared PinGrid states; what a click does
    * is decided by the orchestrator.
    */
+  import AttentionMark from '$lib/components/Attention/AttentionMark.svelte';
   import type { PanelEditorView } from './panelEditorView';
   import type { PanelEditorActions } from '$lib/orchestration/panelEditorOrchestrator';
-  import type { PanelWiringPin } from '$lib/api/panels';
+  import { pinLegend, pinView, type PinHold, type PinViewContext } from '$lib/utils/pinView';
+  import { pinOwnedElsewhereText } from '$lib/utils/wiringIssueText';
+  import { effectiveLayoutStore } from '$lib/layout';
+  import { warnedPartIds, withoutResolvedByEdit, type PartHolds } from '$lib/utils/facilityWarningParts';
+  import { toCanonicalNodeKey } from '$lib/utils/nodeKey';
+  import FacilityPartMessages, { type PartMessage } from '$lib/components/Facilities/FacilityPartMessages.svelte';
+  import { signalLccName as boardName } from '$lib/components/SignalLcc/signalLccLabel';
   import SignalLccPicker from '$lib/components/SignalLcc/SignalLccPicker.svelte';
   import OutsideOwnerRelease from '$lib/components/SignalLcc/OutsideOwnerRelease.svelte';
-  import PinGrid, { type PinGridPinView, type PinGridState } from '$lib/components/SignalLcc/PinGrid.svelte';
+  import PinGrid, { type PinGridPinView } from '$lib/components/SignalLcc/PinGrid.svelte';
 
   let { view, actions }: { view: PanelEditorView; actions: PanelEditorActions } = $props();
 
   const selected = $derived(view.entries.find((entry) => entry.entryId === view.selectedEntryId));
   const board = $derived(view.boards.find((candidate) => candidate.nodeKey === view.boardNodeKey));
   const wiredCount = $derived(view.entries.filter((entry) => entry.lamp).length);
-  const boardName = (nodeKey: string) => view.boards.find((candidate) => candidate.nodeKey === nodeKey)?.name ?? nodeKey;
   const pinLabel = (nodeKey: string, output: number) =>
     view.boards.find((candidate) => candidate.nodeKey === nodeKey)?.pins.find((pin) => pin.output === output)?.label ?? '';
 
-  const PIN_LEGEND: Array<{ state: PinGridState; text: string }> = [
-    { state: 'free', text: 'Free' },
-    { state: 'selected', text: 'This block' },
-    { state: 'sibling', text: 'Used by another block on this panel' },
-    { state: 'outside', text: 'Used outside Bowties' },
-    { state: 'facility', text: 'Used by Bowties elsewhere' },
-  ];
+  /** The facility's warnings (one list, read through the facade), and the blocks that have any. */
+  const holds = $derived<PartHolds>(
+    new Map(view.entries.flatMap((entry) => (entry.lamp ? [[entry.entryId, entry.lamp] as const] : []))),
+  );
+  const warnings = $derived(withoutResolvedByEdit(effectiveLayoutStore.facilityWarnings(view.facilityId), holds));
+  const warnedEntryIds = $derived(new Set(warnedPartIds(warnings, view.entries.map((entry) => entry.entryId))));
+  const PIN_LEGEND = pinLegend('block', false);
 
-  /** The holder of a pin within this editor session, then the saved owner from the facts. */
-  function describe(pin: PanelWiringPin): { state: PinGridState; who: string } {
-    const holder = board ? view.entryHolding(board.nodeKey, pin.output) : undefined;
-    if (holder) {
-      return holder.entryId === selected?.entryId
-        ? { state: 'selected', who: 'This block' }
-        : { state: 'sibling', who: holder.blockName };
-    }
-    const { owner } = pin;
-    switch (owner.kind) {
-      case 'outside': return { state: 'outside', who: `Outside Bowties · “${owner.description}”` };
-      case 'facility': return { state: 'facility', who: owner.name };
-      case 'panel': return owner.facilityId === view.facilityId ? { state: 'free', who: 'Free' } : { state: 'facility', who: owner.name };
-      default: return { state: 'free', who: 'Free' };
-    }
+  /** What the edit holds on a pin: this block's own, or another block's. */
+  function heldBy(output: number): PinHold | null {
+    const holder = board ? view.entryHolding(board.nodeKey, output) : undefined;
+    if (!holder) return null;
+    return holder.entryId === selected?.entryId ? { kind: 'selected', who: 'This block' } : { kind: 'sibling', who: holder.blockName };
   }
 
+  const pinContext = $derived<PinViewContext>({
+    facilityId: view.facilityId,
+    partNoun: 'block',
+    partName: (claimant) => effectiveLayoutStore.claimantPartName(claimant),
+    held: heldBy,
+  });
+
+  /**
+   * A lamp's blocking message. A pin owned elsewhere names the other users the board reports, in the
+   * shared wording, in place of the core's generic "another facility or mast" text.
+   */
+  function issueText(issue: { code: string; entryId: string; nodeKey: string; output: number; detail: string }): string {
+    if (issue.code !== 'pinOwnedElsewhere') return issue.detail;
+    const pin = view.boards
+      .find((candidate) => toCanonicalNodeKey(candidate.nodeKey) === toCanonicalNodeKey(issue.nodeKey))
+      ?.pins.find((candidate) => candidate.output === issue.output);
+    return pinOwnedElsewhereText(pin?.label ?? `#${issue.output}`, pin?.claimants ?? [], pinContext, issue.detail);
+  }
+  /** The selected block's blocking messages: its check issues (a clash carries its pin) and the release issues. */
+  const partMessages = $derived<PartMessage[]>([
+    ...(selected ? view.issuesFor(selected.entryId) : []).map((issue): PartMessage => ({
+      severity: 'blocking',
+      text: issueText(issue),
+      clashPin: issue.code === 'pinOwnedElsewhere' ? { nodeKey: issue.nodeKey, output: issue.output } : undefined,
+    })),
+    ...view.releaseIssues.map((issue): PartMessage => ({ severity: 'blocking', text: issue.detail })),
+  ]);
   const pending = $derived(view.pendingRelease);
   const pendingPinLabel = $derived(pending ? pinLabel(pending.nodeKey, pending.output) : '');
 
-  function pinView(output: number): PinGridPinView {
+  function pinViewOf(output: number): PinGridPinView {
     const pin = board?.pins.find((candidate) => candidate.output === output);
     if (!pin) return { state: 'free', who: '', ariaLabel: `#${output}`, disabled: true };
-    const info = describe(pin);
-    return {
-      ...info,
-      ariaLabel: `${pin.label}: ${info.state === 'sibling' ? `Used by ${info.who}` : info.who}`,
-      disabled: info.state === 'facility' || info.state === 'sibling',
-    };
+    return pinView(pin, pinContext);
   }
 </script>
 
@@ -102,10 +120,17 @@
                   {entry.lamp ? `${boardName(entry.lamp.nodeKey)} · ${pinLabel(entry.lamp.nodeKey, entry.lamp.output)}` : 'No lamp yet'}{entry.litWhen ? ` · lit when ${entry.litWhen}` : ''}
                 </div>
               </div>
-              {#if entry.lamp}
-                <span class="chip wired">wired</span>
+              {#if view.issuesFor(entry.entryId).length > 0}
+                <span class="chip attn">blocked</span>
               {:else}
-                <span class="chip attn">needs a lamp</span>
+                {#if warnedEntryIds.has(entry.entryId)}
+                  <span class="chip attn">warning<AttentionMark size={12} /></span>
+                {/if}
+                {#if entry.lamp}
+                  <span class="chip wired">wired</span>
+                {:else}
+                  <span class="chip attn">needs a lamp</span>
+                {/if}
               {/if}
             </div>
           {/each}
@@ -132,10 +157,10 @@
           <div class="field-label">Pin</div>
           <PinGrid
             outputs={(board?.pins ?? []).map((pin) => ({ ordinal: pin.output, label: pin.label }))}
-            {pinView}
+            pinView={pinViewOf}
             onPinClick={(output) => board && actions.pinClick(board.nodeKey, output)}
             legend={PIN_LEGEND}
-            ariaLabel={`Pins on ${board?.name ?? 'board'}`}
+            ariaLabel={`Pins on ${board ? boardName(board.nodeKey) : 'board'}`}
           />
         </div>
         {#if pending}
@@ -147,9 +172,13 @@
             onRelease={() => void actions.confirmRelease()}
           />
         {/if}
-        {#each view.releaseIssues as issue (issue.detail)}
-          <div class="note error" role="alert">{issue.detail}</div>
-        {/each}
+        <FacilityPartMessages
+          facilityId={view.facilityId}
+          edits={view.checkEdits}
+          partId={selected.entryId}
+          {holds}
+          messages={partMessages}
+        />
         {#if view.message}
           <div class={`note ${view.message.kind}`} role="status">{view.message.text}</div>
         {/if}

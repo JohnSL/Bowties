@@ -12,7 +12,7 @@ A surface-level fix (retry loop around the directory rename, or a short sleep) w
 
 **The companion directory is mutated in place under a write-ahead journal.** The directory is never renamed during a save. Individual files are overwritten directly (no per-file temp + rename either), with crash recovery driven by a marker file and a `.restore/` mirror of pre-existing contents.
 
-The protocol is owned by `app/src-tauri/src/layout/journal.rs` and exposed only inside `layout/`:
+The protocol is owned by `bowties-core/src/layout/journal.rs` and exposed only inside `layout/`:
 
 - `pub(crate) fn execute(plan: SavePlan) -> Result<(), String>`
 - `pub(crate) fn recover_if_needed(base_file: &Path) -> Result<bool, String>`

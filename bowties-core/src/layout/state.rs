@@ -20,7 +20,9 @@ use crate::layout::facilities::FacilitiesDocument;
 use crate::layout::io::LayoutDirectoryReadData;
 use crate::layout::manifest::LayoutManifest;
 use crate::layout::node_snapshot::NodeSnapshot;
-use crate::layout::pending_changes::PendingChange;
+use crate::layout::pending_changes::{
+    DispositionStatus, PendingChange, PendingChangeDisposition, PendingChangeStatus,
+};
 use crate::layout::types::LayoutFile;
 use crate::node_key::NodeKey;
 use crate::node_tree::{ConfigNode, LeafNode, NodeConfigTree};
@@ -50,6 +52,12 @@ pub struct CapturedNode {
     pub cdi_xml: Option<String>,
     pub config_values: HashMap<String, [u8; 8]>,
     pub tree: Option<NodeConfigTree>,
+    /// RFC 3339 time the node's configuration was last read from the bus.
+    pub captured_at: Option<String>,
+    /// Unsaved classifications of the node's waiting Pending Change rows from
+    /// a re-read (Spec 022). Overlaid on the saved rows by
+    /// [`LayoutState::effective_pending_changes`]; persisted only by Save.
+    pub dispositions: Vec<PendingChangeDisposition>,
 }
 
 /// Frontend-side draft edits mirrored into the backend so backend
@@ -62,7 +70,7 @@ pub struct CapturedNode {
 /// here. The `saved` layer is never mutated by the drafts path.
 ///
 /// Only the documents that today have consumers of the merged view
-/// are materialised (`facilities`, `channels`). Bowtie metadata drafts
+/// are materialised (`facilities`, `channels`, node mode selections). Bowtie metadata drafts
 /// stay frontend-only until a read path needs them here.
 #[derive(Debug, Clone, Default)]
 pub struct DraftLayer {
@@ -72,6 +80,11 @@ pub struct DraftLayer {
     /// addressed by node + space + address. Laid over the stored trees by
     /// [`LayoutState::effective_config_tree`]; never written into them.
     pub pending_config: Vec<DraftEdit>,
+    /// Node Configuration Mode selections with the unsaved
+    /// `SetNodeModeSelection` / `ClearNodeModeSelection` deltas applied.
+    /// `None` until the first delta sync; read through
+    /// [`LayoutState::effective_node_mode_selections`].
+    pub pending_node_mode_selections: Option<BTreeMap<String, BTreeMap<String, String>>>,
 }
 
 /// Error surface of [`LayoutState::sync_drafts`]. Wraps the two
@@ -108,7 +121,15 @@ pub struct LayoutState {
     captured: HashMap<NodeKey, CapturedNode>,
     drafts: DraftLayer,
     discovered_roles: BTreeMap<String, crate::layout::types::RoleClassification>,
+    /// Monotonic change counter. Every `&mut self` mutator bumps it through
+    /// [`Self::touch`]; see [`Self::revision`].
+    revision: u64,
+    /// Process-unique id of this in-memory layout, so replacing one layout
+    /// with another is distinguishable even when both are at the same revision.
+    instance_id: u64,
 }
+
+static NEXT_INSTANCE_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 impl LayoutState {
     /// Build a `LayoutState` from data already loaded by
@@ -167,16 +188,36 @@ impl LayoutState {
             captured: HashMap::new(),
             drafts: DraftLayer::default(),
             discovered_roles: BTreeMap::new(),
+            revision: 0,
+            instance_id: NEXT_INSTANCE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         }
     }
 
     // ── Queries (read paths) ───────────────────────────────────────────────
+
+    /// Monotonic counter that increases on every mutation of this state. The
+    /// app layer compares it before and after a write to announce changes.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Process-unique id of this in-memory layout (see `instance_id` field).
+    pub fn instance_id(&self) -> u64 {
+        self.instance_id
+    }
+
+    /// Record that observable state may have changed. Every `&mut self`
+    /// mutator calls this (a source-scan test enforces it).
+    fn touch(&mut self) {
+        self.revision += 1;
+    }
 
     pub fn panel_migration(&self) -> Option<&super::panel_migration::PanelMigration> {
         self.panel_migration.as_ref()
     }
 
     pub fn acknowledge_panel_migration(&mut self) {
+        self.touch();
         self.panel_migration = None;
     }
 
@@ -228,6 +269,18 @@ impl LayoutState {
 
     pub fn pending_changes(&self) -> &[PendingChange] {
         &self.pending_changes
+    }
+
+    /// Effective (drafts-over-saved) Configuration Mode selections for one
+    /// node: slot id to selected daughterboard id. Empty when the node has
+    /// none. See [`Self::effective_facilities`] for the precedence rationale.
+    pub fn effective_node_mode_selections(&self, key: &NodeKey) -> BTreeMap<String, String> {
+        let all = self
+            .drafts
+            .pending_node_mode_selections
+            .as_ref()
+            .unwrap_or(&self.bowties.node_mode_selections);
+        all.get(&key.to_string()).cloned().unwrap_or_default()
     }
 
     /// Iterator over the keys of every node persisted in the open layout
@@ -286,24 +339,219 @@ impl LayoutState {
             .and_then(|saved| saved.tree.as_ref())
     }
 
-    /// Mutable access to the config tree for `key`, preferring
-    /// captured-fresh over saved — same precedence as [`Self::config_tree`].
-    pub fn config_tree_mut(&mut self, key: &NodeKey) -> Option<&mut NodeConfigTree> {
-        if let Some(captured) = self.captured.get_mut(key) {
-            if captured.tree.is_some() {
-                return captured.tree.as_mut();
-            }
-        }
-        self.saved
-            .get_mut(key)
-            .and_then(|saved| saved.tree.as_mut())
+    /// Install a freshly read tree into the captured layer only, replacing any
+    /// captured tree, and record `read_at`. The saved tree is never touched;
+    /// whether the read differs from it is answered by
+    /// [`Self::has_unsaved_capture`]. Callers install only complete reads.
+    pub fn install_read_tree(&mut self, key: &NodeKey, tree: NodeConfigTree, read_at: &str) {
+        self.touch();
+        let captured = self.captured.entry(*key).or_default();
+        captured.tree = Some(tree);
+        captured.captured_at = Some(read_at.to_string());
+        captured.dispositions.clear();
     }
 
-    /// Store a config tree in the captured layer for `key`.
+    /// Install a re-read: [`Self::install_read_tree`] plus the Pending Change
+    /// `dispositions` the read produced (ADR-0015 captured layer). Saved rows
+    /// are untouched until Save calls [`Self::commit_dispositions`].
+    pub fn install_reread(
+        &mut self,
+        key: &NodeKey,
+        tree: NodeConfigTree,
+        read_at: &str,
+        dispositions: Vec<PendingChangeDisposition>,
+    ) {
+        self.touch();
+        self.install_read_tree(key, tree, read_at);
+        if let Some(captured) = self.captured.get_mut(key) {
+            captured.dispositions = dispositions;
+        }
+    }
+
+    /// Saved Pending Change rows with captured dispositions overlaid: a
+    /// Conflict row takes status Conflict and the reason as its error, an
+    /// AlreadyApplied row takes status AlreadyApplied. Saved rows are not
+    /// mutated.
+    pub fn effective_pending_changes(&self) -> Vec<PendingChange> {
+        let mut rows = self.pending_changes.clone();
+        for captured in self.captured.values() {
+            for d in &captured.dispositions {
+                if let Some(row) = rows.iter_mut().find(|r| r.change_id == d.change_id) {
+                    match d.status {
+                        DispositionStatus::Conflict => {
+                            row.status = PendingChangeStatus::Conflict;
+                            row.error = d.reason.clone();
+                        }
+                        DispositionStatus::AlreadyApplied => {
+                            row.status = PendingChangeStatus::AlreadyApplied;
+                        }
+                    }
+                }
+            }
+        }
+        rows
+    }
+
+    /// The rows Save persists: effective rows minus AlreadyApplied ones.
+    pub fn pending_changes_to_save(&self) -> Vec<PendingChange> {
+        self.effective_pending_changes()
+            .into_iter()
+            .filter(|r| r.status != PendingChangeStatus::AlreadyApplied)
+            .collect()
+    }
+
+    /// Fold captured dispositions into the saved rows after Save: the saved
+    /// rows become [`Self::pending_changes_to_save`] and every disposition is
+    /// cleared. Call alongside [`Self::commit_saved_nodes`].
+    pub fn commit_dispositions(&mut self) {
+        self.touch();
+        self.pending_changes = self.pending_changes_to_save();
+        for captured in self.captured.values_mut() {
+            captured.dispositions.clear();
+        }
+    }
+
+    /// Record a newer read time on an existing captured tree, so a later save
+    /// does not regress the saved time. Creates nothing: a node with no
+    /// captured tree is left as it is.
+    pub fn set_captured_read_time(&mut self, key: &NodeKey, read_at: &str) {
+        self.touch();
+        if let Some(captured) = self.captured.get_mut(key) {
+            if captured.tree.is_some() {
+                captured.captured_at = Some(read_at.to_string());
+            }
+        }
+    }
+
+    /// True when the node has captured dispositions, or has a saved tree and a
+    /// captured tree whose leaf values differ from it, matched by space and
+    /// address. Annotations and
+    /// other metadata are ignored. A node with no saved tree has nothing to
+    /// differ from, so a first read is never an unsaved change.
+    pub fn has_unsaved_capture(&self, key: &NodeKey) -> bool {
+        if self.captured.get(key).is_some_and(|c| !c.dispositions.is_empty()) {
+            return true;
+        }
+        let saved = self.saved.get(key).and_then(|s| s.tree.as_ref());
+        let captured = self.captured.get(key).and_then(|c| c.tree.as_ref());
+        match (saved, captured) {
+            (Some(saved), Some(captured)) => leaf_values(saved) != leaf_values(captured),
+            _ => false,
+        }
+    }
+
+    /// Reflect a write the node confirmed. Updates the saved tree leaf, the
+    /// captured tree leaf when one is present, and, when `baseline` is given as
+    /// `(offset_hex, value_str)`, the saved snapshot baseline. Because every
+    /// layer moves together, a confirmed write never creates an unsaved capture.
+    pub fn apply_confirmed_write(
+        &mut self,
+        key: &NodeKey,
+        space: u8,
+        address: u32,
+        value: crate::node_tree::ConfigValue,
+        baseline: Option<(&str, &str)>,
+    ) {
+        self.touch();
+        self.annotate_trees(key, |tree| {
+            crate::node_tree::update_leaf_value(tree, space, address, value.clone());
+        });
+        if let Some((offset_hex, value_str)) = baseline {
+            self.update_snapshot_config(key, space, offset_hex, value_str);
+        }
+    }
+
+    /// Revert a leaf the node refused to write and mark it read-only, in every
+    /// tree layer present.
+    pub fn mark_leaf_read_only(&mut self, key: &NodeKey, space: u8, address: u32) {
+        self.touch();
+        self.annotate_trees(key, |tree| {
+            crate::node_tree::revert_and_mark_leaf_read_only(tree, space, address);
+        });
+    }
+
+    /// Run `f` on every tree layer present for `key` (saved, then captured).
+    pub fn annotate_trees(&mut self, key: &NodeKey, mut f: impl FnMut(&mut NodeConfigTree)) {
+        self.touch();
+        if let Some(tree) = self.saved.get_mut(key).and_then(|s| s.tree.as_mut()) {
+            f(tree);
+        }
+        if let Some(tree) = self.captured.get_mut(key).and_then(|c| c.tree.as_mut()) {
+            f(tree);
+        }
+    }
+
+    /// Drop captured trees (and their read times) that differ from the saved
+    /// values, so those nodes fall back to what is saved. Nodes with no saved
+    /// entry and captures equal to the saved values are untouched.
+    pub fn discard_unsaved_captures(&mut self) -> Vec<NodeKey> {
+        self.touch();
+        let unsaved: Vec<NodeKey> = self
+            .captured
+            .keys()
+            .filter(|k| self.has_unsaved_capture(k))
+            .copied()
+            .collect();
+        for key in &unsaved {
+            if let Some(captured) = self.captured.get_mut(key) {
+                captured.tree = None;
+                captured.captured_at = None;
+                captured.dispositions.clear();
+            }
+        }
+        unsaved
+    }
+
+    /// Set the saved snapshot's `captured_at` for `key`, leaving trees, the
+    /// captured layer and the snapshot's config untouched. Mirrors the
+    /// single-node stamp written to disk by `update_node_captured_at`.
+    pub fn set_saved_captured_at(&mut self, key: &NodeKey, captured_at: &str) {
+        self.touch();
+        if let Some(saved) = self.saved.get_mut(key) {
+            saved.snapshot.captured_at = captured_at.to_string();
+        }
+    }
+
+    /// Fold what Save wrote into the saved layer: each written snapshot
+    /// replaces the saved one, the captured tree (when present) becomes the
+    /// saved tree, a missing saved entry is created, and the committed
+    /// captured tree and read time are cleared.
+    pub fn commit_saved_nodes(&mut self, snapshots: &[NodeSnapshot]) {
+        self.touch();
+        for snapshot in snapshots {
+            let Ok(key) = NodeKey::parse(&snapshot.node_key) else { continue };
+            let captured = self.captured.get_mut(&key);
+            let (tree, cdi_xml) = match captured {
+                Some(c) => {
+                    c.captured_at = None;
+                    (c.tree.take(), c.cdi_xml.clone())
+                }
+                None => (None, None),
+            };
+            match self.saved.get_mut(&key) {
+                Some(saved) => {
+                    saved.snapshot = snapshot.clone();
+                    if tree.is_some() {
+                        saved.tree = tree;
+                    }
+                }
+                None => {
+                    self.saved.insert(
+                        key,
+                        SavedNode { snapshot: snapshot.clone(), cdi_xml, tree },
+                    );
+                }
+            }
+        }
+    }
+
+    /// Store a config tree in the captured layer for `key`, replacing any
+    /// captured tree. Use [`Self::install_read_tree`] to install a bus read.
     ///
     /// Subsequent [`Self::config_tree`] calls return the stored tree
     /// (captured-over-saved precedence).
     pub fn set_config_tree(&mut self, key: NodeKey, tree: NodeConfigTree) {
+        self.touch();
         self.captured.entry(key).or_default().tree = Some(tree);
     }
 
@@ -319,6 +567,7 @@ impl LayoutState {
         offset_hex: &str,
         value_str: &str,
     ) {
+        self.touch();
         if let Some(saved) = self.saved.get_mut(key) {
             crate::layout::node_snapshot::update_snapshot_baseline(
                 &mut saved.snapshot.config,
@@ -331,20 +580,21 @@ impl LayoutState {
 
     /// Snapshot to be written by the next save for `key`.
     ///
-    /// Slice 1 returns the saved-layer snapshot verbatim — this is enough
-    /// to round-trip "open → save with no edits" without losing nodes.
-    /// Slice 2 will merge in captured + draft data here so that fresh
-    /// CDI reads and frontend edits land on disk.
+    /// Returns the saved-layer snapshot verbatim, enough to round-trip
+    /// "open → save with no edits" without losing nodes. Fresh reads are folded
+    /// in by the save flow, which builds new snapshots from the captured layer
+    /// and then calls [`Self::commit_saved_nodes`].
     pub fn snapshot_for_save(&self, key: &NodeKey) -> Option<NodeSnapshot> {
         self.saved.get(key).map(|saved| saved.snapshot.clone())
     }
 
-    // ── Mutations (slice-2 fill-in points) ─────────────────────────────────
+    // ── Mutations ──────────────────────────────────────────────────────────────────────────────────────
 
     /// Record freshly-captured live data for a node. Subsequent calls
     /// merge field-by-field so a SNIP-only call followed by a CDI-only
     /// call leaves both fields populated.
     pub fn record_captured(&mut self, key: NodeKey, captured: CapturedNode) {
+        self.touch();
         let entry = self.captured.entry(key).or_default();
         if let Some(v) = captured.snip {
             entry.snip = Some(v);
@@ -380,20 +630,25 @@ impl LayoutState {
         &mut self,
         deltas: &[crate::layout::types::LayoutEditDelta],
     ) -> Result<(), DraftSyncError> {
+        self.touch();
         let mut facilities = self.facilities.clone();
         let mut channels = self.channels.clone();
         crate::layout::facilities::apply_facility_deltas(&mut facilities, deltas)
             .map_err(DraftSyncError::Facility)?;
         crate::layout::channels::apply_channel_deltas(&mut channels, deltas)
             .map_err(DraftSyncError::Channel)?;
+        let mut layout_file = self.bowties.clone();
+        crate::layout::types::apply_layout_deltas(&mut layout_file, deltas.to_vec());
         self.drafts.pending_facilities = Some(facilities);
         self.drafts.pending_channels = Some(channels);
+        self.drafts.pending_node_mode_selections = Some(layout_file.node_mode_selections);
         Ok(())
     }
 
     /// Replace the pending configuration drafts. Callers send the complete
     /// current set on every sync, so repeating a call is idempotent.
     pub fn sync_config_drafts(&mut self, drafts: Vec<DraftEdit>) {
+        self.touch();
         self.drafts.pending_config = drafts;
     }
 
@@ -443,6 +698,7 @@ impl LayoutState {
     /// Drop the drafts layer. Called after save (drafts have been folded
     /// into the saved layer + written to disk) and on frontend Discard.
     pub fn clear_drafts(&mut self) {
+        self.touch();
         self.drafts = DraftLayer::default();
     }
 
@@ -464,18 +720,22 @@ impl LayoutState {
     /// applying layout deltas. Slice 2 will replace this with a higher-
     /// level `apply_layout_deltas` method that owns the merge.
     pub fn bowties_mut(&mut self) -> &mut LayoutFile {
+        self.touch();
         &mut self.bowties
     }
 
     pub fn facilities_mut(&mut self) -> &mut FacilitiesDocument {
+        self.touch();
         &mut self.facilities
     }
 
     pub fn channels_mut(&mut self) -> &mut ChannelsDocument {
+        self.touch();
         &mut self.channels
     }
 
     pub fn set_pending_changes(&mut self, changes: Vec<PendingChange>) {
+        self.touch();
         self.pending_changes = changes;
     }
 
@@ -483,6 +743,7 @@ impl LayoutState {
     /// to Pending with the new planned value (keeping its id). Returns the
     /// id of the row that now holds the change.
     pub fn upsert_pending_change(&mut self, change: PendingChange) -> String {
+        self.touch();
         if let Some(existing) = self
             .pending_changes
             .iter_mut()
@@ -503,6 +764,7 @@ impl LayoutState {
 
     /// Remove the rows whose ids are in `ids`; returns how many were removed.
     pub fn remove_pending_changes(&mut self, ids: &std::collections::HashSet<String>) -> usize {
+        self.touch();
         crate::sync::changes::remove_changes_by_id(&mut self.pending_changes, ids)
     }
 
@@ -514,6 +776,7 @@ impl LayoutState {
         updated: Vec<PendingChange>,
         cleared: &std::collections::HashSet<String>,
     ) -> usize {
+        self.touch();
         for next in updated {
             if let Some(row) = self.pending_changes.iter_mut().find(|r| r.change_id == next.change_id) {
                 *row = next;
@@ -530,6 +793,7 @@ impl LayoutState {
         &mut self,
         roles: BTreeMap<String, crate::layout::types::RoleClassification>,
     ) {
+        self.touch();
         for (key, rc) in roles {
             self.discovered_roles.insert(key, rc);
         }
@@ -542,8 +806,32 @@ impl LayoutState {
 
     /// Clear accumulated discovered roles (called after save).
     pub fn clear_discovered_roles(&mut self) {
+        self.touch();
         self.discovered_roles.clear();
     }
+}
+
+fn leaf_values(tree: &NodeConfigTree) -> HashMap<(u8, u32), &crate::node_tree::ConfigValue> {
+    fn walk<'a>(
+        nodes: &'a [ConfigNode],
+        out: &mut HashMap<(u8, u32), &'a crate::node_tree::ConfigValue>,
+    ) {
+        for node in nodes {
+            match node {
+                ConfigNode::Leaf(l) => {
+                    if let Some(v) = &l.value {
+                        out.insert((l.space, l.address), v);
+                    }
+                }
+                ConfigNode::Group(g) => walk(&g.children, out),
+            }
+        }
+    }
+    let mut out = HashMap::new();
+    for segment in &tree.segments {
+        walk(&segment.children, &mut out);
+    }
+    out
 }
 
 fn find_leaf_at(tree: &NodeConfigTree, space: u8, address: u32) -> Option<&LeafNode> {
@@ -936,6 +1224,36 @@ mod tests {
     }
 
     #[test]
+    fn effective_node_mode_selections_apply_unsaved_set_and_clear_deltas_over_saved() {
+        use crate::layout::types::LayoutEditDelta as D;
+        let key = NodeKey::parse("0201570002D9").unwrap();
+        let mut state = empty_state();
+        state.bowties_mut().node_mode_selections.insert(
+            "0201570002D9".to_string(),
+            BTreeMap::from([("a".to_string(), "bod4".to_string()), ("b".to_string(), "x".to_string())]),
+        );
+        assert_eq!(state.effective_node_mode_selections(&key).get("a").map(String::as_str), Some("bod4"));
+
+        state
+            .sync_drafts(&[
+                D::SetNodeModeSelection {
+                    node_key: "0201570002D9".to_string(),
+                    mode_id: "a".to_string(),
+                    variant_id: "bod8".to_string(),
+                },
+                D::ClearNodeModeSelection { node_key: "0201570002D9".to_string(), mode_id: "b".to_string() },
+            ])
+            .unwrap();
+        let effective = state.effective_node_mode_selections(&key);
+        assert_eq!(effective, BTreeMap::from([("a".to_string(), "bod8".to_string())]));
+        // The saved layer is untouched.
+        assert_eq!(state.bowties().node_mode_selections["0201570002D9"].len(), 2);
+
+        state.clear_drafts();
+        assert_eq!(state.effective_node_mode_selections(&key).len(), 2);
+    }
+
+    #[test]
     fn clear_drafts_drops_pending_view_back_to_saved() {
         let mut state = empty_state();
         state
@@ -962,66 +1280,6 @@ mod tests {
             profile_applied: false,
             segments: Vec::new(),
         }
-    }
-
-    #[test]
-    fn config_tree_mut_returns_captured_tree_for_mutation() {
-        let key = NodeKey::parse("0201570002D9").unwrap();
-        let mut state = LayoutState::from_loaded(
-            PathBuf::from("/tmp"),
-            loaded_with(vec![live_snapshot("0201570002D9")]),
-            HashMap::new(),
-            HashMap::new(),
-        );
-
-        // Record a captured tree with no segments.
-        state.record_captured(
-            key,
-            CapturedNode {
-                tree: Some(minimal_tree("02.01.57.00.02.D9")),
-                ..Default::default()
-            },
-        );
-        assert!(state.config_tree(&key).unwrap().segments.is_empty());
-
-        // Mutate through config_tree_mut: mark profile_applied = true.
-        let tree_mut = state.config_tree_mut(&key).expect("captured tree exists");
-        tree_mut.profile_applied = true;
-
-        // Assert mutation is visible through the read accessor.
-        assert!(state.config_tree(&key).unwrap().profile_applied);
-    }
-
-    #[test]
-    fn config_tree_mut_falls_back_to_saved_tree() {
-        let key = NodeKey::parse("0201570002D9").unwrap();
-        let trees = HashMap::from([(key, minimal_tree("02.01.57.00.02.D9"))]);
-        let mut state = LayoutState::from_loaded(
-            PathBuf::from("/tmp"),
-            loaded_with(vec![live_snapshot("0201570002D9")]),
-            HashMap::new(),
-            trees,
-        );
-
-        // No captured tree — config_tree_mut should return saved tree.
-        let tree_mut = state.config_tree_mut(&key);
-        assert!(tree_mut.is_some());
-
-        // Mutate and verify.
-        tree_mut.unwrap().profile_applied = true;
-        assert!(state.config_tree(&key).unwrap().profile_applied);
-    }
-
-    #[test]
-    fn config_tree_mut_returns_none_when_no_tree_anywhere() {
-        let key = NodeKey::parse("0201570002D9").unwrap();
-        let mut state = LayoutState::from_loaded(
-            PathBuf::from("/tmp"),
-            loaded_with(vec![live_snapshot("0201570002D9")]),
-            HashMap::new(),
-            HashMap::new(),
-        );
-        assert!(state.config_tree_mut(&key).is_none());
     }
 
     #[test]
@@ -1174,6 +1432,85 @@ mod tests {
         assert_eq!(effective_int(&state, CFG_NODE), Some(1));
     }
 
+    // ── Captured dispositions (Spec 022 S4) ───────────────────────────────
+
+    fn disposition_state() -> (LayoutState, NodeKey) {
+        use crate::layout::pending_changes::{DispositionStatus, PendingChangeDisposition, PendingChangeStatus};
+        let key = NodeKey::parse(CFG_NODE).unwrap();
+        let mut state = cfg_state(1);
+        let a = offline_cfg(CFG_NODE, "5", PendingChangeStatus::Pending);
+        let b = offline_cfg(CFG_NODE, "6", PendingChangeStatus::Pending);
+        let untouched = offline_cfg("020157100997", "7", PendingChangeStatus::Pending);
+        state.set_pending_changes(vec![a.clone(), b.clone(), untouched]);
+        state.install_reread(
+            &key,
+            int_leaf_tree(1),
+            "2026-12-16T00:00:00Z",
+            vec![
+                PendingChangeDisposition {
+                    change_id: a.change_id,
+                    status: DispositionStatus::AlreadyApplied,
+                    reason: None,
+                },
+                PendingChangeDisposition {
+                    change_id: b.change_id,
+                    status: DispositionStatus::Conflict,
+                    reason: Some("changed on the node to 9".to_string()),
+                },
+            ],
+        );
+        (state, key)
+    }
+
+    #[test]
+    fn dispositions_overlay_effective_rows_and_count_as_unsaved_capture() {
+        use crate::layout::pending_changes::PendingChangeStatus;
+        let (state, key) = disposition_state();
+        // Tree values equal the saved tree, yet the capture is unsaved.
+        assert!(state.has_unsaved_capture(&key));
+        let rows = state.effective_pending_changes();
+        assert_eq!(rows[0].status, PendingChangeStatus::AlreadyApplied);
+        assert_eq!(rows[1].status, PendingChangeStatus::Conflict);
+        assert_eq!(rows[1].error.as_deref(), Some("changed on the node to 9"));
+        assert_eq!(rows[2].status, PendingChangeStatus::Pending);
+        // Saved rows are untouched.
+        assert!(state.pending_changes().iter().all(|r| r.status == PendingChangeStatus::Pending));
+        // Save persists everything except AlreadyApplied rows.
+        let to_save = state.pending_changes_to_save();
+        assert_eq!(to_save.len(), 2);
+        assert!(to_save.iter().all(|r| r.status != PendingChangeStatus::AlreadyApplied));
+    }
+
+    #[test]
+    fn confirmed_write_keeps_dispositions() {
+        let (mut state, key) = disposition_state();
+        state.apply_confirmed_write(&key, CFG_SPACE, CFG_ADDR, ConfigValue::Int { value: 3 }, None);
+        assert_eq!(state.captured_node(&key).unwrap().dispositions.len(), 2);
+    }
+
+    #[test]
+    fn discard_drops_dispositions_so_effective_rows_equal_saved_rows() {
+        let (mut state, key) = disposition_state();
+        state.discard_unsaved_captures();
+        assert!(!state.has_unsaved_capture(&key));
+        let saved: Vec<_> = state.pending_changes().iter().map(|r| (r.change_id.clone(), r.status.clone(), r.error.clone())).collect();
+        let effective: Vec<_> = state.effective_pending_changes().iter().map(|r| (r.change_id.clone(), r.status.clone(), r.error.clone())).collect();
+        assert_eq!(saved, effective);
+    }
+
+    #[test]
+    fn commit_dispositions_folds_into_saved_rows_and_clears_them() {
+        use crate::layout::pending_changes::PendingChangeStatus;
+        let (mut state, key) = disposition_state();
+        state.commit_dispositions();
+        assert!(state.captured_node(&key).unwrap().dispositions.is_empty());
+        let rows = state.pending_changes();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].status, PendingChangeStatus::Conflict);
+        assert_eq!(rows[0].error.as_deref(), Some("changed on the node to 9"));
+        assert_eq!(state.effective_pending_changes().len(), 2);
+    }
+
     #[test]
     fn upsert_pending_change_resets_same_target_row_to_pending_and_keeps_its_id() {
         use crate::layout::pending_changes::PendingChangeStatus;
@@ -1278,6 +1615,250 @@ mod tests {
         assert_eq!(effective_int(&state, CFG_NODE), Some(1));
     }
 
+    // ── Captured layer contract (Spec 022 S3) ──────────────────────────────
+
+    fn cfg_key() -> NodeKey {
+        NodeKey::parse(CFG_NODE).unwrap()
+    }
+
+    fn read_values(value: u8) -> HashMap<(u8, u32), Vec<u8>> {
+        HashMap::from([((CFG_SPACE, CFG_ADDR), vec![value])])
+    }
+
+    fn read_tree(value: u8) -> NodeConfigTree {
+        let mut tree = int_leaf_tree(0);
+        crate::node_tree::merge_config_values_by_space(&mut tree, &read_values(value));
+        tree
+    }
+
+    fn tree_int(tree: &NodeConfigTree) -> Option<i64> {
+        match &tree.segments[0].children[0] {
+            crate::node_tree::ConfigNode::Leaf(l) => match l.value.as_ref() {
+                Some(ConfigValue::Int { value }) => Some(*value),
+                _ => None,
+            },
+            _ => unreachable!(),
+        }
+    }
+
+    fn saved_int(state: &LayoutState) -> Option<i64> {
+        tree_int(state.saved_node(&cfg_key()).unwrap().tree.as_ref().unwrap())
+    }
+
+    fn captured_int(state: &LayoutState) -> Option<i64> {
+        tree_int(state.captured_node(&cfg_key()).unwrap().tree.as_ref().unwrap())
+    }
+
+    #[test]
+    fn first_read_into_node_without_saved_entry_is_captured_but_not_unsaved() {
+        let mut state = empty_state();
+        state.install_read_tree(&cfg_key(), read_tree(7), "2026-12-13T10:00:00Z");
+
+        assert!(!state.has_unsaved_capture(&cfg_key()));
+        assert_eq!(captured_int(&state), Some(7));
+        assert_eq!(
+            state.captured_node(&cfg_key()).unwrap().captured_at.as_deref(),
+            Some("2026-12-13T10:00:00Z")
+        );
+    }
+
+    #[test]
+    fn read_of_identical_values_into_saved_node_is_not_unsaved_and_leaves_saved_tree_alone() {
+        let mut state = cfg_state(1);
+        state.install_read_tree(&cfg_key(), read_tree(1), "2026-12-13T10:00:00Z");
+
+        assert!(!state.has_unsaved_capture(&cfg_key()));
+        assert_eq!(saved_int(&state), Some(1));
+        assert_eq!(captured_int(&state), Some(1));
+        assert!(state.captured_node(&cfg_key()).unwrap().captured_at.is_some());
+    }
+
+    #[test]
+    fn read_of_differing_value_into_saved_node_is_unsaved_and_saved_tree_keeps_old_value() {
+        let mut state = cfg_state(1);
+        state.install_read_tree(&cfg_key(), read_tree(9), "2026-12-13T10:00:00Z");
+
+        assert!(state.has_unsaved_capture(&cfg_key()));
+        assert_eq!(saved_int(&state), Some(1));
+        assert_eq!(captured_int(&state), Some(9));
+        assert_eq!(tree_int(state.config_tree(&cfg_key()).unwrap()), Some(9));
+    }
+
+    fn cfg_state_with_baseline(committed: i64) -> LayoutState {
+        use crate::layout::node_snapshot::{SnapshotLeafValue, SnapshotValueNode};
+        let mut snapshot = live_snapshot(CFG_NODE);
+        snapshot.config.insert(
+            "mast".to_string(),
+            SnapshotValueNode::Leaf(SnapshotLeafValue {
+                value: committed.to_string(),
+                space: Some(CFG_SPACE),
+                offset: Some("0x00000064".to_string()),
+            }),
+        );
+        LayoutState::from_loaded(
+            PathBuf::from("/tmp"),
+            loaded_with(vec![snapshot]),
+            HashMap::new(),
+            HashMap::from([(cfg_key(), int_leaf_tree(committed))]),
+        )
+    }
+
+    fn two_leaf_tree(first: i64, second: i64) -> NodeConfigTree {
+        let mut tree = int_leaf_tree(first);
+        let mut extra = match &tree.segments[0].children[0] {
+            crate::node_tree::ConfigNode::Leaf(l) => l.clone(),
+            _ => unreachable!(),
+        };
+        extra.address = CFG_ADDR + 1;
+        extra.value = Some(ConfigValue::Int { value: second });
+        tree.segments[0].children.push(crate::node_tree::ConfigNode::Leaf(extra));
+        tree
+    }
+
+    fn baseline_value(state: &LayoutState) -> String {
+        match &state.saved_node(&cfg_key()).unwrap().snapshot.config["mast"] {
+            crate::layout::node_snapshot::SnapshotValueNode::Leaf(l) => l.value.clone(),
+            _ => unreachable!(),
+        }
+    }
+
+    #[test]
+    fn confirmed_write_updates_saved_tree_baseline_and_captured_tree_without_creating_an_unsaved_capture() {
+        let int = |value| ConfigValue::Int { value };
+
+        // No captured tree: saved tree and baseline move, nothing becomes unsaved.
+        let mut state = cfg_state_with_baseline(1);
+        state.apply_confirmed_write(&cfg_key(), CFG_SPACE, CFG_ADDR, int(5), Some(("0x00000064", "5")));
+        assert_eq!(saved_int(&state), Some(5));
+        assert_eq!(baseline_value(&state), "5");
+        assert!(state.captured_node(&cfg_key()).is_none());
+        assert!(!state.has_unsaved_capture(&cfg_key()));
+
+        // Captured tree present and equal: all three layers move together.
+        let mut state = cfg_state_with_baseline(1);
+        state.install_read_tree(&cfg_key(), read_tree(1), "2026-12-13T10:00:00Z");
+        state.apply_confirmed_write(&cfg_key(), CFG_SPACE, CFG_ADDR, int(5), Some(("0x00000064", "5")));
+        assert_eq!(saved_int(&state), Some(5));
+        assert_eq!(captured_int(&state), Some(5));
+        assert_eq!(baseline_value(&state), "5");
+        assert!(!state.has_unsaved_capture(&cfg_key()));
+
+        // Captured already differed on another leaf: the write does not change the predicate.
+        let mut state = cfg_state_with_baseline(1);
+        state.saved.get_mut(&cfg_key()).unwrap().tree = Some(two_leaf_tree(1, 2));
+        state.set_config_tree(cfg_key(), two_leaf_tree(1, 3));
+        assert!(state.has_unsaved_capture(&cfg_key()));
+        state.apply_confirmed_write(&cfg_key(), CFG_SPACE, CFG_ADDR, int(5), None);
+        assert!(state.has_unsaved_capture(&cfg_key()));
+        assert_eq!(saved_int(&state), Some(5));
+        assert_eq!(captured_int(&state), Some(5));
+    }
+
+    #[test]
+    fn annotation_and_read_only_mark_reach_every_tree_layer_present() {
+        let mut state = cfg_state(1);
+        state.install_read_tree(&cfg_key(), read_tree(9), "2026-12-13T10:00:00Z");
+
+        state.annotate_trees(&cfg_key(), |tree| tree.profile_applied = true);
+        assert!(state.saved_node(&cfg_key()).unwrap().tree.as_ref().unwrap().profile_applied);
+        assert!(state.captured_node(&cfg_key()).unwrap().tree.as_ref().unwrap().profile_applied);
+
+        state.mark_leaf_read_only(&cfg_key(), CFG_SPACE, CFG_ADDR);
+        let read_only = |tree: &NodeConfigTree| match &tree.segments[0].children[0] {
+            crate::node_tree::ConfigNode::Leaf(l) => l.read_only,
+            _ => unreachable!(),
+        };
+        assert!(read_only(state.saved_node(&cfg_key()).unwrap().tree.as_ref().unwrap()));
+        assert!(read_only(state.captured_node(&cfg_key()).unwrap().tree.as_ref().unwrap()));
+    }
+
+    #[test]
+    fn discard_drops_only_unsaved_captures_and_falls_back_to_saved_values() {
+        let other = "020157100997";
+        let other_key = NodeKey::parse(other).unwrap();
+        let mut state = LayoutState::from_loaded(
+            PathBuf::from("/tmp"),
+            loaded_with(vec![live_snapshot(CFG_NODE), live_snapshot(other)]),
+            HashMap::new(),
+            HashMap::from([(cfg_key(), int_leaf_tree(1)), (other_key, int_leaf_tree(1))]),
+        );
+        let new_key = NodeKey::parse("06010000E427").unwrap();
+        state.install_read_tree(&cfg_key(), read_tree(9), "2026-12-13T10:00:00Z");
+        state.install_read_tree(&other_key, read_tree(1), "2026-12-13T10:00:00Z");
+        state.install_read_tree(&new_key, read_tree(4), "2026-12-13T10:00:00Z");
+        state.record_captured(
+            cfg_key(),
+            CapturedNode { cdi_xml: Some("<cdi/>".to_string()), ..Default::default() },
+        );
+
+        state.discard_unsaved_captures();
+
+        let dropped = state.captured_node(&cfg_key()).unwrap();
+        assert!(dropped.tree.is_none() && dropped.captured_at.is_none());
+        assert_eq!(dropped.cdi_xml.as_deref(), Some("<cdi/>"));
+        assert_eq!(tree_int(state.config_tree(&cfg_key()).unwrap()), Some(1));
+        // Equal-valued capture and node with no saved entry are untouched.
+        assert!(state.captured_node(&other_key).unwrap().tree.is_some());
+        assert!(state.captured_node(&new_key).unwrap().captured_at.is_some());
+    }
+
+    #[test]
+    fn set_saved_captured_at_changes_only_the_saved_stamp() {
+        let mut state = cfg_state(1);
+        state.install_read_tree(&cfg_key(), read_tree(1), "2026-12-13T10:00:00Z");
+
+        state.set_saved_captured_at(&cfg_key(), "2026-12-13T11:00:00Z");
+
+        let saved = state.saved_node(&cfg_key()).unwrap();
+        assert_eq!(saved.snapshot.captured_at, "2026-12-13T11:00:00Z");
+        assert_eq!(saved_int(&state), Some(1));
+        assert_eq!(captured_int(&state), Some(1));
+        assert_eq!(
+            state.captured_node(&cfg_key()).unwrap().captured_at.as_deref(),
+            Some("2026-12-13T10:00:00Z")
+        );
+        assert!(!state.has_unsaved_capture(&cfg_key()));
+    }
+
+    #[test]
+    fn commit_saved_nodes_promotes_captured_tree_and_clears_the_capture() {
+        let mut state = cfg_state_with_baseline(1);
+        state.install_read_tree(&cfg_key(), read_tree(9), "2026-12-13T10:00:00Z");
+        assert!(state.has_unsaved_capture(&cfg_key()));
+        let before = tree_int(state.config_tree(&cfg_key()).unwrap());
+
+        let mut written = live_snapshot(CFG_NODE);
+        written.captured_at = "2026-12-13T10:00:00Z".to_string();
+        state.commit_saved_nodes(std::slice::from_ref(&written));
+
+        assert!(!state.has_unsaved_capture(&cfg_key()));
+        assert_eq!(tree_int(state.config_tree(&cfg_key()).unwrap()), before);
+        assert_eq!(saved_int(&state), Some(9));
+        let captured = state.captured_node(&cfg_key()).unwrap();
+        assert!(captured.tree.is_none() && captured.captured_at.is_none());
+        assert_eq!(
+            state.saved_node(&cfg_key()).unwrap().snapshot.captured_at,
+            "2026-12-13T10:00:00Z"
+        );
+    }
+
+    #[test]
+    fn commit_saved_nodes_creates_the_saved_entry_for_a_first_read_node() {
+        let mut state = empty_state();
+        state.install_read_tree(&cfg_key(), read_tree(7), "2026-12-13T10:00:00Z");
+        state.record_captured(
+            cfg_key(),
+            CapturedNode { cdi_xml: Some("<cdi/>".to_string()), ..Default::default() },
+        );
+
+        state.commit_saved_nodes(&[live_snapshot(CFG_NODE)]);
+
+        let saved = state.saved_node(&cfg_key()).expect("saved entry created");
+        assert_eq!(saved.cdi_xml.as_deref(), Some("<cdi/>"));
+        assert_eq!(saved_int(&state), Some(7));
+        assert!(state.captured_node(&cfg_key()).unwrap().tree.is_none());
+    }
+
     // ── Discovered roles (catalog-merge elimination) ───────────────────────
 
     #[test]
@@ -1315,5 +1896,127 @@ mod tests {
         // Clear.
         state.clear_discovered_roles();
         assert!(state.discovered_roles().is_empty());
+    }
+
+    // ── Revision (change announcement) ─────────────────────────────────────
+
+    #[test]
+    fn every_mutating_method_bumps_the_revision() {
+        let key = NodeKey::parse("0201570002D9").unwrap();
+        let mut state = LayoutState::from_loaded(
+            PathBuf::from("/tmp/rev"),
+            loaded_with(vec![live_snapshot("0201570002D9")]),
+            HashMap::new(),
+            HashMap::new(),
+        );
+        let tree = || minimal_tree("0201570002D9");
+        let expect_bump = |name: &str, state: &mut LayoutState, f: &mut dyn FnMut(&mut LayoutState)| {
+            let before = state.revision();
+            f(state);
+            assert!(state.revision() > before, "{name} did not bump the revision");
+        };
+        expect_bump("acknowledge_panel_migration", &mut state, &mut |s| s.acknowledge_panel_migration());
+        expect_bump("install_read_tree", &mut state, &mut |s| s.install_read_tree(&key, tree(), "t"));
+        expect_bump("install_reread", &mut state, &mut |s| s.install_reread(&key, tree(), "t", Vec::new()));
+        expect_bump("commit_dispositions", &mut state, &mut |s| s.commit_dispositions());
+        expect_bump("set_captured_read_time", &mut state, &mut |s| s.set_captured_read_time(&key, "t2"));
+        expect_bump("apply_confirmed_write", &mut state, &mut |s| {
+            s.apply_confirmed_write(&key, 253, 0, ConfigValue::Int { value: 1 }, None)
+        });
+        expect_bump("mark_leaf_read_only", &mut state, &mut |s| s.mark_leaf_read_only(&key, 253, 0));
+        expect_bump("annotate_trees", &mut state, &mut |s| s.annotate_trees(&key, |_| {}));
+        expect_bump("discard_unsaved_captures", &mut state, &mut |s| {
+            s.discard_unsaved_captures();
+        });
+        expect_bump("set_saved_captured_at", &mut state, &mut |s| s.set_saved_captured_at(&key, "t3"));
+        expect_bump("commit_saved_nodes", &mut state, &mut |s| s.commit_saved_nodes(&[]));
+        expect_bump("set_config_tree", &mut state, &mut |s| s.set_config_tree(key, tree()));
+        expect_bump("update_snapshot_config", &mut state, &mut |s| {
+            s.update_snapshot_config(&key, 253, "0x0", "1")
+        });
+        expect_bump("record_captured", &mut state, &mut |s| s.record_captured(key, CapturedNode::default()));
+        expect_bump("sync_drafts", &mut state, &mut |s| {
+            s.sync_drafts(&[]).unwrap();
+        });
+        expect_bump("sync_config_drafts", &mut state, &mut |s| s.sync_config_drafts(Vec::new()));
+        expect_bump("clear_drafts", &mut state, &mut |s| s.clear_drafts());
+        expect_bump("bowties_mut", &mut state, &mut |s| {
+            s.bowties_mut();
+        });
+        expect_bump("facilities_mut", &mut state, &mut |s| {
+            s.facilities_mut();
+        });
+        expect_bump("channels_mut", &mut state, &mut |s| {
+            s.channels_mut();
+        });
+        expect_bump("set_pending_changes", &mut state, &mut |s| s.set_pending_changes(Vec::new()));
+        expect_bump("remove_pending_changes", &mut state, &mut |s| {
+            s.remove_pending_changes(&std::collections::HashSet::new());
+        });
+        expect_bump("apply_pending_row_results", &mut state, &mut |s| {
+            s.apply_pending_row_results(Vec::new(), &std::collections::HashSet::new());
+        });
+        expect_bump("record_discovered_roles", &mut state, &mut |s| s.record_discovered_roles(BTreeMap::new()));
+        expect_bump("clear_discovered_roles", &mut state, &mut |s| s.clear_discovered_roles());
+    }
+
+    #[test]
+    fn upsert_pending_change_bumps_the_revision() {
+        let mut state = empty_state();
+        let before = state.revision();
+        state.upsert_pending_change(offline_cfg(
+            "0201570002D9",
+            "1",
+            crate::layout::pending_changes::PendingChangeStatus::Pending,
+        ));
+        assert!(state.revision() > before);
+    }
+
+    #[test]
+    fn read_only_methods_do_not_bump_the_revision() {
+        let key = NodeKey::parse("0201570002D9").unwrap();
+        let state = cfg_state(1);
+        let before = state.revision();
+        let _ = (
+            state.config_tree(&key),
+            state.effective_config_tree(&key),
+            state.effective_pending_changes(),
+            state.pending_changes_to_save(),
+            state.has_unsaved_capture(&key),
+            state.effective_facilities(),
+            state.effective_channels(),
+            state.cdi_xml(&key),
+            state.snapshot_for_save(&key),
+        );
+        assert_eq!(state.revision(), before);
+    }
+
+    #[test]
+    fn every_pub_mutator_in_source_calls_touch() {
+        // A new `pub fn ... (&mut self ...)` that forgets `self.touch()` makes
+        // the revision lie; this scan makes forgetting a test failure.
+        const NO_STATE_EFFECT: [&str; 2] = ["note_node_present_on_bus", "note_node_off_bus"];
+        let src = include_str!("state.rs");
+        let prod = &src[..src.find("#[cfg(test)]").unwrap()];
+        let mut missing = Vec::new();
+        let mut checked = 0;
+        for chunk in prod.split("\n    pub fn ").skip(1) {
+            let end = chunk.find("\n    }\n").unwrap_or(chunk.len());
+            let chunk = &chunk[..end];
+            let sig = &chunk[..chunk.find('{').unwrap()];
+            if !sig.contains("&mut self") {
+                continue;
+            }
+            let name = chunk[..chunk.find(|c: char| c == '(' || c == '<').unwrap()].to_string();
+            if NO_STATE_EFFECT.contains(&name.as_str()) {
+                continue;
+            }
+            checked += 1;
+            if !chunk.contains("self.touch()") {
+                missing.push(name);
+            }
+        }
+        assert!(checked >= 20, "scan found only {checked} mutators; the scan is broken");
+        assert!(missing.is_empty(), "mutators without self.touch(): {missing:?}");
     }
 }

@@ -3,6 +3,7 @@ import type { DiscoveredNode } from '$lib/api/tauri';
 import type { PendingChangeRow } from '$lib/api/sync';
 import type { NodeConfigTree } from '$lib/types/nodeTree';
 import { nodeInfoStore } from '$lib/stores/nodeInfo';
+import { capturedChangesStore } from '$lib/stores/capturedChanges.svelte';
 import { toCanonicalNodeKey } from '$lib/utils/nodeKey';
 import {
   buildSidebarNodeEntries,
@@ -257,6 +258,19 @@ describe('pending state helpers', () => {
       hasPendingEdits: true,
     });
     mockChangeLayers.mockReturnValue([]);
+  });
+
+  it('reports hasPendingEdits for a segment holding a field changed by a re-read', () => {
+    mockChangeLayers.mockReturnValue([]);
+    capturedChangesStore.recordStaged('02.01.57.00.00.01', [{ space: 253, address: 16 }]);
+    try {
+      expect(getSegmentPendingState('02.01.57.00.00.01', makeTree(), 0, false, [])
+        .hasPendingEdits).toBe(true);
+      expect(getNodePendingState('02.01.57.00.00.01', makeTree(), false, [])
+        .hasPendingEdits).toBe(true);
+    } finally {
+      capturedChangesStore.clear();
+    }
   });
 
   it('reports hasPendingEdits only for the segment containing the drafted leaf', () => {

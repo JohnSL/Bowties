@@ -418,7 +418,8 @@ class BowtieMetadataStore {
         }
       }
       if (edit.kind.type === 'removeTag' && edit.kind.eventIdHex === eventIdHex) {
-        meta.tags = meta.tags.filter(t => t !== edit.kind.tag);
+        const removedTag = edit.kind.tag;
+        meta.tags = meta.tags.filter(t => t !== removedTag);
       }
     }
 

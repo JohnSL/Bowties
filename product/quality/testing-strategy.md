@@ -26,7 +26,11 @@ Application validation is required when the task changes any of these:
 - generated assets consumed by the shipped application
 - profiles, schemas, or configuration consumed at runtime
 
-Choose the narrowest applicable tests, builds, type checks, or artifact validators for those files. A text-based extension such as Markdown, YAML, JSON, XML, or HTML does not by itself make a file documentation-only.
+Choose the narrowest applicable tests, builds, type checks, or artifact validators for those files.
+
+Frontend type check: when the task changes any file under `app/src/**`, run `npm run check` (svelte-check) from `app/` in addition to the tests. It must report 0 errors. Any error is a failure to fix in the same task, not a baseline to compare against. Vitest does not type-check, so a stale fixture or a type drift passes the tests and shows up only here.
+
+A text-based extension such as Markdown, YAML, JSON, XML, or HTML does not by itself make a file documentation-only.
 
 Do not run application tests, builds, type checks, coverage, or runtime diagnostics when the task changes only documentation, planning, or code-navigation content under `docs/**`, `specs/**`, `product/**`, or `aiwiki/**`. Run an artifact-specific check only when one exists and applies, such as a link, schema, customization, or rendering check.
 

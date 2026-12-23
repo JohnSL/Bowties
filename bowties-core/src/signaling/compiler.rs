@@ -28,6 +28,7 @@ use super::{
     NextSignal, ProposalIssue, SignalBindingSelection, SignalHardwareFacts, SignalOutputOwner, SignalPreview,
 };
 use crate::layout::channels::{ChannelBinding, ChannelRole};
+use super::emit::{emit_block_signals, BlockSignalsEmitInput, NextSignalEmit, SignalEmit};
 use super::logic_placement::{
     plan_logic_placement, LogicGroupDemand, LogicPlacementIssue, LogicPlacementIssueCode, LogicSlotFact, PlannedLogic,
 };
@@ -58,6 +59,53 @@ pub struct NodeConfigEdit {
     pub node_key: String,
     pub path: String,
     pub value: EditValue,
+    /// The facility part (ABS signalId, Panel entryId) whose recipe wrote the
+    /// edit, so a later mismatch can say which part drifted. `None` for resets.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part_id: Option<String>,
+    /// The domain role of the field the edit writes, set by the emit stage so a
+    /// later mismatch can name the field without its CDI path. Structured data;
+    /// the frontend owns the wording. `None` when the field has no named role.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<FieldRole>,
+}
+
+/// What a facility-written field is for, by domain role rather than CDI path.
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum FieldRole {
+    /// A lamp slot of a mast rule: the lamp's colour (or unused) in the aspect's rule.
+    SignalLamp { lamp: SignalLamp, lamp_index: u32, aspect: SignalAspect },
+    /// A field of a panel lamp's Direct Lamp row.
+    PanelLamp { field: PanelLampField },
+}
+
+/// The lamp a mast rule's appearance slot lights.
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum SignalLamp {
+    Red,
+    Green,
+    Unused,
+}
+
+/// The aspect a mast rule shows.
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum SignalAspect {
+    Stop,
+    Approach,
+    Clear,
+}
+
+/// Which field of a panel lamp's row an edit writes.
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum PanelLampField {
+    Pin,
+    OnEvent,
+    OffEvent,
+    Description,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
@@ -497,6 +545,7 @@ pub fn compile_block_signals(input: &CompileInput) -> CompiledBlockSignals {
         return out;
     }
     let mut kept_logic: Vec<(String, u32)> = Vec::new();
+    let mut emit = BlockSignalsEmitInput::default();
     for plan in &plans {
         let node = node_of(&plan.wiring.node_key);
         let (Some(mast), Some(group), Some(occupancy)) = (plan.mast, group_of(plan), plan.occupancy(input))
@@ -506,8 +555,7 @@ pub fn compile_block_signals(input: &CompileInput) -> CompiledBlockSignals {
         let Some(events) = plan.aspect_events(node, mast) else { return CompiledBlockSignals::default() };
         let board = canonical_node_key(&plan.wiring.node_key);
         kept_logic.extend((group.first..group.first + group.length).map(|i| (board.clone(), i)));
-        let mut writes = mast_edits(&plan.name, mast, &plan.wiring);
-        match (&plan.next_signal_id, plan.circuit) {
+        let next = match (&plan.next_signal_id, plan.circuit) {
             (Some(next_id), Some(circuit)) => {
                 let next = signals.iter().find(|s| &s.signal_id == next_id);
                 let link = plans
@@ -517,26 +565,23 @@ pub fn compile_block_signals(input: &CompileInput) -> CompiledBlockSignals {
                 let (Some(link), Some(next), Some(approach)) = (link, next, events.approach) else {
                     return CompiledBlockSignals::default();
                 };
-                let internal = InternalRecipe {
-                    name: &plan.name,
-                    next_name: &next.name,
-                    first_logic: group.first,
-                    circuit,
-                    link,
-                    occupancy: &occupancy,
-                    stop: events.stop,
-                    approach,
-                    clear: events.clear,
-                };
-                writes.extend(internal_edits(&internal));
+                Some(NextSignalEmit { name: next.name.clone(), circuit, link, approach })
             }
-            _ => writes.extend(terminal_edits(&plan.name, group.first, &occupancy, events.stop, events.clear)),
-        }
-        out.edits.extend(writes.into_iter().map(|(path, value)| NodeConfigEdit {
+            _ => None,
+        };
+        emit.signals.push(SignalEmit {
+            signal_id: plan.signal_id.clone(),
+            name: plan.name.clone(),
             node_key: plan.wiring.node_key.clone(),
-            path,
-            value,
-        }));
+            red_output: plan.wiring.red_output,
+            green_output: plan.wiring.green_output,
+            mast,
+            first_logic: group.first,
+            occupancy,
+            stop: events.stop,
+            clear: events.clear,
+            next,
+        });
         out.resources.push(PlannedSignalResources {
             signal_id: plan.signal_id.clone(),
             resources: SignalResources {
@@ -546,6 +591,7 @@ pub fn compile_block_signals(input: &CompileInput) -> CompiledBlockSignals {
             },
         });
     }
+    out.edits = emit_block_signals(&emit);
     // Vacated Logic and released circuits are reset, on the board that held them,
     // after the new groups are written.
     for board in &boards {
@@ -555,6 +601,8 @@ pub fn compile_block_signals(input: &CompileInput) -> CompiledBlockSignals {
                 node_key: board.key.clone(),
                 path,
                 value,
+                part_id: None,
+                role: None,
             }));
         }
     }
@@ -564,6 +612,8 @@ pub fn compile_block_signals(input: &CompileInput) -> CompiledBlockSignals {
                 node_key: plan.wiring.node_key.clone(),
                 path,
                 value,
+                part_id: None,
+                role: None,
             }));
         }
     }
@@ -604,7 +654,7 @@ fn dropped_resets<'a>(
         for circuit in saved.resources.track_circuits.iter().filter(|c| !kept_circuit(board, **c)) {
             writes.extend(track_circuit_reset_edits(*circuit));
         }
-        edits.extend(writes.into_iter().map(|(path, value)| NodeConfigEdit { node_key: board.clone(), path, value }));
+        edits.extend(writes.into_iter().map(|(path, value)| NodeConfigEdit { node_key: board.clone(), path, value, part_id: None, role: None }));
     }
     edits
 }
@@ -701,25 +751,35 @@ impl SignalPlan {
 
     /// The mast's set-aspect events: Stop and Clear always, Approach too when a signal follows.
     fn aspect_events(&self, node: Option<&NodeSlotFacts>, mast: u32) -> Option<AspectEvents> {
-        let events = &node?.masts.iter().find(|m| m.index == mast)?.set_aspect_events;
-        let at = |i: usize| usable(events.get(i).copied().flatten());
-        let approach = at(1);
-        if self.next_signal_id.is_some() && approach.is_none() {
-            return None;
-        }
-        Some(AspectEvents { stop: at(0)?, approach, clear: at(2)? })
+        aspect_events_of(node, mast, self.next_signal_id.is_some())
     }
 }
 
+/// A mast's set-aspect events: Stop and Clear always, Approach too when
+/// `needs_approach` (a signal follows). `None` when any needed event is unread or zero.
+pub(crate) fn aspect_events_of(
+    node: Option<&NodeSlotFacts>,
+    mast: u32,
+    needs_approach: bool,
+) -> Option<AspectEvents> {
+    let events = &node?.masts.iter().find(|m| m.index == mast)?.set_aspect_events;
+    let at = |i: usize| usable(events.get(i).copied().flatten());
+    let approach = at(1);
+    if needs_approach && approach.is_none() {
+        return None;
+    }
+    Some(AspectEvents { stop: at(0)?, approach, clear: at(2)? })
+}
+
 /// A mast's Stop, Approach and Clear set-aspect events.
-struct AspectEvents {
-    stop: [u8; 8],
-    approach: Option<[u8; 8]>,
-    clear: [u8; 8],
+pub(crate) struct AspectEvents {
+    pub(crate) stop: [u8; 8],
+    pub(crate) approach: Option<[u8; 8]>,
+    pub(crate) clear: [u8; 8],
 }
 
 /// The mast's `Link Address` as read from the board, when it is a real event ID.
-fn link_address_of(node: Option<&NodeSlotFacts>, mast: u32) -> Option<[u8; 8]> {
+pub(crate) fn link_address_of(node: Option<&NodeSlotFacts>, mast: u32) -> Option<[u8; 8]> {
     usable(node?.masts.iter().find(|m| m.index == mast)?.link_address)
 }
 
@@ -791,21 +851,30 @@ impl IssueSink<'_> {
 }
 
 /// An event ID the node can really carry; all-zero means unset.
-fn usable(event: Option<[u8; 8]>) -> Option<[u8; 8]> {
+pub(crate) fn usable(event: Option<[u8; 8]>) -> Option<[u8; 8]> {
     event.filter(|bytes| bytes.iter().any(|b| *b != 0))
 }
 
-fn check_scope(input: &CompileInput, signals: &[SignalPreview], ctx: &mut IssueSink<'_>) {
-    let line = &input.line;
+/// What this release cannot compile for a Line: the issue's signal (`None` for a
+/// Line-wide issue), code and detail. Shared by the proposal compile and the
+/// saved-facility compile so the supported scope has one definition.
+pub(crate) fn scope_issues(
+    line: &BlockSignalsRequest,
+    signals: &[SignalPreview],
+) -> Vec<(Option<String>, CompileIssueCode, &'static str)> {
+    let mut issues = Vec::new();
     if line.movements != Movements::OneDirection {
-        ctx.push(CompileIssueCode::UnsupportedMovements, "This release supports one direction only.");
+        issues.push((None, CompileIssueCode::UnsupportedMovements, "This release supports one direction only."));
     }
     if line.entrance_end != EntranceEnd::NoPlant || line.exit_end != ExitEnd::NothingBeyond {
-        ctx.push(CompileIssueCode::UnsupportedEnds, "This release supports a Line with nothing beyond either end.");
+        issues.push((
+            None,
+            CompileIssueCode::UnsupportedEnds,
+            "This release supports a Line with nothing beyond either end.",
+        ));
     }
-    let first = ctx.signal_id.clone();
     for signal in signals {
-        ctx.signal_id = Some(signal.signal_id.clone());
+        let id = Some(signal.signal_id.clone());
         let (aspects, lighting) = line
             .signal_overrides
             .iter()
@@ -813,14 +882,24 @@ fn check_scope(input: &CompileInput, signals: &[SignalPreview], ctx: &mut IssueS
             .map(|o| (o.aspects, o.approach_lighting.clone()))
             .unwrap_or((line.settings.aspects, line.settings.approach_lighting.clone()));
         if aspects != 3 {
-            ctx.push(CompileIssueCode::UnsupportedAspects, "This release supports three indications only.");
+            issues.push((id.clone(), CompileIssueCode::UnsupportedAspects, "This release supports three indications only."));
         }
         if lighting != ApproachLighting::AlwaysLit {
-            ctx.push(
+            issues.push((
+                id,
                 CompileIssueCode::UnsupportedApproachLighting,
                 "This release supports signals that are always lit only.",
-            );
+            ));
         }
+    }
+    issues
+}
+
+fn check_scope(input: &CompileInput, signals: &[SignalPreview], ctx: &mut IssueSink<'_>) {
+    let first = ctx.signal_id.clone();
+    for (signal_id, code, detail) in scope_issues(&input.line, signals) {
+        ctx.signal_id = signal_id.or_else(|| first.clone());
+        ctx.push(code, detail);
     }
     ctx.signal_id = first;
 }
@@ -837,11 +916,9 @@ fn check_binding(
         signal_id: signal.signal_id.clone(),
         role: ChannelRole::SignalIndication,
         style: TWO_DRIVER_RG_STYLE.to_string(),
-        binding: ChannelBinding::SignalLccRgOutputs {
-            node_key: wiring.node_key.clone(),
-            green_output: wiring.green_output,
-            red_output: wiring.red_output,
-        },
+        binding: ChannelBinding::SignalLccRgOutputs { node_key: wiring.node_key.clone() },
+        green_output: Some(wiring.green_output),
+        red_output: Some(wiring.red_output),
     };
     let mut issues = Vec::new();
     project_signal_binding(signal, &selection, hardware, own_masts, &mut issues);
@@ -905,8 +982,26 @@ pub(crate) fn track_circuit_link_path(circuit: u32) -> String {
     format!("{}/Link Address", track_circuit_path(circuit))
 }
 
+/// One rule the recipe writes on a mast: its aspect, Rule Name, Track Speed and
+/// the lamps lit, in appearance-slot order.
+pub(super) struct RecipeRule {
+    pub aspect: SignalAspect,
+    rule_name: i64,
+    speed: i64,
+    pub lamps: &'static [SignalLamp],
+}
+
+/// The mast recipe's rules, in rule order (Stop, Approach, Clear): the single
+/// owner of which lamp sits in which appearance slot, read by the emit stage
+/// and by the board-pin reader.
+pub(super) const MAST_RECIPE: [RecipeRule; 3] = [
+    RecipeRule { aspect: SignalAspect::Stop, rule_name: 0, speed: 0, lamps: &[SignalLamp::Red] },
+    RecipeRule { aspect: SignalAspect::Approach, rule_name: 21, speed: 5, lamps: &[SignalLamp::Red, SignalLamp::Green] },
+    RecipeRule { aspect: SignalAspect::Clear, rule_name: 29, speed: 7, lamps: &[SignalLamp::Green] },
+];
+
 /// Rules the recipe writes on a mast (Stop, Approach, Clear).
-const RECIPE_RULES: u32 = 3;
+const RECIPE_RULES: u32 = MAST_RECIPE.len() as u32;
 /// Appearances per rule, each with one `Lamp Selection`.
 const RECIPE_APPEARANCES: u32 = 4;
 
@@ -914,8 +1009,43 @@ fn rule_path(mast: u32, rule: u32) -> String {
     format!("{}/Rule[{rule}]", mast_path(mast))
 }
 
-fn appearance_lamp_path(mast: u32, rule: u32, appearance: u32) -> String {
+pub(super) fn appearance_lamp_path(mast: u32, rule: u32, appearance: u32) -> String {
     format!("{}/Appearance[{appearance}]/Lamp Selection", rule_path(mast, rule))
+}
+
+/// The `Lamp Selection` paths of `mast` the recipe writes a lamp into: the slots
+/// the board owns, so the saved check reads them instead of expecting them.
+pub fn mast_lamp_selection_paths(mast: u32) -> Vec<String> {
+    let mut paths = Vec::new();
+    for (index, recipe) in MAST_RECIPE.iter().enumerate() {
+        for slot in 0..recipe.lamps.len() as u32 {
+            paths.push(appearance_lamp_path(mast, index as u32 + 1, slot + 1));
+        }
+    }
+    paths
+}
+
+/// The role of a mast `Lamp Selection` the recipe writes: the colour of the output
+/// written there (or unused), the slot number and the aspect of its rule. `None`
+/// for any other path.
+pub(super) fn appearance_lamp_role(mast: u32, path: &str, value: &EditValue, wiring: &SignalWiring) -> Option<FieldRole> {
+    for rule in 1..=RECIPE_RULES {
+        for appearance in 1..=RECIPE_APPEARANCES {
+            if path != appearance_lamp_path(mast, rule, appearance) {
+                continue;
+            }
+            let EditValue::Int { value: output } = value else { return None };
+            let lamp = if *output == i64::from(wiring.red_output) {
+                SignalLamp::Red
+            } else if *output == i64::from(wiring.green_output) {
+                SignalLamp::Green
+            } else {
+                SignalLamp::Unused
+            };
+            return Some(FieldRole::SignalLamp { lamp, lamp_index: appearance, aspect: MAST_RECIPE[rule as usize - 1].aspect });
+        }
+    }
+    None
 }
 
 fn effects_lamp_path(mast: u32, rule: u32) -> String {
@@ -1185,7 +1315,7 @@ pub fn release_slots(targets: &[ReleaseTarget], nodes: &[NodeSlotFacts]) -> Comp
             continue;
         };
         for (path, value) in writes {
-            out.edits.push(NodeConfigEdit { node_key: target.node_key.clone(), path, value });
+            out.edits.push(NodeConfigEdit { node_key: target.node_key.clone(), path, value, part_id: None, role: None });
         }
     }
     if !out.issues.is_empty() {
@@ -1255,26 +1385,25 @@ fn text(value: &str) -> EditValue {
 }
 
 /// Everything a signal's mast needs: name, three rules' lamps and Processing last.
-fn mast_edits(name: &str, mast: u32, wiring: &SignalWiring) -> Writes {
+pub(super) fn mast_edits(name: &str, mast: u32, wiring: &SignalWiring) -> Writes {
     let mut edits = Writes::new();
     let m = mast_path(mast);
     edits.push((format!("{m}/Mast Description"), text(name)));
     edits.push((format!("{m}/Lamp Fade"), int(0)));
     let (red, green) = (i64::from(wiring.red_output), i64::from(wiring.green_output));
     // Rule name, Track Speed and lit lamps for Stop, Approach and Clear.
-    let rules: [(i64, i64, &[i64]); 3] =
-        [(0, 0, &[red]), (21, 5, &[red, green]), (29, 7, &[green])];
-    debug_assert_eq!(rules.len() as u32, RECIPE_RULES);
-    for (index, (rule_name, speed, lamps)) in rules.iter().enumerate() {
+    for (index, recipe) in MAST_RECIPE.iter().enumerate() {
         let rule = index as u32 + 1;
         let r = rule_path(mast, rule);
-        edits.push((format!("{r}/Rule Name"), int(*rule_name)));
-        edits.push((format!("{r}/Track Speed"), int(*speed)));
+        edits.push((format!("{r}/Rule Name"), int(recipe.rule_name)));
+        edits.push((format!("{r}/Track Speed"), int(recipe.speed)));
         for slot in 0..RECIPE_APPEARANCES {
-            edits.push((
-                appearance_lamp_path(mast, rule, slot + 1),
-                int(lamps.get(slot as usize).copied().unwrap_or(0)),
-            ));
+            let output = match recipe.lamps.get(slot as usize) {
+                Some(SignalLamp::Red) => red,
+                Some(SignalLamp::Green) => green,
+                Some(SignalLamp::Unused) | None => 0,
+            };
+            edits.push((appearance_lamp_path(mast, rule, slot + 1), int(output)));
             edits.push((format!("{r}/Appearance[{}]/Lamp Phase (A-B) - Flash Rate", slot + 1), int(0)));
         }
         edits.push((format!("{r}/Appearance Effects"), int(0)));
@@ -1362,7 +1491,7 @@ fn group_stop_edits(
 /// The last signal's rungs: any block but the last sets Stop through a `Group`
 /// rung; the last block's rung sets Stop, and its clear sets Clear. The `Last
 /// (Single)` rung is written first.
-fn terminal_edits(
+pub(super) fn terminal_edits(
     name: &str,
     logic: u32,
     occupancy: &[([u8; 8], [u8; 8])],
@@ -1379,23 +1508,23 @@ fn terminal_edits(
 }
 
 /// What a signal with a signal after it needs beyond its mast.
-struct InternalRecipe<'a> {
-    name: &'a str,
-    next_name: &'a str,
-    first_logic: u32,
-    circuit: u32,
-    link: [u8; 8],
-    occupancy: &'a [([u8; 8], [u8; 8])],
-    stop: [u8; 8],
-    approach: [u8; 8],
-    clear: [u8; 8],
+pub(super) struct InternalRecipe<'a> {
+    pub(super) name: &'a str,
+    pub(super) next_name: &'a str,
+    pub(super) first_logic: u32,
+    pub(super) circuit: u32,
+    pub(super) link: [u8; 8],
+    pub(super) occupancy: &'a [([u8; 8], [u8; 8])],
+    pub(super) stop: [u8; 8],
+    pub(super) approach: [u8; 8],
+    pub(super) clear: [u8; 8],
 }
 
 /// The Track Circuit bound to the next signal, then the group: one `Group` rung
 /// per protected block and the `Last (Single)` rung after them. The `Last
 /// (Single)` rung is written before the `Group` rungs, so a `Group` is never
 /// on the board without its terminator.
-fn internal_edits(recipe: &InternalRecipe<'_>) -> Writes {
+pub(super) fn internal_edits(recipe: &InternalRecipe<'_>) -> Writes {
     let c = track_circuit_path(recipe.circuit);
     let mut edits = vec![
         (format!("{c}/Remote Mast Description"), text(recipe.next_name)),

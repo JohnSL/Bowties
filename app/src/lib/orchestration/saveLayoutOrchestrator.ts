@@ -20,7 +20,10 @@ import type { LayoutFile, LayoutEditDelta } from '$lib/types/bowtie';
 import type { SaveLayoutResult, SaveWithBusWriteResult, SaveWriteCounts, OfflineNodeSnapshot } from '$lib/api/layout';
 import type { ActiveLayoutContext } from '$lib/stores/layout.svelte';
 import { normalizeLayoutTitle } from '$lib/utils/layoutPath';
+import { capturedChangesStore } from '$lib/stores/capturedChanges.svelte';
+import { nodeRereadStore } from '$lib/stores/nodeReread.svelte';
 import { facilitiesStore } from '$lib/stores/facilities.svelte';
+import { layoutNodeSnapshotsStore } from '$lib/stores/layoutNodeSnapshots.svelte';
 
 export interface SaveLayoutOrchestratedArgs {
   // ── Online path ─────────────────────────────────────────────────────────
@@ -211,6 +214,10 @@ export async function saveLayoutOrchestrated({
     setCatalog(catalog);
   }
 
+  // 1b. The backend returned the authoritative saved snapshots. Hold them so
+  //     the saved "last read" time and the disconnect rehydration see them.
+  layoutNodeSnapshotsStore.replace(nodeSnapshots);
+
   // 2. ADR-0002: hydrate layout store from backend's authoritative copy.
   hydrateLayout(persistedLayout);
 
@@ -220,6 +227,11 @@ export async function saveLayoutOrchestrated({
   // 5. Clear pending state
   clearMetadata();
   markClean();
+  // Saved re-read changes are no longer unsaved, so their summary goes too,
+  // as it does on Discard (`layoutEditParticipants.capturedChanges`). Mismatches
+  // are derived separately and stay while they hold (Spec 022 S7).
+  capturedChangesStore.clear();
+  nodeRereadStore.clearChangedResults();
   facilitiesStore.acknowledgeMigration();
 
   // 5b. The backend committed the written values to its trees. Reload those

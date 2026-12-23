@@ -200,7 +200,7 @@ pub async fn set_pending_change(
 
     // In-memory only pre-save path: upsert on same target.
     let (change_id_out, row_count) = {
-        let mut guard = state.layout_state.write().await;
+        let mut guard = state.layout_write().await;
         let layout = guard.as_mut().ok_or_else(|| "No layout is open".to_string())?;
         let id = layout.upsert_pending_change(pending_change);
         (id, layout.pending_changes().len())
@@ -224,7 +224,7 @@ pub async fn revert_pending_change(
 ) -> Result<bool, String> {
     // Remove from in-memory cache
     let (removed, row_count) = {
-        let mut guard = state.layout_state.write().await;
+        let mut guard = state.layout_write().await;
         match guard.as_mut() {
             Some(layout) => {
                 let ids = std::collections::HashSet::from([change_id.clone()]);
@@ -254,11 +254,14 @@ pub async fn list_pending_changes(
     state: tauri::State<'_, AppState>,
 ) -> Result<Vec<PendingChangeRow>, String> {
     let layout_guard = state.layout_state.read().await;
-    let changes = layout_guard
-        .as_ref()
-        .map(|layout| layout.pending_changes())
-        .unwrap_or(&[]);
-    let rows = changes
+    Ok(pending_change_rows(layout_guard.as_ref()))
+}
+
+/// The Sync Panel's rows: the saved Pending Changes with any captured
+/// re-read dispositions overlaid (Conflict / AlreadyApplied).
+fn pending_change_rows(layout: Option<&bowties_core::layout::state::LayoutState>) -> Vec<PendingChangeRow> {
+    let changes = layout.map(|layout| layout.effective_pending_changes()).unwrap_or_default();
+    changes
         .iter()
         .map(|c| PendingChangeRow {
             change_id: c.change_id.clone(),
@@ -273,9 +276,7 @@ pub async fn list_pending_changes(
             updated_at: c.updated_at.clone(),
             origin: c.origin.clone(),
         })
-        .collect();
-
-    Ok(rows)
+        .collect()
 }
 
 #[tauri::command]
@@ -354,6 +355,19 @@ pub async fn build_sync_session(
 
 #[cfg(test)]
 mod tests {
+    use super::{fold_leaf_and_baseline_updates, pending_change_rows};
+
+    #[test]
+    fn sync_panel_rows_carry_the_captured_dispositions() {
+        use bowties_core::layout::pending_changes::PendingChangeStatus;
+        let (ls, _) = crate::commands::test_support::state_with_unsaved_reread();
+        let rows = pending_change_rows(Some(&ls));
+        assert_eq!(rows[0].status, PendingChangeStatus::AlreadyApplied);
+        assert_eq!(rows[1].status, PendingChangeStatus::Conflict);
+        assert_eq!(rows[1].error.as_deref(), Some("changed on the node to 7"));
+        assert!(pending_change_rows(None).is_empty());
+    }
+
     use bowties_core::sync::changes::remove_changes_by_id;
     use bowties_core::sync::field_meta::{find_field_meta_in_cdi, find_snapshot_field_label};
     use crate::layout::node_snapshot::{NodeSnapshot, SnapshotLeafValue};
@@ -377,6 +391,130 @@ mod tests {
             updated_at: "2026-04-25T00:00:00Z".to_string(),
             origin: None,
         }
+    }
+
+    const WRITE_NODE: &str = "0201570002D9";
+
+    fn write_tree(committed: i64) -> crate::node_tree::NodeConfigTree {
+        use crate::node_tree::{ConfigNode, ConfigValue, LeafType, NodeConfigTree, SegmentNode};
+        use bowties_core::sync::field_meta::{field_meta_to_leaf, FieldMeta};
+        let mut leaf = field_meta_to_leaf(
+            &FieldMeta { leaf_type: LeafType::Int, size: 1, field_label: String::new() },
+            253,
+            100,
+        );
+        leaf.value = Some(ConfigValue::Int { value: committed });
+        NodeConfigTree {
+            node_id: "02.01.57.00.02.D9".to_string(),
+            identity: None,
+            connector_profile: None,
+            connector_profile_warning: None,
+            unknown_variants: Vec::new(),
+            profile_applied: false,
+            segments: vec![SegmentNode {
+                name: "Seg".to_string(),
+                description: None,
+                origin: 0,
+                space: 253,
+                children: vec![ConfigNode::Leaf(leaf)],
+            }],
+        }
+    }
+
+    fn tree_value(tree: &crate::node_tree::NodeConfigTree) -> Option<i64> {
+        use crate::node_tree::{ConfigNode, ConfigValue};
+        match &tree.segments[0].children[0] {
+            ConfigNode::Leaf(l) => match l.value.as_ref() {
+                Some(ConfigValue::Int { value }) => Some(*value),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn confirmed_write_moves_saved_tree_captured_tree_and_baseline_together() {
+        use crate::layout::node_snapshot::SnapshotValueNode;
+        use bowties_core::layout::state::LayoutState;
+        use bowties_core::sync::writer::{BaselineUpdate, LeafUpdate};
+
+        let key = crate::node_key::NodeKey::parse(WRITE_NODE).unwrap();
+        let mut snapshot = NodeSnapshot {
+            node_key: WRITE_NODE.to_string(),
+            node_id: Some(NodeID::from_hex_string(WRITE_NODE).unwrap()),
+            profile_stem: None,
+            lifecycle: crate::layout::node_snapshot::NodeSnapshotLifecycle::Persisted,
+            captured_at: "2026-04-26T00:00:00Z".to_string(),
+            capture_status: CaptureStatus::Complete,
+            missing: Vec::new(),
+            snip: SnipSnapshot::default(),
+            cdi_ref: CdiReference {
+                cache_key: "cache".to_string(),
+                version: "1.0".to_string(),
+                fingerprint: "fp".to_string(),
+            },
+            config: Default::default(),
+            producer_identified_events: Vec::new(),
+        };
+        snapshot.add_config_leaf(
+            &["Mast".to_string()],
+            SnapshotLeafValue {
+                value: "1".to_string(),
+                space: Some(253),
+                offset: Some("0x00000064".to_string()),
+            },
+        );
+        let loaded = bowties_core::layout::io::LayoutDirectoryReadData {
+            manifest: bowties_core::layout::manifest::LayoutManifest {
+                schema_version: 4,
+                layout_id: "t".to_string(),
+                captured_at: "2026-04-26T00:00:00Z".to_string(),
+                last_saved_at: "2026-04-26T00:00:00Z".to_string(),
+                active_mode: "offline_file".to_string(),
+                match_thresholds: Default::default(),
+                connections: Vec::new(),
+            },
+            node_snapshots: vec![snapshot],
+            bowties: Default::default(),
+            pending_changes: Vec::new(),
+            recovery_occurred: false,
+            channels: Default::default(),
+            facilities: Default::default(),
+            load_warnings: Vec::new(),
+            panel_migration: None,
+        };
+        let mut ls = LayoutState::from_loaded(
+            std::path::PathBuf::from("/tmp"),
+            loaded,
+            Default::default(),
+            [(key, write_tree(1))].into_iter().collect(),
+        );
+        ls.install_read_tree(&key, write_tree(1), "2026-12-13T10:00:00Z");
+
+        let changed = fold_leaf_and_baseline_updates(
+            &mut ls,
+            &[LeafUpdate::Commit {
+                node_key: WRITE_NODE.to_string(),
+                space: 253,
+                address: 100,
+                value: crate::node_tree::ConfigValue::Int { value: 5 },
+            }],
+            &[BaselineUpdate {
+                node_key: WRITE_NODE.to_string(),
+                space: 253,
+                offset: "0x00000064".to_string(),
+                planned_value: "5".to_string(),
+            }],
+        );
+
+        assert_eq!(changed, vec![(WRITE_NODE.to_string(), 1)]);
+        assert_eq!(tree_value(ls.saved_node(&key).unwrap().tree.as_ref().unwrap()), Some(5));
+        assert_eq!(tree_value(ls.captured_node(&key).unwrap().tree.as_ref().unwrap()), Some(5));
+        match &ls.saved_node(&key).unwrap().snapshot.config["Mast"] {
+            SnapshotValueNode::Leaf(l) => assert_eq!(l.value, "5"),
+            _ => panic!("expected leaf"),
+        }
+        assert!(!ls.has_unsaved_capture(&key));
     }
 
     #[test]
@@ -583,6 +721,63 @@ pub(crate) struct WriteEffects<'a> {
     pub cleared_ids: &'a std::collections::HashSet<String>,
 }
 
+/// Fold a writer's leaf and baseline updates into `ls`, returning the changed
+/// nodes' keys with their leaf counts. Each Commit moves the saved tree, the
+/// captured tree and the saved snapshot baseline together (via
+/// `apply_confirmed_write`), so a confirmed write never creates an unsaved
+/// capture. A baseline pairs with a Commit when node, space and address match
+/// the baseline's offset; baselines with no matching Commit are still applied.
+fn fold_leaf_and_baseline_updates(
+    ls: &mut bowties_core::layout::state::LayoutState,
+    leaf_updates: &[LeafUpdate],
+    baseline_updates: &[BaselineUpdate],
+) -> Vec<(String, usize)> {
+    let offset_address = |offset: &str| {
+        u32::from_str_radix(offset.trim_start_matches("0x").trim_start_matches("0X"), 16).ok()
+    };
+    let mut paired = vec![false; baseline_updates.len()];
+    for update in leaf_updates {
+        match update {
+            LeafUpdate::Commit { node_key, space, address, value } => {
+                let Ok(nk) = crate::node_key::NodeKey::parse(node_key) else { continue };
+                let pair = baseline_updates.iter().enumerate().find(|(i, b)| {
+                    !paired[*i]
+                        && b.node_key == *node_key
+                        && b.space == *space
+                        && offset_address(&b.offset) == Some(*address)
+                });
+                let baseline = pair.map(|(i, b)| {
+                    paired[i] = true;
+                    (b.offset.as_str(), b.planned_value.as_str())
+                });
+                ls.apply_confirmed_write(&nk, *space, *address, value.clone(), baseline);
+            }
+            LeafUpdate::MarkReadOnly { node_key, space, address } => {
+                let Ok(nk) = crate::node_key::NodeKey::parse(node_key) else { continue };
+                ls.mark_leaf_read_only(&nk, *space, *address);
+            }
+        }
+    }
+    // Keep the in-memory saved snapshot at the written baseline so a later
+    // re-save does not restore the pre-write value.
+    for (i, BaselineUpdate { node_key, space, offset, planned_value }) in baseline_updates.iter().enumerate() {
+        if paired[i] {
+            continue;
+        }
+        if let Ok(nk) = crate::node_key::NodeKey::parse(node_key) {
+            ls.update_snapshot_config(&nk, *space, offset, planned_value);
+        }
+    }
+    let mut changed_trees = Vec::new();
+    for node_key in writer::changed_node_keys(leaf_updates) {
+        let Ok(nk) = crate::node_key::NodeKey::parse(&node_key) else { continue };
+        if let Some(tree) = ls.config_tree(&nk) {
+            changed_trees.push((node_key, crate::node_tree::count_leaves(tree)));
+        }
+    }
+    changed_trees
+}
+
 /// Fold a writer's results into the app: commit or mark leaves in the
 /// `LayoutState` trees and saved snapshots, send Update Complete to written
 /// nodes, update and persist the Pending Change rows, and persist snapshot
@@ -601,36 +796,9 @@ pub(crate) async fn apply_write_effects(
 
     // Commit values / read-only marks in the LayoutState tree
     if !effects.leaf_updates.is_empty() || !effects.baseline_updates.is_empty() {
-        let mut layout_guard = state.layout_state.write().await;
+        let mut layout_guard = state.layout_write().await;
         if let Some(ls) = layout_guard.as_mut() {
-            for update in effects.leaf_updates {
-                let node_key = match update {
-                    LeafUpdate::Commit { node_key, .. } | LeafUpdate::MarkReadOnly { node_key, .. } => node_key,
-                };
-                let Ok(nk) = crate::node_key::NodeKey::parse(node_key) else { continue };
-                let Some(tree) = ls.config_tree_mut(&nk) else { continue };
-                match update {
-                    LeafUpdate::Commit { space, address, value, .. } => {
-                        crate::node_tree::update_leaf_value(tree, *space, *address, value.clone());
-                    }
-                    LeafUpdate::MarkReadOnly { space, address, .. } => {
-                        crate::node_tree::revert_and_mark_leaf_read_only(tree, *space, *address);
-                    }
-                }
-            }
-            for node_key in writer::changed_node_keys(effects.leaf_updates) {
-                let Ok(nk) = crate::node_key::NodeKey::parse(&node_key) else { continue };
-                if let Some(tree) = ls.config_tree(&nk) {
-                    changed_trees.push((node_key, crate::node_tree::count_leaves(tree)));
-                }
-            }
-            // Keep the in-memory saved snapshot at the written baseline so a
-            // later re-save does not restore the pre-write value.
-            for BaselineUpdate { node_key, space, offset, planned_value } in effects.baseline_updates {
-                if let Ok(nk) = crate::node_key::NodeKey::parse(node_key) {
-                    ls.update_snapshot_config(&nk, *space, offset, planned_value);
-                }
-            }
+            changed_trees = fold_leaf_and_baseline_updates(ls, effects.leaf_updates, effects.baseline_updates);
         }
     }
 
@@ -660,7 +828,7 @@ pub(crate) async fn apply_write_effects(
     let rows_changed = !effects.cleared_ids.is_empty() || !effects.updated_rows.is_empty();
     if rows_changed {
         let row_count = {
-            let mut guard = state.layout_state.write().await;
+            let mut guard = state.layout_write().await;
             match guard.as_mut() {
                 Some(layout) => layout.apply_pending_row_results(effects.updated_rows, effects.cleared_ids),
                 None => 0,

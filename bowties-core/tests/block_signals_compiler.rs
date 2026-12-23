@@ -45,7 +45,7 @@ fn host() -> SignalHardwareHost {
         evidence: SignalHardwareEvidence::Complete,
         evidence_detail: None,
         outputs: (1..=16)
-            .map(|ordinal| SignalOutput { ordinal, label: format!("#{ordinal}"), owner: None, facility: None })
+            .map(|ordinal| SignalOutput { ordinal, label: format!("#{ordinal}"), owner: None, facility: None, contested_by: Vec::new(), pin_claimants: Vec::new() })
             .collect(),
     }
 }
@@ -336,6 +336,34 @@ fn recompile_still_conflicts_with_pins_of_another_mast() {
     assert!(result.edits.is_empty());
 }
 
+/// Pin 10 is contested by this facility's own Mast 2 and a Direct lamp 3
+/// outside it, in either reading order.
+fn contested_pin_input(own_first: bool) -> CompileInput {
+    use bowties_core::signaling::OutputClaim;
+    let mut c = recompile_input();
+    let other = OutputClaim { owner: SignalOutputOwner::DirectLamp(3), facility: None };
+    let pin = &mut c.hardware.hosts[0].outputs[9];
+    if own_first {
+        pin.contested_by = vec![other];
+    } else {
+        pin.contested_by = vec![OutputClaim { owner: SignalOutputOwner::Mast(2), facility: None }];
+        pin.owner = Some(SignalOutputOwner::DirectLamp(3));
+    }
+    c
+}
+
+#[test]
+fn a_pin_contested_with_an_outside_owner_is_in_use_in_either_order() {
+    for own_first in [true, false] {
+        let result = compile_block_signals(&contested_pin_input(own_first));
+        let in_use: Vec<_> =
+            result.issues.iter().filter(|i| i.code == CompileIssueCode::OutputInUse).collect();
+        assert_eq!(in_use.len(), 1, "own_first={own_first}: {:?}", result.issues);
+        assert!(in_use[0].detail.contains("Direct lamp 3"), "{}", in_use[0].detail);
+        assert!(result.edits.is_empty());
+    }
+}
+
 #[test]
 fn recompile_never_repicks_when_a_claimed_slot_is_unavailable() {
     use CompileIssueCode::ClaimedSlotUnavailable;
@@ -366,7 +394,7 @@ fn release_targets() -> Vec<ReleaseTarget> {
 }
 
 fn release_edit(path: &str, value: EditValue) -> NodeConfigEdit {
-    NodeConfigEdit { node_key: NODE.into(), path: path.into(), value }
+    NodeConfigEdit { node_key: NODE.into(), path: path.into(), value, part_id: None, role: None }
 }
 
 #[test]
@@ -1648,4 +1676,71 @@ fn two_signals_choosing_the_same_output_on_one_board_each_name_the_other_and_blo
     other_boards.wiring[1].red_output = 10;
     other_boards.wiring[1].green_output = 9;
     assert_eq!(compile_block_signals(&other_boards).issues, vec![]);
+}
+
+/// The emit stage is a pure function of resolved per-signal data: handed the
+/// slots, circuit and events the plan stage would resolve for a two-signal line
+/// on one board, it writes exactly the edits `compile_block_signals` does.
+#[test]
+fn emit_stage_writes_the_edits_of_a_resolved_two_signal_line_without_any_board_facts() {
+    use bowties_core::signaling::emit::{emit_block_signals, BlockSignalsEmitInput, NextSignalEmit, SignalEmit};
+
+    let compiled = compile_block_signals(&two_block_input());
+    assert_eq!(compiled.issues, vec![]);
+
+    let aspects = |mast: u8| (set_aspect(mast, 1), set_aspect(mast, 2), set_aspect(mast, 3));
+    let (stop1, approach1, clear1) = aspects(1);
+    let (stop2, _, clear2) = aspects(2);
+    let emit = BlockSignalsEmitInput {
+        signals: vec![
+            SignalEmit {
+                signal_id: compiled.resources[0].signal_id.clone(),
+                name: "First signal".into(),
+                node_key: NODE.into(),
+                red_output: 10,
+                green_output: 9,
+                mast: 1,
+                first_logic: 1,
+                occupancy: vec![(OCC, CLR)],
+                stop: stop1,
+                clear: clear1,
+                next: Some(NextSignalEmit {
+                    name: "Second signal".into(),
+                    circuit: 1,
+                    link: LINK_B,
+                    approach: approach1,
+                }),
+            },
+            SignalEmit {
+                signal_id: compiled.resources[1].signal_id.clone(),
+                name: "Second signal".into(),
+                node_key: NODE.into(),
+                red_output: 12,
+                green_output: 11,
+                mast: 2,
+                first_logic: 3,
+                occupancy: vec![(OCC_B, CLR_B)],
+                stop: stop2,
+                clear: clear2,
+                next: None,
+            },
+        ],
+    };
+    assert_eq!(emit_block_signals(&emit), compiled.edits);
+}
+
+#[test]
+fn a_picked_lamp_pin_is_written_to_every_rule_that_lights_the_lamp() {
+    // The board showed red mixed; the user picked pin 10 for red.
+    let result = compile_block_signals(&input());
+    assert_eq!(result.issues, vec![]);
+    let lamp_edits = |slot: &str| -> Vec<(String, EditValue)> {
+        pairs(&result).into_iter().filter(|(path, _)| path.ends_with(slot)).collect()
+    };
+    let rule = |r: u32, a: u32| format!("Rule to Aspect/Mast[1]/Rule[{r}]/Appearance[{a}]/Lamp Selection");
+    let value_at = |path: String| lamp_edits(&path).into_iter().next().map(|(_, v)| v);
+    assert_eq!(value_at(rule(1, 1)), Some(int(10)), "Stop lights red");
+    assert_eq!(value_at(rule(2, 1)), Some(int(10)), "Approach lights red");
+    assert_eq!(value_at(rule(2, 2)), Some(int(9)), "Approach lights green");
+    assert_eq!(value_at(rule(3, 1)), Some(int(9)), "Clear lights green");
 }

@@ -4,24 +4,25 @@ import type {
   EntranceEnd,
   ExitEnd,
   FacilitySignalSettings,
+  ComposedEdit,
   ComposeIssue,
   ListedBlock,
   Movements,
+  ProposalIssue,
   ReleasedOwner,
   SelectedDetectedBlock,
+  SignalBindingSelection,
   SignalOutputHost,
   SignalSettings,
   SignalWiring,
   TravelDirection,
 } from '$lib/api/signaling';
-import type { BlockSignalsRecord } from '$lib/api/facilities';
 import type { TurnoutShape } from '$lib/components/BlockSignals/trackGeometry';
 import { canonicalizeNodeId } from '$lib/utils/nodeRoster';
 import { withReleasedOwner } from '$lib/utils/releasedOwners';
 import { generateUuidV4 } from '$lib/utils/uuid';
 import { seatPin } from '$lib/utils/pinSeat';
 import { moveItem, moveItemTo } from '$lib/utils/moveInList';
-import { previewRequestFromRecord } from '$lib/utils/blockSignalsPreviewRequest';
 
 export type BlockSignalsStep = 'blocks' | 'aspects' | 'appearance' | 'wiring';
 
@@ -54,6 +55,7 @@ export interface PinHolder {
 /** One thing on the Wiring page that needs the user: a missing choice or a check issue. */
 export type WiringAttentionItem =
   | { kind: 'missing'; what: 'signalLcc' | 'redPin' | 'greenPin' }
+  | { kind: 'mixed'; issue: Extract<ProposalIssue, { kind: 'signalLampMixed' }> }
   | { kind: 'issue'; issue: ComposeIssue };
 
 /** Settings this release cannot compile; Done is refused while any is set. */
@@ -69,9 +71,8 @@ export type BlockSignalsEditorMode = 'create' | 'edit';
 
 /** A saved facility's effective state, as the orchestrator reads it for editing. */
 export interface BlockSignalsEditSeed {
-  facilityId: string;
-  name: string;
-  record: BlockSignalsRecord;
+  /** The saved facility as a preview request, mapped by core (get_facility_edit_seed). */
+  line: BlockSignalsPreviewRequest;
   /** Wiring per signal ID, from each signal channel's effective binding. */
   wiring: Record<string, SignalWiringChoice>;
 }
@@ -98,6 +99,8 @@ export interface BlockSignalsEditorView {
   readonly wiringComplete: boolean;
   readonly outOfScopeSettings: OutOfScopeSetting[];
   readonly issues: ComposeIssue[];
+  /** The edits the latest check says Done would stage; empty until a check passes. */
+  readonly checkEdits: ComposedEdit[];
   readonly finishError: string | null;
   readonly canFinish: boolean;
   /** What the Wiring page needs from the user for one signal. */
@@ -144,6 +147,7 @@ class BlockSignalsEditorStore implements BlockSignalsEditorView {
   private _error = $state<string | null>(null);
   private _wiring = $state<Record<string, SignalWiringChoice>>({});
   private _issues = $state<ComposeIssue[]>([]);
+  private _checkEdits = $state<ComposedEdit[]>([]);
   private _checkFresh = $state(false);
   private _finishError = $state<string | null>(null);
   private _released = $state<ReleasedOwner[]>([]);
@@ -229,8 +233,15 @@ class BlockSignalsEditorStore implements BlockSignalsEditorView {
     const items: WiringAttentionItem[] = [];
     if (!choice) items.push({ kind: 'missing', what: 'signalLcc' });
     else {
-      if (choice.redOutput === null) items.push({ kind: 'missing', what: 'redPin' });
-      if (choice.greenOutput === null) items.push({ kind: 'missing', what: 'greenPin' });
+      // A lamp the board shows on several pins is a blocking issue in its own words, in place of "choose a pin".
+      const mixed = (lamp: 'red' | 'green') =>
+        this._preview?.issues.find((issue) => issue.kind === 'signalLampMixed' && issue.signalId === signalId && issue.lamp === lamp);
+      const redMixed = choice.redOutput === null ? mixed('red') : undefined;
+      const greenMixed = choice.greenOutput === null ? mixed('green') : undefined;
+      if (redMixed?.kind === 'signalLampMixed') items.push({ kind: 'mixed', issue: redMixed });
+      else if (choice.redOutput === null) items.push({ kind: 'missing', what: 'redPin' });
+      if (greenMixed?.kind === 'signalLampMixed') items.push({ kind: 'mixed', issue: greenMixed });
+      else if (choice.greenOutput === null) items.push({ kind: 'missing', what: 'greenPin' });
     }
     const node = choice ? canonicalizeNodeId(choice.nodeKey) : null;
     for (const issue of this._issues) {
@@ -279,6 +290,7 @@ class BlockSignalsEditorStore implements BlockSignalsEditorView {
   }
 
   get issues(): ComposeIssue[] { return this._issues; }
+  get checkEdits(): ComposedEdit[] { return this._checkEdits; }
   get finishError(): string | null { return this._finishError; }
 
   /** Done is offered only for complete, in-scope wiring whose latest check found nothing. */
@@ -293,16 +305,19 @@ class BlockSignalsEditorStore implements BlockSignalsEditorView {
   /** Any edit makes the last compose check stale. */
   invalidateCheck(): void {
     this._checkFresh = false;
+    this._checkEdits = [];
     this._finishError = null;
   }
 
-  acceptCheck(issues: ComposeIssue[]): void {
+  acceptCheck(issues: ComposeIssue[], edits: ComposedEdit[]): void {
     this._issues = issues;
+    this._checkEdits = edits;
     this._checkFresh = true;
   }
 
   clearCheck(): void {
     this._issues = [];
+    this._checkEdits = [];
     this._checkFresh = false;
   }
 
@@ -369,17 +384,17 @@ class BlockSignalsEditorStore implements BlockSignalsEditorView {
   /** Open the editor on a saved facility, seeding all input from its effective state. */
   startEdit(seed: BlockSignalsEditSeed): void {
     this.clear();
-    const request = previewRequestFromRecord(seed.facilityId, seed.name, seed.record);
+    const request = seed.line;
     this._open = true;
     this._mode = 'edit';
     this._facilityId = request.facilityId;
     this._facilityName = request.facilityName;
     this._direction = request.direction;
     this._movements = request.movements;
-    this._blocks = request.blocks;
+    this._blocks = request.blocks.map((block) => ({ ...block, turnouts: block.turnouts.map((t) => ({ ...t })) }));
     this._entranceEnd = request.entranceEnd;
     this._exitEnd = request.exitEnd;
-    this._settings = request.settings;
+    this._settings = { ...request.settings };
     this._signalNames = request.signalNames;
     this._wiring = Object.fromEntries(Object.entries(seed.wiring).map(([id, w]) => [id, { ...w }]));
   }
@@ -515,7 +530,20 @@ class BlockSignalsEditorStore implements BlockSignalsEditorView {
       signalOverrides: Object.entries(this._signalOverrides).map(([signalId, settings]) => ({ signalId, ...settings })),
       signalNames: this._signalNames,
       release: this._released,
+      bindings: this.bindingSelections(),
     };
+  }
+
+  /** The picks made so far; a lamp with no pick sends no pin. */
+  private bindingSelections(): SignalBindingSelection[] {
+    return Object.entries(this._wiring).map(([signalId, choice]) => ({
+      signalId,
+      role: 'signal-indication',
+      style: 'two-driver-rg-signal',
+      binding: { kind: 'signalLccRgOutputs', nodeKey: choice.nodeKey },
+      ...(choice.greenOutput !== null ? { greenOutput: choice.greenOutput } : {}),
+      ...(choice.redOutput !== null ? { redOutput: choice.redOutput } : {}),
+    }));
   }
 
   acceptPreview(preview: BlockSignalsPreview): void {
@@ -560,6 +588,7 @@ class BlockSignalsEditorStore implements BlockSignalsEditorView {
     this._error = null;
     this._wiring = {};
     this._issues = [];
+    this._checkEdits = [];
     this._checkFresh = false;
     this._finishError = null;
     this._released = [];

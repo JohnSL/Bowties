@@ -328,7 +328,7 @@
             {#if reclassifyingKey === entryKey}
               <div class="ambiguous-classify-sidecar">
                 <RoleClassifyPrompt
-                  elementName={entry.element_label}
+                  elementName={entry.element_label ?? ''}
                   onClassify={(role) => {
                     onReclassifyRole?.(entry.node_key, entry.element_path, role);
                     reclassifyingKey = null;

@@ -26,6 +26,9 @@ vi.mock('$lib/api/layout', () => ({
   clearLayoutDrafts: vi.fn(async () => undefined),
 }));
 
+const getFacilityEditSeedMock = vi.fn();
+vi.mock('$lib/api/facilitySeed', () => ({ getFacilityEditSeed: getFacilityEditSeedMock }));
+
 const composeBlockSignalsMock = vi.fn<(request: ComposeBlockSignalsRequest) => Promise<ComposeBlockSignalsResponse>>();
 
 vi.mock('$lib/api/signaling', () => ({
@@ -422,6 +425,21 @@ describe('blockSignalsEditor compose check and Done (E1a B11b)', () => {
     expect(store.canFinish).toBe(true);
   });
 
+  it('keeps the check\'s edits (not fresh-event-ID ones) for the Done outcome, and drops them with the check', async () => {
+    const edit = { nodeKey: HOST.nodeKey, space: 253, address: 16, path: 'seg:0/elem:0', value: { type: 'int' as const, value: 10 } };
+    composeBlockSignalsMock.mockResolvedValue({
+      edits: [edit, { ...edit, address: 17, value: { type: 'freshEventId' as const } }],
+      signalResources: [{ signalId: 's1', resources: { nodeKey: HOST.nodeKey, mast: 1, trackCircuits: [] } }],
+      logicPlacement: [],
+      issues: [],
+    });
+    await wireSignal();
+    expect(store.checkEdits).toEqual([edit]);
+
+    await placeLamp('s1', 'red', 1);
+    expect(store.checkEdits).toEqual([]);
+  });
+
   it('drops the check and blocks Done when a lamp pin is cleared', async () => {
     await wireSignal();
     expect(store.canFinish).toBe(true);
@@ -548,9 +566,60 @@ describe('blockSignalsEditor edit mode (E2a B5b)', () => {
       role: 'signal-indication',
       style: 'two-driver-rg-signal',
       ownership: 'user-owned',
-      binding: { kind: 'signalLccRgOutputs', nodeKey: HOST.nodeKey, redOutput: 1, greenOutput: 3 },
+      binding: { kind: 'signalLccRgOutputs', nodeKey: HOST.nodeKey },
     } as never]);
     facilitiesStore.hydrateBaseline([SAVED as never]);
+    getFacilityEditSeedMock.mockReset();
+    getFacilityEditSeedMock.mockResolvedValue(savedSeed([{ signalId: 's1', nodeKey: HOST.nodeKey, redOutput: 1, greenOutput: 3 }]));
+  });
+
+  const savedSeed = (wiring: unknown[]) => ({
+    kind: 'blockSignals',
+    line: {
+      facilityId: 'abs-1', facilityName: 'Saved line', direction: 'westward', movements: 'oneDirection',
+      blocks: SAVED.blockSignals.blocks, entranceEnd: SAVED.blockSignals.entranceEnd, exitEnd: SAVED.blockSignals.exitEnd,
+      settings: SAVED.blockSignals.settings, signalOverrides: [], signalNames: { s1: 'Saved signal' }, release: [],
+    },
+    wiring,
+  });
+
+  it('takes its wiring from the backend seed, not the channels store', async () => {
+    channelsStore.hydrateBaseline([]);
+    getFacilityEditSeedMock.mockResolvedValue(savedSeed([{ signalId: 's1', nodeKey: HOST.nodeKey, redOutput: 7, greenOutput: 8 }]));
+
+    await startEditBlockSignalsEditor('abs-1');
+
+    expect(syncLayoutDrafts).toHaveBeenCalled();
+    expect(getFacilityEditSeedMock).toHaveBeenCalledWith('abs-1');
+    expect(store.wiringFor('s1')).toEqual({ nodeKey: HOST.nodeKey, redOutput: 7, greenOutput: 8 });
+  });
+
+  it('seeds a lamp the board does not show on one pin as unpicked and sends no pin for it', async () => {
+    getFacilityEditSeedMock.mockResolvedValue(savedSeed([{ signalId: 's1', nodeKey: HOST.nodeKey, greenOutput: 3 }]));
+
+    await startEditBlockSignalsEditor('abs-1');
+
+    expect(store.wiringFor('s1')).toEqual({ nodeKey: HOST.nodeKey, redOutput: null, greenOutput: 3 });
+    const request = previewBlockSignalsMock.mock.calls.at(-1)![0];
+    expect(request.bindings).toEqual([{
+      signalId: 's1',
+      role: 'signal-indication',
+      style: 'two-driver-rg-signal',
+      binding: { kind: 'signalLccRgOutputs', nodeKey: HOST.nodeKey },
+      greenOutput: 3,
+    }]);
+    expect(request.bindings![0]).not.toHaveProperty('redOutput');
+  });
+
+  it('opens nothing when cancelled while the seed is in flight', async () => {
+    let resolveSeed!: (value: unknown) => void;
+    getFacilityEditSeedMock.mockReturnValue(new Promise((resolve) => { resolveSeed = resolve; }));
+    const opening = startEditBlockSignalsEditor('abs-1');
+    await vi.waitFor(() => expect(getFacilityEditSeedMock).toHaveBeenCalled());
+    cancelBlockSignalsEditor();
+    resolveSeed(savedSeed([]));
+    await opening;
+    expect(store.open).toBe(false);
   });
 
   it('starts in create mode for a new facility', () => {
@@ -590,7 +659,7 @@ describe('blockSignalsEditor edit mode (E2a B5b)', () => {
     expect(facilitiesStore.facilities).toHaveLength(1);
     expect(facilitiesStore.facilities[0].name).toBe('Renamed line');
     expect(channelsStore.channels).toHaveLength(1);
-    expect(channelsStore.channels[0].binding).toMatchObject({ redOutput: 1, greenOutput: 2 });
+    expect(channelsStore.channels[0].binding).toEqual({ kind: 'signalLccRgOutputs', nodeKey: HOST.nodeKey });
     expect(facilitiesStore.facilities[0].blockSignals?.signals[0].channelId).toBe('ch-sig-1');
     expect(effectiveNodeStore.isDirty).toBe(true);
   });

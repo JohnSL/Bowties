@@ -77,3 +77,45 @@ describe('pruneToAvailableNodes', () => {
     expect(state.cardDeck).toBe(null);
   });
 });
+
+describe('node selection vs expansion', () => {
+  const A = '02.01.57.00.00.01';
+
+  it('selectNode selects, clears segment/cardDeck, and expands a collapsed node', () => {
+    configSidebarStore.selectSegment(A, 'seg:0', 'Seg');
+    configSidebarStore.selectNode(A);
+
+    const s = get(configSidebarStore);
+    expect(s.selectedNodeId).toBe(A);
+    expect(s.selectedSegment).toBe(null);
+    expect(s.cardDeck).toBe(null);
+    expect(s.expandedNodeIds).toEqual([A]);
+  });
+
+  it('selectNode never collapses an already-expanded node', () => {
+    configSidebarStore.selectNode(A);
+    configSidebarStore.selectNode(A);
+
+    expect(get(configSidebarStore).expandedNodeIds).toEqual([A]);
+  });
+
+  it('toggleNodeExpanded only changes expansion, not selection', () => {
+    configSidebarStore.selectSegment('other', 'seg:0', 'Seg');
+    configSidebarStore.toggleNodeExpanded(A);
+
+    const s = get(configSidebarStore);
+    expect(s.expandedNodeIds).toEqual([A]);
+    expect(s.selectedNodeId).toBe('other');
+    expect(s.selectedSegment).toEqual({ nodeId: 'other', segmentId: 'seg:0' });
+    expect(s.cardDeck).not.toBe(null);
+  });
+
+  it('setNodeExpanded is idempotent', () => {
+    configSidebarStore.setNodeExpanded(A, true);
+    configSidebarStore.setNodeExpanded(A, true);
+    expect(get(configSidebarStore).expandedNodeIds).toEqual([A]);
+    configSidebarStore.setNodeExpanded(A, false);
+    configSidebarStore.setNodeExpanded(A, false);
+    expect(get(configSidebarStore).expandedNodeIds).toEqual([]);
+  });
+});

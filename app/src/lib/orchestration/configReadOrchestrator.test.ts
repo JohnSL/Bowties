@@ -325,8 +325,10 @@ describe('executeConfigReadCandidates', () => {
     expect(setNodeReadStates).toHaveBeenCalled();
   });
 
-  it('marks no-cdi and failed nodes without marking them read', async () => {
+  it('marks no-cdi and incomplete-read nodes failed, and treats parse-only failures as a successful read', async () => {
     const warn = vi.fn();
+    const markNodeConfigRead = vi.fn();
+    const reloadTree = vi.fn(async () => null);
 
     const result = await executeConfigReadCandidates({
       nodes: [
@@ -335,7 +337,7 @@ describe('executeConfigReadCandidates', () => {
         { nodeId: '02.01.57.00.00.03', nodeName: 'South Panel' },
       ],
       hasCachedCdi: vi.fn(async (nodeId) => nodeId !== '02.01.57.00.00.01'),
-      markNodeConfigRead: vi.fn(),
+      markNodeConfigRead,
       readAllConfigValues: vi.fn(async (nodeId) => {
         if (nodeId === '02.01.57.00.00.02') {
           return {
@@ -359,7 +361,7 @@ describe('executeConfigReadCandidates', () => {
           values: {},
         };
       }),
-      reloadTree: vi.fn(async () => null),
+      reloadTree,
       setNodeReadStates: vi.fn(),
       warn,
     });
@@ -368,12 +370,6 @@ describe('executeConfigReadCandidates', () => {
       failures: [
         { nodeId: '02.01.57.00.00.01', nodeName: 'East Panel', status: 'no-cdi' },
         { error: 'timed out', nodeId: '02.01.57.00.00.02', nodeName: 'West Panel', status: 'failed' },
-        {
-          error: '1/2 elements failed',
-          nodeId: '02.01.57.00.00.03',
-          nodeName: 'South Panel',
-          status: 'failed',
-        },
       ],
       nodeReadStates: [
         { nodeId: '02.01.57.00.00.01', name: 'East Panel', percentage: 0, status: 'no-cdi' },
@@ -382,6 +378,10 @@ describe('executeConfigReadCandidates', () => {
       ],
     });
     expect(warn).toHaveBeenCalled();
+    expect(markNodeConfigRead).toHaveBeenCalledTimes(1);
+    expect(markNodeConfigRead).toHaveBeenCalledWith('02.01.57.00.00.03');
+    expect(reloadTree).toHaveBeenCalledTimes(1);
+    expect(reloadTree).toHaveBeenCalledWith('02.01.57.00.00.03');
   });
 });
 

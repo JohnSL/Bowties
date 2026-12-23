@@ -1,3 +1,11 @@
+<script module lang="ts">
+  export interface PillItem {
+    value: number;
+    label: string;
+    description?: string;
+  }
+</script>
+
 <script lang="ts">
   /**
    * PillSelector — Fluent UI–styled searchable dropdown pill for selecting from a list.
@@ -15,12 +23,6 @@
    * Spec: plan-cdiConfigNavigator, Step 1.
    */
   import { onMount, onDestroy } from 'svelte';
-
-  export interface PillItem {
-    value: number;
-    label: string;
-    description?: string;
-  }
 
   /** Available items to select from */
   export let items: PillItem[] = [];

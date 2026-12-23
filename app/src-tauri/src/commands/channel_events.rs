@@ -19,7 +19,7 @@ pub enum ChannelResolutionBinding {
     /// Signal-indication channel (green/red outputs). No observable state
     /// events until Spec 020 E4; resolves to an empty map.
     #[serde(rename_all = "camelCase")]
-    SignalLccRgOutputs { green_output: u32, red_output: u32 },
+    SignalLccRgOutputs {},
 }
 
 /// Role the resolver should match against the CDI tree (`producer` for
@@ -101,14 +101,9 @@ pub async fn resolve_channel_event_ids(
                             *row_ordinal,
                         )
                     }
-                    ChannelResolutionBinding::SignalLccRgOutputs {
-                        green_output,
-                        red_output,
-                    } => bowties_core::channel_events::resolve_signal_lcc_rg_outputs_path_prefix(
-                        tree,
-                        *green_output,
-                        *red_output,
-                    ),
+                    ChannelResolutionBinding::SignalLccRgOutputs {} => {
+                        bowties_core::channel_events::resolve_signal_lcc_rg_outputs_path_prefix(tree)
+                    }
                 };
 
                 match path_prefix {

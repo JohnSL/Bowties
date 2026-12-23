@@ -43,6 +43,29 @@ Open candidates:
 
 ## Entries
 
+### Two frontend board-name rules (open, 2026-12-20, Spec 022 S8b)
+- **Area**: `components/SignalLcc/signalLccLabel.ts` (`signalLccName`: user name, else "model · address") and `layout/effectiveLayoutStore.svelte.ts` `resolveNodeNameForKey` / `boardName` (user name, else model).
+- **Risk**: the editors (picker, Wiring step labels) and the Panel card / Channels panel can label the same board differently when it has no user name.
+- **Evidence**: S8b moved the Panel Wiring step onto `signalLccName` to match the ABS step and the picker; `boardName` stays on the card side.
+- **Suggested action**: make one helper the owner (likely `resolveNodeParts`-based) and have the other delegate.
+
+### Panel pin clashes read claimants twice (open, 2026-12-20, Spec 022 S8b)
+- **Area**: `facility_check::panel_pin_clashes` calls `output_claimants(tree)` directly; the editors read `SignalOutput::claimants()` from profile-backed hosts.
+- **Risk**: the two paths classify the same scan, but `panel_pin_clashes` reports a same-panel other-row claimant as a clash while `check_lamp` skips it. Small divergence, same underlying scan.
+- **Suggested action**: align the SamePanelOtherRow rule when either path next changes.
+
+### Facility expectations recompile every facility on each call (open, 2026-12-20)
+- **Area**: `bowties_core::managed_fields::layout_expectations` → `facility_check::compile_saved_facility` (Spec 022 S8).
+- **Risk**: every mismatch refresh and every re-read recompiles every saved ABS and Panel facility in the layout, and per-node callers (`derive_mismatches(layout, key)`, `apply_reread_read`) still pay the cost of the whole layout. This is cheap at today's layout sizes, but it grows with the number of facilities times their signals and lamps.
+- **Evidence**: `layout_expectations` builds `by_node` for the whole layout; `app/src-tauri/src/reread/mod.rs` calls it once per re-read and filters to the node.
+- **Suggested action**: if profiling shows refresh latency, memoize per `LayoutState.revision` (S6 D2's revision already bumps on every mutator) rather than storing produced values, which ADR-0004 2026-12-13 rejects.
+
+### svelte-check kept at zero errors (resolved, 2026-12-20)
+- **Area**: frontend type checking (`app/`, `npx svelte-check --threshold error`); `app/run-all-tests.ps1` (a convenience runner) does not run it.
+- **Risk**: vitest does not type-check, so type drift accumulates unseen. It had reached 112 errors: stale test fixtures for retired fields (`connectorSelections`, `bowtieEventId`, `counts.written`), untyped `vi.fn()` mocks, a removed type name, and the layout API types missing the backend's `mergGridConnectSerial` adapter and `xonXoff` flow control.
+- **Evidence**: cleared to 0 errors on 2026-12-20 (spec 022 branch). Most cases were type-only; none changed runtime behavior.
+- **Resolution**: `product/quality/testing-strategy.md` requires `npm run check` with 0 errors for any `app/src/**` change, and `feature-finish` step 9 runs it with the complete runner before the local squash merge. CI on `main` runs after merge only, so it is not the gate. `run-all-tests.ps1` stays a convenience runner and does not run svelte-check.
+
 ### lcc-rs per-peer inbound routing breaks under bus load (open, 2026-11-23)
 - **Area**: `lcc-rs` `PeerSessionRegistry` `demux_loop` / `route_frame` and `PeerSession` lag recovery (`handle_inbound_lag`, `on_memory_read_frame`).
 - **Observed**: on the E3b-1 bench a Signal LCC restarting after Update Complete flooded its per-peer inbox. The Lagged marker made the session resend a read before acknowledging the reply; the board answered 0x2020 (resend allowed), which reads ignore, and the read timed out.
@@ -54,7 +77,61 @@ Open candidates:
 - **Resolved (E3b-0, 2026-11-23)**: `AppState.offline_changes_cache` is gone. Every IPC reads and writes rows through `LayoutState` (`upsert_pending_change`, `remove_pending_changes`, `set_pending_changes`); a Sync apply or session build removes rows from `LayoutState` directly, and `sync_layout_drafts` no longer copies rows in. The concept is named Pending Change in code; the file stays `offline-changes.yaml`.
 - **Resolved (E3b-1, 2026-11-23)**: the node tree's `modified_value` layer, the draft-to-backend mirror and `write_modified_values` are gone. Save and the Sync Panel write through one writer (`bowties-core/src/sync/writer.rs`), and "still waiting" is one predicate (`is_waiting` / `isWaitingPendingChange`).
 - **Watch**: `is_waiting` counts `Skipped` rows as waiting, but no code sets `Skipped` today. If E3b-2 or the Sync Panel starts persisting it, decide whether skipped rows show in the effective tree and the waiting count.
-- **Open**: the catalog still builds its own overlay instead of reading `effective_config_tree`. Tracked in `specs/backlog.md` ("Bowtie catalog reads configuration through the effective view").
+- **Open**: the catalog still builds its own overlay instead of reading `effective_config_tree`. Tracked in `specs/backlog.md` ("Bowtie catalog reads configuration through the effective view"). Planned: Spec 022 slice S10 points the catalog at a shared event-usage helper over the effective trees.
+
+### Two effective views of configuration values (open, 2026-12-13)
+- **Area**: the frontend tree view (`nodeTreeStore` from `get_node_tree`, captured over saved, with Pending Changes and `configChangesStore` drafts laid on top in the frontend), and the backend `LayoutState::effective_config_tree` (the same layers, synced through `sync_config_drafts`).
+- **Risk**: the two layering rules can diverge, so a value the UI shows differs from what backend readers (signaling facts, channel events, Spec 022 mismatches) see. Each new layer or precedence change must be made twice.
+- **Evidence**: Spec 022 `/design` (2026-12-13). Mismatches are derived in the backend, but field display uses the frontend overlay.
+- **Suggested action**: no refactor in Spec 022, which adds no layer (its captured layer contract keeps one base). If a future change touches precedence, consider making the backend effective view the single source and having the frontend render it.
+
+### Two constraint evaluators kept equal by fixtures (open, 2026-12-19, Spec 022 S6)
+- **Area**: `bowties-core` `profile::constraint_state` (owner) and `app/src/lib/utils/connectorConstraints.ts` (mirror).
+- **Risk**: a rule-combination change made on one side only. The shared fixtures (`bowties-core/tests/fixtures/constraint_state/`, run by `cargo test --test constraint_state_fixtures` and `connectorConstraints.test.ts`) catch it only when a fixture covers the case. One known quirk is pinned: replication matching takes the deepest `#N` step whose base matches the rule path, so the no-`#N` fallback applies only when no step has a matching suffix.
+- **Evidence**: ADR-0013 2026-12-19; S6 D1.
+- **Suggested action**: add a fixture with every combining-rule change. A later direction (not scheduled): ship per-leaf constraint state on the tree from the core evaluator and retire the TS copy. Weigh this against the TS evaluator's instant reaction to unsaved daughterboard selections.
+
+### Managed-field summaries load through a store demand hook (open, 2026-12-19, Spec 022 S6)
+- **Area**: `stores/mismatches.svelte.ts` `setDemandHandler` / `demandManagedFields`, `effectiveLayoutStore.managedFieldsForNode`, `mismatchRefreshOrchestrator`.
+- **Risk**: a facade getter that triggers a load is a side effect on read. The facade cannot import the orchestrator (import cycle through `facilityOrchestrator`), so the orchestrator registers a callback on the store in `start()` and clears it in `stop()`. A second registrant, or a read before `start()`, would load nothing.
+- **Evidence**: S6 batch 5 and the refactor review. The alternatives were the orchestrator watching selection or visibility owned by routes, or an observed set of demanded keys, which is the same hook written as state.
+- **Suggested action**: revisit if a second on-demand derived view appears. A shared "demanded keys" store owned by the orchestration layer could serve both.
+
+### Unread leaves get no managed-field expectation (open, 2026-12-19, Spec 022 S6)
+- **Area**: `managed_fields` builds expectation paths from `layout::flatten_tree_leaves`, which omits leaves with no value.
+- **Risk**: a managed field the node has never returned a value for is missing from the expectations and from "Managed by Bowties". It cannot be a value mismatch, but S9 (CDI change: added or removed fields) may need it.
+- **Evidence**: S6 batch 2. `layout::capture::walk_leaf_paths` (private) would give paths for unread leaves.
+- **Suggested action**: when S9 is tasked, decide whether to make `walk_leaf_paths` `pub(crate)` and index through it.
+
+### Captured layer has a mixed contract (resolved 2026-12-13, Spec 022 S3)
+- **Area**: `bowties-core/src/layout/state.rs` (`config_tree_mut`, `captured`), `commands/cdi.rs` write-backs (~L1863, ~L2688, ~L2729), `commands/sync_panel.rs` (~L611), `commands/layout_capture.rs` save snapshot building.
+- **Risk**: `config_tree_mut` falls through to the saved tree when no captured tree exists, so write-backs mutate the saved layer on some nodes and the captured layer on others. Save builds snapshots from proxy data and stamps `capturedAt` at save time. "Unsaved actual values" cannot be detected or discarded.
+- **Evidence**: Spec 022 `/design` (2026-12-13); ADR-0015 2026-12-13 extension.
+- **Suggested action**: Spec 022 slice S3 (captured layer contract: only reads create unsaved differences, confirmed writes update both layers, Save commits captured into saved, Discard drops it).
+
+### Partial reads were committed to the layout (resolved 2026-12-13, Spec 022 S2)
+- **Area**: `app/src-tauri/src/commands/cdi.rs` `read_all_config_values`, `config_read.rs`, `LayoutState::install_read_tree`.
+- **Risk (was)**: a first read that aborted on a batch error still merged the bytes it got into the captured layer and stamped a read time. A node already in the layout then held a mix of old and new values that looked `Complete`, and a new node was saved `Partial`.
+- **Evidence**: Spec 022 S2 review (D1 revised, approved 2026-12-13).
+- **Resolution**: the read stage returns a Complete/Failed/Cancelled buffer and commits nothing; only a Complete read is installed (`commit_first_read`). "Complete" means every element's bytes arrived; parse failures do not count.
+
+### Save's "keep previous Complete snapshot when fresh is Partial" guard is still reachable (open, 2026-12-13)
+- **Area**: `app/src-tauri/src/commands/layout_capture.rs` (~L382-397), `bowties-core/src/layout/capture.rs` `build_node_snapshot`.
+- **Risk**: low. Reads no longer produce partial trees, but a `Partial` snapshot still comes from a live node with no captured or saved tree (never read this session) and from a tree installed by the `get_node_tree` slow path (`set_config_tree`, no values). The guard protects a saved `Complete` snapshot in those cases, so it must stay until those paths stop reaching Save.
+- **Evidence**: Spec 022 S2 refactor pass; core tests `missing_value_yields_partial_capture` and the missing-tree test.
+- **Suggested action**: revisit when Save builds every snapshot from `LayoutState` only (no proxy fallback); then a node with no tree would be excluded rather than saved `Partial`.
+
+### Re-read failure reasons are classified from error text (open, 2026-12-13)
+- **Area**: `app/src-tauri/src/config_read.rs` `classify_read_error`; `reread/mod.rs`.
+- **Risk**: timeout / offline / read-error are told apart by matching `PeerError` message text, so a wording change in `lcc-rs` or the session layer silently reclassifies a failure. A failed `capturedAt` file write is also reported as `readError`.
+- **Evidence**: Spec 022 S2 batch 3 and batch 4 reports.
+- **Suggested action**: carry a typed error kind from `PeerSessionHandle::read_memory` to the read stage instead of a string, and give a file-write failure its own reason, when the next change touches these paths.
+
+### Unsaved-capture predicate compares by address; the re-read compares by path (open, 2026-12-16)
+- **Area**: `bowties-core/src/layout/state.rs` `has_unsaved_capture` (space + address via `leaf_values`), `bowties-core/src/reread/mod.rs` `reconcile_reread` (CDI path), and the Pending Change dispositions (space + offset, R7).
+- **Risk**: low while the node's CDI is unchanged, because address and path identify the same field one-to-one. After a firmware/CDI change the two disagree: a moved field reads as a change by address but not by path, and dispositions matched by address can hit the wrong field.
+- **Evidence**: Spec 022 S2 D4 note and the S4 tasking re-cut (2026-12-16).
+- **Suggested action**: Spec 022 S9 (CDI change) aligns the predicate to path, and turns every waiting Pending Change into a conflict when the CDI changed (FR-026a). Path-based write addressing stays in issue #32.
 
 ### SNIP/PIP timeout resend: a deliberate JMRI divergence (resolved 2026-11-20, #28)
 - **Area**: `lcc-rs/src/peer_session.rs` (`handle_deadline`, `issue_snip_request` / `issue_pip_request`, `cached_snip` / `cached_pip`) and `bowties-core/src/node_proxy.rs` (the SNIP/PIP cache-hit gate).

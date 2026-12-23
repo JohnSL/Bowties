@@ -1,7 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import type { PanelWiringFacts, PinOwner } from '$lib/api/panels';
+import type { PanelWiringFacts } from '$lib/api/panels';
+import type { PinClaimant } from '$lib/api/signaling';
 import { nodeInfoStore } from '$lib/stores/nodeInfo';
+import { mismatchesStore } from '$lib/stores/mismatches.svelte';
+import type { MismatchDto, PinClashDto } from '$lib/api/reread';
 import type { DiscoveredNode } from '$lib/api/tauri';
 import { BOARD_NODE, OTHER_BOARD_NODE, wiringFacts } from './panelEditorTestSupport';
 
@@ -11,6 +14,7 @@ const createPanelFacilityMock = vi.fn();
 vi.mock('$lib/orchestration/facilityOrchestrator', () => ({
   createPanelFacility: createPanelFacilityMock,
   syncDraftsForComposition: vi.fn(async () => undefined),
+  runFacilityCheck: vi.fn(async () => ({ issues: [], edits: [] })),
 }));
 
 const { default: PanelEditor } = await import('./PanelEditor.svelte');
@@ -22,7 +26,7 @@ const DETECTED = [
   { blockId: 'block:b', name: 'Main 2' },
 ];
 
-async function openOnWiring(owners: Record<number, PinOwner> = {}, blocks = DETECTED) {
+async function openOnWiring(owners: Record<number, PinClaimant> = {}, blocks = DETECTED) {
   panelWiringFactsMock.mockResolvedValue(wiringFacts(owners));
   panelEditorActions.startPanelEditor('Fascia');
   for (const block of blocks) panelEditorActions.addBlock(block);
@@ -69,6 +73,20 @@ describe('Panel editor Wiring step', () => {
     for (const head of ['H1', 'H2', 'H3', 'H4']) expect(grid).toHaveTextContent(head);
     expect(pin(/^#1 H1-G: Free/)).toBeInTheDocument();
     expect(pin(/^#16 H4-L: Free/)).toBeInTheDocument();
+  });
+
+  it('labels boards with the shared display name', async () => {
+    const facts = wiringFacts();
+    panelWiringFactsMock.mockResolvedValue(facts);
+    panelEditorActions.startPanelEditor('Fascia');
+    panelEditorActions.addBlock(DETECTED[0]);
+    render(PanelEditor, { props: { view: panelEditorStore, actions: panelEditorActions, detectedBlocks: DETECTED } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Next: Wiring' }));
+    await waitFor(() => expect(panelEditorStore.factsLoaded).toBe(true));
+    await fireEvent.click(row('Main 1'));
+    await fireEvent.click(pin(/^#9 H3-G/));
+    expect(within(row('Main 1')).getByText('Eagle Creek Fascia · #9 H3-G')).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Pins on Eagle Creek Fascia' })).toBeInTheDocument();
   });
 
   it('chooses another board through the picker dialog and shows its pins', async () => {
@@ -128,6 +146,37 @@ describe('Panel editor Wiring step', () => {
     expect(pin(/^#9 H3-G: Free/)).toBeInTheDocument();
   });
 
+  it('shows the selected block\'s own pin as also used by the other claimant, and a click still clears it', async () => {
+    const facts = wiringFacts({ 9: { kind: 'mast', mast: 1, facility: { facilityId: 'f-1', name: 'Main ABS' } } });
+    facts.boards[0].pins[8].claimants.push({ kind: 'directLamp', row: 5, description: 'Yard lamp' });
+    panelWiringFactsMock.mockResolvedValue(facts);
+    panelEditorActions.startPanelEditor('Fascia');
+    panelEditorActions.addBlock(DETECTED[0]);
+    render(PanelEditor, { props: { view: panelEditorStore, actions: panelEditorActions, detectedBlocks: DETECTED } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Next: Wiring' }));
+    await waitFor(() => expect(panelEditorStore.factsLoaded).toBe(true));
+    await fireEvent.click(row('Main 1'));
+    panelEditorStore.seatLamp(panelEditorStore.entries[0].entryId, BOARD_NODE, 9);
+
+    const own = await screen.findByRole('button', { name: '#9 H3-G: This block, in conflict: also used by Main ABS and Outside Bowties · “Yard lamp”' });
+    expect(own).toBeEnabled();
+    expect(own).toHaveTextContent('Also used by Main ABS and Outside Bowties · “Yard lamp”');
+    expect(own.querySelector('[data-testid="attention-mark"]')).not.toBeNull();
+    expect(own).toHaveClass('conflict');
+    expect(screen.getByText('Selected · in conflict')).toBeInTheDocument();
+    await fireEvent.click(own);
+    expect(panelEditorStore.lampFor(panelEditorStore.entries[0].entryId)).toBeNull();
+  });
+
+  it('shows what blocks a lamp, on the block and in the lamp pane', async () => {
+    await openOnWiring();
+    const [entry] = panelEditorStore.entries;
+    panelEditorStore.acceptCheck([{ code: 'pinOwnedElsewhere', entryId: entry.entryId, nodeKey: BOARD_NODE, output: 8, detail: 'Pin 8 is used by Main ABS.' }], []);
+    await fireEvent.click(row('Main 1'));
+    expect(within(row('Main 1')).getByText('blocked')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('Pin 8 is used by Main ABS.');
+    expect(within(row('Main 2')).queryByText('blocked')).toBeNull();
+  });
   it("shows another block's pin as used by that block and not choosable", async () => {
     await openOnWiring();
     await fireEvent.click(row('Main 1'));
@@ -138,17 +187,17 @@ describe('Panel editor Wiring step', () => {
 
   it('disables pins used by another facility and shows outside pins by their Lamp Description', async () => {
     await openOnWiring({
-      1: { kind: 'facility', facilityId: 'abs-1', name: 'Mainline Eastbound' },
-      16: { kind: 'outside', row: 3, description: 'Aisle light' },
+      1: { kind: 'mast', mast: 1, facility: { facilityId: 'abs-1', name: 'Mainline Eastbound' } },
+      16: { kind: 'directLamp', row: 3, description: 'Aisle light' },
     });
     await fireEvent.click(row('Main 1'));
-    expect(pin(/^#1 H1-G: Mainline Eastbound/)).toBeDisabled();
+    expect(pin(/^#1 H1-G: Used by Mainline Eastbound/)).toBeDisabled();
     expect(pin(/^#16 H4-L: Outside Bowties/)).toBeEnabled();
     expect(screen.getByText('Outside Bowties · “Aisle light”')).toBeInTheDocument();
   });
 
   it('opens the shared release card for an outside pin, and confirming releases it and seats the lamp', async () => {
-    await openOnWiring({ 16: { kind: 'outside', row: 3, description: 'Aisle light' } });
+    await openOnWiring({ 16: { kind: 'directLamp', row: 3, description: 'Aisle light' } });
     await fireEvent.click(row('Main 1'));
     await fireEvent.click(pin(/^#16 H4-L: Outside Bowties/));
     expect(screen.queryByText(/cannot be used here/)).not.toBeInTheDocument();
@@ -168,7 +217,7 @@ describe('Panel editor Wiring step', () => {
   });
 
   it('shows what the backend could not release as an error note', async () => {
-    await openOnWiring({ 16: { kind: 'outside', row: 3, description: 'Aisle light' } });
+    await openOnWiring({ 16: { kind: 'directLamp', row: 3, description: 'Aisle light' } });
     await fireEvent.click(row('Main 1'));
     await fireEvent.click(pin(/^#16 H4-L: Outside Bowties/));
     panelWiringFactsMock.mockResolvedValue({ ...wiringFacts({}), releaseIssues: [{ nodeKey: BOARD_NODE, detail: 'Board has no row 3' }] });
@@ -208,5 +257,97 @@ describe('Panel editor Wiring step', () => {
     expect(createPanelFacilityMock).toHaveBeenCalledTimes(1);
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not save');
     expect(screen.getByRole('button', { name: 'Back' })).toBeInTheDocument();
+  });
+});
+
+describe("Panel editor Wiring step: a block's facility warnings at the block (Spec 022 / S8c T10)", () => {
+  const ENTRY = 'e1';
+  const MISMATCH: MismatchDto = {
+    nodeKey: BOARD_NODE, path: 'seg:0/elem:0', space: 253, offset: '0x00000010', elementPath: null,
+    kind: 'valueBreaksRule', effectiveValue: '8', rule: { kind: 'fixed', value: '10' },
+    owner: { kind: 'facility', facilityId: 'p-1', name: 'Fascia', partId: ENTRY, role: { kind: 'panelLamp', field: 'pin' } },
+    restoreValue: '10', resolutions: ['restore', 'changeSetup', 'leave'], explanations: [],
+  };
+  const CLASH: PinClashDto = {
+    facilityId: 'p-1', entryId: ENTRY, nodeKey: BOARD_NODE, pin: 8,
+    claimant: { kind: 'mast', mast: 1, facility: { facilityId: 'f-1', name: 'Main ABS' } },
+  };
+
+  async function openSavedOnWiring(facts = wiringFacts()) {
+    panelWiringFactsMock.mockResolvedValue(facts);
+    panelEditorActions.startPanelEditor('Fascia');
+    panelEditorStore.startEdit({
+      facilityId: 'p-1', name: 'Fascia', litWhen: 'occupied',
+      entries: [
+        { entryId: ENTRY, blockId: 'block:a', blockName: 'Main 1', lamp: { nodeKey: BOARD_NODE, output: 8 } },
+        { entryId: 'e2', blockId: 'block:b', blockName: 'Main 2' },
+      ],
+    });
+    render(PanelEditor, { props: { view: panelEditorStore, actions: panelEditorActions, detectedBlocks: DETECTED } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Next: Wiring' }));
+    await waitFor(() => expect(panelEditorStore.factsLoaded).toBe(true));
+  }
+
+  beforeEach(() => {
+    nodeInfoStore.set(new Map([[BOARD_NODE, snipNode('Eagle Creek Fascia')]]));
+    panelEditorStore.reset();
+    panelWiringFactsMock.mockReset();
+  });
+  afterEach(() => mismatchesStore.reset());
+
+  it('marks a block that has only a mismatch with a warning chip, beside its wired chip', async () => {
+    mismatchesStore.replace({ mismatches: [MISMATCH], unchecked: [], pinClashes: [] }, 1);
+    await openSavedOnWiring();
+    expect(within(row('Main 1')).getByText('warning')).toBeInTheDocument();
+    expect(within(row('Main 1')).getByText('wired')).toBeInTheDocument();
+    expect(within(row('Main 2')).queryByText('warning')).toBeNull();
+  });
+
+  it("shows the selected block's mismatch in its lamp pane, not another block's", async () => {
+    mismatchesStore.replace({ mismatches: [MISMATCH], unchecked: [], pinClashes: [] }, 1);
+    await openSavedOnWiring();
+    await fireEvent.click(row('Main 2'));
+    expect(screen.queryByText(/the saved setting is 10/)).toBeNull();
+    await fireEvent.click(row('Main 1'));
+    const lampPane = screen.getByRole('region', { name: 'Lamp' });
+    expect(within(lampPane).getByText(/Lamp pin is 8; the saved setting is 10\./)).toBeInTheDocument();
+  });
+
+  it('shows a pin clash once, in the lamp pane, and names the other user the same way in the pin sub-label', async () => {
+    mismatchesStore.replace({ mismatches: [], unchecked: [], pinClashes: [CLASH] }, 1);
+    const facts = wiringFacts({ 8: { kind: 'directLamp', row: 8, facility: { facilityId: 'p-1', name: 'Fascia' } } });
+    facts.boards[0].pins[7].claimants.push({ kind: 'mast', mast: 1, facility: { facilityId: 'f-1', name: 'Main ABS' } });
+    await openSavedOnWiring(facts);
+    await fireEvent.click(row('Main 1'));
+    const lampPane = screen.getByRole('region', { name: 'Lamp' });
+    expect(within(lampPane).getAllByText(/is also used by Main ABS/)).toHaveLength(1);
+    const own = within(lampPane).getByRole('button', { name: /^#8 H2-L/ });
+    expect(own).toHaveTextContent('Also used by Main ABS');
+    expect(own).toHaveAccessibleName('#8 H2-L: This block, in conflict: also used by Main ABS');
+    expect(within(row('Main 1')).getByText('warning')).toBeInTheDocument();
+  });
+
+  it('drops the pin-clash warning, in the lamp pane and on the row, when the block moves to a free pin', async () => {
+    mismatchesStore.replace({ mismatches: [], unchecked: [], pinClashes: [CLASH] }, 1);
+    await openSavedOnWiring();
+    await fireEvent.click(row('Main 1'));
+    const lampPane = screen.getByRole('region', { name: 'Lamp' });
+    expect(within(lampPane).getByText(/is also used by Main ABS/)).toBeInTheDocument();
+    expect(within(row('Main 1')).getByText('warning')).toBeInTheDocument();
+
+    await fireEvent.click(within(lampPane).getByRole('button', { name: /^#7 /, hidden: true }));
+
+    expect(within(lampPane).queryByText(/is also used by/)).toBeNull();
+    expect(within(row('Main 1')).queryByText('warning')).toBeNull();
+  });
+
+  it('brings the pin-clash warning back when the block returns to the clashing pin', async () => {
+    mismatchesStore.replace({ mismatches: [], unchecked: [], pinClashes: [CLASH] }, 1);
+    await openSavedOnWiring();
+    await fireEvent.click(row('Main 1'));
+    const lampPane = screen.getByRole('region', { name: 'Lamp' });
+    await fireEvent.click(within(lampPane).getByRole('button', { name: /^#7 /, hidden: true }));
+    await fireEvent.click(within(lampPane).getByRole('button', { name: /^#8 /, hidden: true }));
+    expect(within(lampPane).getByText(/is also used by Main ABS/)).toBeInTheDocument();
   });
 });

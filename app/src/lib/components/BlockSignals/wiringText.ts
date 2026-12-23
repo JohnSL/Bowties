@@ -1,6 +1,9 @@
 /** Product wording for the problems found when checking the signals' wiring. */
 import type { ComposeIssue, ComposeIssueCode, SignalOutputHost } from '$lib/api/signaling';
 import type { WiringAttentionItem } from '$lib/stores/blockSignalsEditor.svelte';
+import type { ClaimantNaming } from '$lib/utils/pinOwnerText';
+import { outputInUseText, signalLampMixedText } from '$lib/utils/wiringIssueText';
+import type { FacilityWarning } from '$lib/utils/facilityWarningText';
 
 /** Issues worded from the Logic numbers they name, so they are not in `ISSUE_TEXT`. */
 type LogicIssueCode = Extract<ComposeIssueCode, `logic${string}`>;
@@ -29,19 +32,13 @@ const ISSUE_TEXT: Record<Exclude<ComposeIssueCode, LogicIssueCode | DetailIssueC
   releaseInvalid: 'A released mast or lamp can no longer be released.',
 };
 
-/** Which pin and owner an outputInUse issue names, as words; null when the issue does not say. */
-function outputInUseText(issue: ComposeIssue, outputs: SignalOutputHost['outputs']): string | null {
-  const conflict = issue.bindingIssue;
-  if (conflict?.kind === 'signalOutputHeldBySignal') {
-    const label = outputs.find((output) => output.ordinal === conflict.output)?.label ?? `#${conflict.output}`;
-    return `${label} is already used by ${conflict.holderName}. Choose a free pin.`;
-  }
-  if (conflict?.kind !== 'signalOutputConflict') return null;
-  const pin = outputs.find((output) => output.ordinal === conflict.output);
-  const label = pin?.label ?? `#${conflict.output}`;
-  return pin?.facility
-    ? `${label} is used by ${pin.facility.name}.`
-    : `${label} is used by ${conflict.owner}, configured outside Bowties.`;
+/**
+ * The lamp a mismatch warning is about, from the structured role its emit stage set; null for a
+ * warning about the signal as a whole (an unused lamp, a panel field, no role).
+ */
+export function lampOfWarning(warning: FacilityWarning): 'red' | 'green' | null {
+  if (warning.kind !== 'mismatch' || warning.role?.kind !== 'signalLamp') return null;
+  return warning.role.lamp === 'unused' ? null : warning.role.lamp;
 }
 
 /** "Logic 3", "Logic 3 and 5", "Logic 3, 5 and 7"; null when the issue names none. */
@@ -68,6 +65,9 @@ function logicIssueText(issue: ComposeIssue & { code: LogicIssueCode }): string 
   }
 }
 
+/** Names facilities only, for a caller that cannot resolve parts. */
+const NO_PARTS: ClaimantNaming = { partName: () => null };
+
 const MISSING_TEXT: Record<Extract<WiringAttentionItem, { kind: 'missing' }>['what'], string> = {
   signalLcc: 'Choose a Signal LCC for this signal.',
   redPin: 'Choose a pin for the red lamp.',
@@ -75,14 +75,16 @@ const MISSING_TEXT: Record<Extract<WiringAttentionItem, { kind: 'missing' }>['wh
 };
 
 /** One Wiring attention item in words: a missing choice or a check issue. */
-export function attentionText(item: WiringAttentionItem, outputs: SignalOutputHost['outputs']): string {
-  return item.kind === 'missing' ? MISSING_TEXT[item.what] : issueText(item.issue, outputs);
+export function attentionText(item: WiringAttentionItem, outputs: SignalOutputHost['outputs'], naming: ClaimantNaming = NO_PARTS): string {
+  if (item.kind === 'missing') return MISSING_TEXT[item.what];
+  if (item.kind === 'mixed') return signalLampMixedText(item.issue.lamp, item.issue.pins, outputs);
+  return issueText(item.issue, outputs, naming);
 }
 
 /** `outputs` are the chosen Signal LCC's pins, used to name the pin an issue is about. */
-export function issueText(issue: ComposeIssue, outputs: SignalOutputHost['outputs']): string {
+export function issueText(issue: ComposeIssue, outputs: SignalOutputHost['outputs'], naming: ClaimantNaming = NO_PARTS): string {
   if (issue.code === 'outputInUse') {
-    const named = outputInUseText(issue, outputs);
+    const named = outputInUseText(issue, outputs, naming);
     if (named) return named;
   }
   if (issue.code.startsWith('logic')) {

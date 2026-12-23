@@ -5,6 +5,7 @@
 //! (Phase 3 / US1) and relevance rule annotations (Phase 4 / US2, stub for
 //! now) to a `NodeConfigTree`.
 
+pub mod constraint_state;
 pub mod types;
 pub mod resolver;
 

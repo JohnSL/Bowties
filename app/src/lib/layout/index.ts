@@ -37,7 +37,8 @@ import { makeValueResolver } from '$lib/utils/displayResolution';
 import { resolveNodeDisplayName, resolveEffectiveUserName, resolveNodePartsFromSnip, type NodeDisplayParts } from '$lib/utils/nodeDisplayName';
 import { toCanonicalNodeKey, isPlaceholderInput, type NodeKeyInput } from '$lib/utils/nodeKey';
 import type { LeafConfigNode, TreeConfigValue } from '$lib/types/nodeTree';
-import { buildElementLabel } from '$lib/types/nodeTree';
+import { buildElementLabel, isGroup, isLeaf, type ConfigNode } from '$lib/types/nodeTree';
+import { effectiveNodeStore } from './effectiveNodeStore.svelte';
 import type { ElementSelection } from '$lib/types/bowtie';
 import { get } from 'svelte/store';
 
@@ -45,6 +46,8 @@ import { get } from 'svelte/store';
 
 export { effectiveLayoutStore } from './effectiveLayoutStore.svelte';
 export { effectiveNodeStore, type NodeOrigin, type DirtyBreakdown } from './effectiveNodeStore.svelte';
+export type { MismatchDto, OwnerDto, ManagedFieldSummaryDto } from '$lib/api/reread';
+export type { FacilityWarning, BoardOutcome } from '$lib/utils/facilityWarningText';
 
 /**
  * `makeValueResolver(nodeId)` returns a `(leaf) → value` closure suitable for
@@ -182,6 +185,8 @@ export function buildElementSelection(leaf: LeafConfigNode, nodeId: NodeKeyInput
   };
 }
 
+export { describeChangedField } from './describeChangedField';
+
 // ── Save and discard workflows ───────────────────────────────────────────────
 
 export { discardLayoutEdits } from '$lib/orchestration/layoutDiscardOrchestrator';
@@ -294,9 +299,30 @@ export function recordConfigDraft(editKey: string, value: TreeConfigValue): void
   configChangesStore.set(editKey, value);
 }
 
-export function configChangeLayers(...args: Parameters<typeof configChangesStore.changeLayers>) {
-  return configChangesStore.changeLayers(...args);
+/**
+ * True when any descendant leaf of `children` holds an unsaved value (a draft
+ * or a change read from the node). Shared by the sidebar rows and group tabs.
+ */
+export function hasUnsavedInChildren(nodeKey: string, children: ConfigNode[]): boolean {
+  for (const child of children) {
+    if (isLeaf(child)) {
+      if (effectiveNodeStore.hasUnsavedValueAt(nodeKey, child)) return true;
+    } else if (isGroup(child) && hasUnsavedInChildren(nodeKey, child.children)) {
+      return true;
+    }
+  }
+  return false;
 }
+
+export function fieldChangeLayers(...args: Parameters<typeof effectiveNodeStore.fieldChangeLayers>) {
+  return effectiveNodeStore.fieldChangeLayers(...args);
+}
+
+export function hasUnsavedLayer(...args: Parameters<typeof effectiveNodeStore.hasUnsavedLayer>) {
+  return effectiveNodeStore.hasUnsavedLayer(...args);
+}
+
+export type { FieldChangeLayer, FieldChangeLayerType } from './effectiveNodeStore.svelte';
 
 export function configHasDraftsForNode(...args: Parameters<typeof configChangesStore.hasDraftsForNode>) {
   return configChangesStore.hasDraftsForNode(...args);

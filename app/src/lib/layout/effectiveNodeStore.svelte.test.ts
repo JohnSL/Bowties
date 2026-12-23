@@ -43,6 +43,7 @@ const { nodeInfoStore } = await import('$lib/stores/nodeInfo');
 const { configReadNodesStore, markNodeConfigRead, clearConfigReadStatus } =
   await import('$lib/stores/configReadStatus');
 const { partialCaptureNodesStore } = await import('$lib/stores/partialCaptureNodes.svelte');
+const { layoutNodeSnapshotsStore } = await import('$lib/stores/layoutNodeSnapshots.svelte');
 const { layoutStore } = await import('$lib/stores/layout.svelte');
 const { configChangesStore } = await import('$lib/stores/configChanges.svelte');
 const { bowtieMetadataStore } = await import('$lib/stores/bowtieMetadata.svelte');
@@ -75,13 +76,13 @@ function liveInfo(canonical: string): DiscoveredNode {
     node_id,
     alias: 0,
     snip_data: null,
-    snip_status: 'NotRequested',
+    snip_status: 'Unknown',
     connection_status: 'Connected',
     last_verified: null,
-    last_seen: null,
+    last_seen: '2026-01-01T00:00:00Z',
     cdi: null,
     pip_flags: null,
-    pip_status: 'NotRequested',
+    pip_status: 'Unknown',
   };
 }
 
@@ -194,6 +195,27 @@ describe('effectiveNodeStore.isConfigRead', () => {
 
 // ── 4. isPersistableInLayout — R5 regression contract ────────────────────────
 
+describe('effectiveNodeStore.savedReadAt', () => {
+  beforeEach(() => {
+    layoutNodeSnapshotsStore.clear();
+  });
+
+  it('returns the saved snapshot capturedAt for dotted and canonical keys', () => {
+    layoutNodeSnapshotsStore.replace([{ nodeKey: LIVE_A, capturedAt: '2026-01-02T03:04:05Z' } as never]);
+    expect(effectiveNodeStore.savedReadAt(LIVE_A)).toBe('2026-01-02T03:04:05Z');
+    expect(effectiveNodeStore.savedReadAt(LIVE_A_DOTTED)).toBe('2026-01-02T03:04:05Z');
+  });
+
+  it('returns capturedAt for placeholder keys', () => {
+    layoutNodeSnapshotsStore.replace([{ nodeKey: PLACEHOLDER, capturedAt: 'tp' } as never]);
+    expect(effectiveNodeStore.savedReadAt(PLACEHOLDER)).toBe('tp');
+  });
+
+  it('returns null for a node not in the saved layout', () => {
+    expect(effectiveNodeStore.savedReadAt(LIVE_B)).toBeNull();
+  });
+});
+
 describe('effectiveNodeStore.isPersistableInLayout', () => {
   it('is false for a live node that has a tree but has not been config-read (R5)', () => {
     nodeTreeStore.setTree(LIVE_A, emptyTree(LIVE_A_DOTTED));
@@ -268,6 +290,106 @@ describe('effectiveNodeStore.unsavedInMemoryNodeIds', () => {
 });
 
 // ── 6. isDirty — R6 regression contract ──────────────────────────────────────
+
+const leafAt = (address: number) => ({ space: 253, address, elementType: 'int' as const });
+
+describe('effectiveNodeStore.hasUnsavedValueAt', () => {
+  it('is false for a field with no draft and no change read from the node', () => {
+    expect(effectiveNodeStore.hasUnsavedValueAt(LIVE_A_DOTTED, leafAt(16))).toBe(false);
+  });
+
+  it('is true for a field with a configuration draft', () => {
+    configChangesStore.set(`${LIVE_A}:253:16`, { type: 'int', value: 5 });
+    expect(effectiveNodeStore.hasUnsavedValueAt(LIVE_A_DOTTED, leafAt(16))).toBe(true);
+    expect(effectiveNodeStore.hasUnsavedValueAt(LIVE_A_DOTTED, leafAt(17))).toBe(false);
+  });
+
+  it('is true for a field changed by a re-read, only for that field', async () => {
+    const { capturedChangesStore } = await import('$lib/stores/capturedChanges.svelte');
+    capturedChangesStore.recordStaged(LIVE_A, [{ space: 253, address: 16 }]);
+    try {
+      expect(effectiveNodeStore.hasUnsavedValueAt(LIVE_A_DOTTED, leafAt(16))).toBe(true);
+      expect(effectiveNodeStore.hasUnsavedValueAt(LIVE_A_DOTTED, leafAt(17))).toBe(false);
+      expect(effectiveNodeStore.hasUnsavedValueAt(LIVE_B, leafAt(16))).toBe(false);
+    } finally {
+      capturedChangesStore.clear();
+    }
+  });
+});
+
+describe('effectiveNodeStore.fieldChangeLayers', () => {
+  const EDIT_KEY = `${LIVE_A}:253:16`;
+
+  it('appends the saved value under the baseline for a field changed by a re-read', async () => {
+    const { capturedChangesStore } = await import('$lib/stores/capturedChanges.svelte');
+    capturedChangesStore.recordStaged(LIVE_A, [{ space: 253, address: 16, oldValue: '5' }]);
+    try {
+      const layers = effectiveNodeStore.fieldChangeLayers(EDIT_KEY, { elementType: 'int' });
+      expect(layers[layers.length - 1]).toEqual({ type: 'saved', value: { type: 'int', value: 5 } });
+      expect(effectiveNodeStore.hasUnsavedLayer(layers)).toBe(true);
+    } finally {
+      capturedChangesStore.clear();
+    }
+  });
+
+  it('falls back to a string layer when the saved value is missing or unparsable', async () => {
+    const { capturedChangesStore } = await import('$lib/stores/capturedChanges.svelte');
+    capturedChangesStore.recordStaged(LIVE_A, [
+      { space: 253, address: 16, oldValue: 'abc' },
+      { space: 253, address: 20, oldValue: null },
+    ]);
+    try {
+      expect(effectiveNodeStore.fieldChangeLayers(EDIT_KEY, { elementType: 'int' }))
+        .toContainEqual({ type: 'saved', value: { type: 'string', value: 'abc' } });
+      expect(effectiveNodeStore.fieldChangeLayers(`${LIVE_A}:253:20`, { elementType: 'int' }))
+        .toContainEqual({ type: 'saved', value: { type: 'string', value: '' } });
+    } finally {
+      capturedChangesStore.clear();
+    }
+  });
+
+  it('has no saved layer, and is not unsaved, for an unchanged field', () => {
+    const layers = effectiveNodeStore.fieldChangeLayers(EDIT_KEY, { elementType: 'int' });
+    expect(layers.some((l) => l.type === 'saved')).toBe(false);
+    expect(effectiveNodeStore.hasUnsavedLayer(layers)).toBe(false);
+  });
+});
+
+describe('effectiveNodeStore.hasUnsavedEditsForNode', () => {
+  it('is false for a node with no edits', () => {
+    expect(effectiveNodeStore.hasUnsavedEditsForNode(LIVE_A_DOTTED)).toBe(false);
+  });
+
+  it('is true for a node with a configuration draft, and not for another node', () => {
+    configChangesStore.set(`${LIVE_A}:253:16`, { type: 'int', value: 5 });
+    expect(effectiveNodeStore.hasUnsavedEditsForNode(LIVE_A_DOTTED)).toBe(true);
+    expect(effectiveNodeStore.hasUnsavedEditsForNode(LIVE_A)).toBe(true);
+    expect(effectiveNodeStore.hasUnsavedEditsForNode(LIVE_B)).toBe(false);
+  });
+
+  it('is true for a node with a Pending Change draft row, and not for another node', () => {
+    pendingChangesStore.upsertConfigChange({
+      nodeId: LIVE_A_DOTTED,
+      space: 251,
+      offset: '0x00000000',
+      baselineValue: '0',
+      plannedValue: '5',
+    });
+    expect(effectiveNodeStore.hasUnsavedEditsForNode(LIVE_A)).toBe(true);
+    expect(effectiveNodeStore.hasUnsavedEditsForNode(LIVE_B)).toBe(false);
+  });
+
+  it('is true for a node whose re-read changes are staged, and not for another node', async () => {
+    const { capturedChangesStore } = await import('$lib/stores/capturedChanges.svelte');
+    capturedChangesStore.recordStaged(LIVE_A, [{ space: 253, address: 16 }]);
+    try {
+      expect(effectiveNodeStore.hasUnsavedEditsForNode(LIVE_A_DOTTED)).toBe(true);
+      expect(effectiveNodeStore.hasUnsavedEditsForNode(LIVE_B)).toBe(false);
+    } finally {
+      capturedChangesStore.clear();
+    }
+  });
+});
 
 describe('effectiveNodeStore.isDirty', () => {
   it('is false when an unread real node is discovered (R6)', () => {

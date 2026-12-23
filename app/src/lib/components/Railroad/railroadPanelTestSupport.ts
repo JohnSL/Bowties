@@ -123,11 +123,60 @@ export async function addBlock(name: string) {
   await waitFor(() => expect(picker).not.toBeInTheDocument());
 }
 
+/**
+ * Stand-in for the backend's get_facility_edit_seed (core maps the saved record and its bindings):
+ * derives the seed from the same stores the test hydrated.
+ */
+export function fakeEditSeed(args: unknown) {
+  const { facilityId } = args as { facilityId: string };
+  const facility = facilitiesStore.facilities.find((f) => f.facilityId === facilityId);
+  if (facility?.panel) {
+    const record = facility.panel;
+    return {
+      kind: 'panel',
+      entries: effectiveLayoutStore.panelCardEntries(facilityId).map((e) => {
+        const litWhen = record.entries.find((entry) => entry.entryId === e.entryId)?.litWhen;
+        return {
+          entryId: e.entryId,
+          blockId: e.blockId,
+          blockName: e.blockName,
+          ...(litWhen ? { litWhen } : {}),
+          ...(e.lamp && e.lamp.pin !== null ? { lamp: { nodeKey: e.lamp.nodeKey, output: e.lamp.pin } } : {}),
+        };
+      }),
+    };
+  }
+  const record = facility?.blockSignals;
+  if (!facility || !record) throw new Error(`No facility '${facilityId}' is saved.`);
+  return {
+    kind: 'blockSignals',
+    line: {
+      facilityId,
+      facilityName: facility.name,
+      direction: record.direction,
+      movements: record.movements,
+      blocks: record.blocks,
+      entranceEnd: record.entranceEnd,
+      exitEnd: record.exitEnd,
+      settings: record.settings,
+      signalOverrides: [],
+      signalNames: Object.fromEntries(record.signals.map((s) => [s.signalId, s.name])),
+      release: [],
+    },
+    wiring: record.signals.flatMap((signal) => {
+      const binding = channelsStore.channels.find((c) => c.id === signal.channelId)?.binding;
+      return binding?.kind === 'signalLccRgOutputs'
+        ? [{ signalId: signal.signalId, nodeKey: binding.nodeKey, ...SAVED_BOARD_PINS }]
+        : [];
+    }),
+  };
+}
+
 /** Route IPC through `ipc` stubs, falling back to the templates list and the fake preview. */
 export function mockIpc(invoke: Invoke, ipc: IpcStubs = {}) {
   invoke.mockImplementation((command: string, args?: unknown) => {
     if (command in ipc) return Promise.resolve(ipc[command](args));
-    if (command === 'sync_layout_drafts') return Promise.resolve(undefined);
+    if (command === 'sync_layout_drafts' || command === 'discard_captured_changes') return Promise.resolve(undefined);
     if (command === 'list_behavior_templates') {
       return Promise.resolve([
         { templateId: 'block-indicator', displayName: 'Block Indicator', slots: [], mapping: [] },
@@ -140,6 +189,7 @@ export function mockIpc(invoke: Invoke, ipc: IpcStubs = {}) {
       ]);
     }
     if (command === 'preview_block_signals') return Promise.resolve(fakePreview((args as { request: BlockSignalsPreviewRequest }).request));
+    if (command === 'get_facility_edit_seed') return Promise.resolve(fakeEditSeed(args));
     throw new Error(`unexpected IPC command: ${command}`);
   });
 }
@@ -307,8 +357,8 @@ export function releaseOutsideIpc(): IpcStubs {
           outputs: [
             { ordinal: 1, label: '#1 H1-G', owner: null },
             { ordinal: 2, label: '#2 H2-R', owner: null },
-            { ordinal: 3, label: '#3 H3-R', owner: free ? null : 'Mast 2' },
-            { ordinal: 4, label: '#4 H3-G', owner: free ? null : 'Mast 2' },
+            { ordinal: 3, label: '#3 H3-R', owner: free ? null : 'Mast 2', claimants: free ? [] : [{ kind: 'mast', mast: 2 }] },
+            { ordinal: 4, label: '#4 H3-G', owner: free ? null : 'Mast 2', claimants: free ? [] : [{ kind: 'mast', mast: 2 }] },
           ],
         }],
         outsideOwners: free ? [] : [{ nodeKey: SIGNAL_NODE, owner: 'Mast 2', matchedLogic: [1], keptLogic: [] }],
@@ -353,7 +403,15 @@ export async function wireFirstSignal(editor: HTMLElement) {
 
 export const SAVED_FACILITY_NAME = 'Cedar Hill — Eastward';
 export const SAVED_FACILITY_ID = 'b01e7a6a-51a3-41d3-a340-b83ca1aa7c34';
+/** The pins the fake board shows for the saved signal (the board owns pins; the binding no longer stores them). */
+const SAVED_BOARD_PINS = { redOutput: 3, greenOutput: 1 };
+
 export const SAVED_SIGNAL_CHANNEL_ID = 'f741d85e-a696-4741-b79a-21a857f9d867';
+
+/** The layout check as the backend derives it when the saved signal's board shows `pins` (red/green output numbers). */
+export function layoutCheckWithBoardPins(pins: { red: number; green: number }) {
+  return { mismatches: [], unchecked: [], pinClashes: [], signalBoardPins: { [SAVED_SIGNAL_CHANNEL_ID]: pins } };
+}
 
 /** The layout as it loads from disk: one saved one-block Automatic Block Signals facility on the Signal LCC (red #3, green #1). */
 export function seedSavedBlockSignals() {
@@ -384,7 +442,7 @@ export function seedSavedBlockSignals() {
     role: 'signal-indication',
     style: 'two-driver-rg-signal',
     ownership: 'user-owned',
-    binding: { kind: 'signalLccRgOutputs', nodeKey: SIGNAL_NODE, greenOutput: 1, redOutput: 3 },
+    binding: { kind: 'signalLccRgOutputs', nodeKey: SIGNAL_NODE },
   } as InformationChannel;
   channelsStore.hydrateBaseline([...blocks, signalChannel]);
   facilitiesStore.hydrateBaseline([facility], [{

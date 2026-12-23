@@ -10,6 +10,8 @@
 
 mod chain;
 pub mod compiler;
+pub mod detection;
+pub mod emit;
 pub mod facts;
 pub mod logic_placement;
 pub mod outputs;
@@ -19,6 +21,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use crate::layout::channels::{ChannelBinding, ChannelRole};
+use crate::layout::facilities::canonical_node_key;
 
 /// A detected block in the facility's list, in travel order.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
@@ -191,6 +194,34 @@ pub struct BlockSignalsRequest {
     /// saved signal ID, so names and channels stay attached across edits.
     #[serde(default)]
     pub saved_signals: Vec<SavedSignalIdentity>,
+    /// The saved signals' masts and lamp pins as the board holds them, filled
+    /// by the backend from the layout. The check reads a mixed lamp from here,
+    /// and the preview's own-mast rule (a pin held only by the facility's own
+    /// masts is free to it) uses the masts.
+    #[serde(default)]
+    pub signal_boards: Vec<SavedSignalBoard>,
+}
+
+/// One saved signal's mast and its lamps' pins on the board.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedSignalBoard {
+    pub signal_id: String,
+    pub node_key: String,
+    pub mast: u32,
+    pub lamps: Vec<SignalLampRecord>,
+}
+
+/// One lamp (red or green) of a signal's mast: the pins its rules select on the
+/// board (one = settled, several = mixed, none = unset) and the pin as of the
+/// last Save, when that reading was settled.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SignalLampRecord {
+    pub lamp: compiler::SignalLamp,
+    pub pins: Vec<outputs::LampPin>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved_pin: Option<u32>,
 }
 
 /// The identity of one saved signal: its ID and the block it protects.
@@ -272,6 +303,9 @@ pub struct SignalPreview {
     /// support the selected style.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display: Option<SignalDisplay>,
+    /// Each lamp's board pins and saved pin, for a saved signal; empty otherwise.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lamps: Vec<SignalLampRecord>,
 }
 
 /// One transient selection of the existing role/style/binding mechanism.
@@ -282,6 +316,14 @@ pub struct SignalBindingSelection {
     pub role: ChannelRole,
     pub style: String,
     pub binding: ChannelBinding,
+    /// The output pins this selection picks for the signal's two lamps. They
+    /// are the pick, not part of the stored binding: the board owns the pins
+    /// once written.
+    /// `None` when the lamp has no pick yet.
+    #[serde(default)]
+    pub green_output: Option<u32>,
+    #[serde(default)]
+    pub red_output: Option<u32>,
 }
 
 /// Driver names used by the profile-declared two-driver RG appearance map.
@@ -349,6 +391,107 @@ pub struct SignalOutput {
     pub owner: Option<SignalOutputOwner>,
     /// The Bowties facility that owns this output's mast, when one does.
     /// Absent for direct lamps and for masts configured outside Bowties.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub facility: Option<OutputFacility>,
+    /// The other owners selecting this output when more than one does (a pin
+    /// clash). `owner`/`facility` stay the first claimant.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contested_by: Vec<OutputClaim>,
+    /// Everyone selecting this output, as the structured record the editors
+    /// name (first = current owner; empty = free). Filled by
+    /// [`outputs::attribute_output_facilities`].
+    #[serde(default, rename = "claimants", skip_serializing_if = "Vec::is_empty")]
+    pub pin_claimants: Vec<PinClaimant>,
+}
+
+/// One pin as the pin-map editors read it (`PinFact` on the IPC boundary).
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PinFact {
+    pub output: u32,
+    pub label: String,
+    /// The head group of the label ("H1").
+    pub group: String,
+    /// First = current owner, then the other claimants; empty = free.
+    pub claimants: Vec<PinClaimant>,
+}
+
+impl From<&SignalOutput> for PinFact {
+    fn from(output: &SignalOutput) -> Self {
+        Self {
+            output: output.ordinal,
+            label: output.label.clone(),
+            group: output.label.split([' ', '-']).nth(1).unwrap_or_default().to_string(),
+            claimants: output.pin_claimants.clone(),
+        }
+    }
+}
+
+/// One user of a physical output, with the Bowties part that holds it when
+/// Bowties owns it. The structured record behind every "who uses this pin" line.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum PinClaimant {
+    /// A Rule-to-Aspect mast.
+    Mast {
+        mast: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        facility: Option<OutputFacility>,
+        /// The signal ID of the facility's signal on this mast.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        part_id: Option<String>,
+        /// Which lamp of that signal this pin is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lamp: Option<compiler::SignalLamp>,
+    },
+    /// A Direct Lamp Control row.
+    DirectLamp {
+        row: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        facility: Option<OutputFacility>,
+        /// The panel entry ID bound to this row.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        part_id: Option<String>,
+        /// The row's Lamp Description when configured outside Bowties.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        description: Option<String>,
+    },
+}
+
+impl PinClaimant {
+    /// The Bowties facility holding this claim, when there is one.
+    pub fn facility(&self) -> Option<&OutputFacility> {
+        match self {
+            Self::Mast { facility, .. } | Self::DirectLamp { facility, .. } => facility.as_ref(),
+        }
+    }
+
+    /// The owner as the string-serialized [`SignalOutputOwner`] (release requests, diagnostics).
+    pub fn owner(&self) -> SignalOutputOwner {
+        match self {
+            Self::Mast { mast, .. } => SignalOutputOwner::Mast(*mast),
+            Self::DirectLamp { row, .. } => SignalOutputOwner::DirectLamp(*row),
+        }
+    }
+}
+
+impl SignalOutput {
+    /// Every owner selecting this output: the first claimant, then the
+    /// contesting ones. The one way to read all claimants.
+    pub fn claimants(&self) -> Vec<OutputClaim> {
+        self.owner
+            .map(|owner| OutputClaim { owner, facility: self.facility.clone() })
+            .into_iter()
+            .chain(self.contested_by.iter().cloned())
+            .collect()
+    }
+}
+
+/// One owner of a contested output, with its Bowties facility when attributed.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct OutputClaim {
+    pub owner: SignalOutputOwner,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub facility: Option<OutputFacility>,
 }
@@ -470,6 +613,13 @@ pub enum ProposalIssue {
         node_key: String,
         output: u32,
     },
+    /// The lamp has no picked pin and the board shows it on several pins; the
+    /// user picks one, which is written to every rule.
+    SignalLampMixed {
+        signal_id: String,
+        lamp: compiler::SignalLamp,
+        pins: Vec<outputs::LampPin>,
+    },
     SignalOutputConflict {
         signal_id: String,
         node_key: String,
@@ -555,6 +705,13 @@ pub fn preview_block_signals(request: BlockSignalsRequest) -> BlockSignalsPrevie
     preview_block_signals_with_hardware(request, SignalHardwareFacts::default())
 }
 
+/// The signals a Line derives, in chain order, with no hardware facts or
+/// proposal issues. The saved-facility compile reads each signal's protected
+/// blocks and successor from it.
+pub fn derive_line_signals(request: &BlockSignalsRequest) -> Vec<SignalPreview> {
+    chain::derive_signals(request, &mut Vec::new())
+}
+
 /// Derive a preview from supplied, read-only hardware facts without allocating
 /// a resource, mutating configuration, or changing state.
 pub fn preview_block_signals_with_hardware(
@@ -566,12 +723,31 @@ pub fn preview_block_signals_with_hardware(
 
     let mut unbound = false;
     for signal in &mut signals {
+        signal.lamps = request
+            .signal_boards
+            .iter()
+            .find(|board| board.signal_id == signal.signal_id)
+            .map(|board| board.lamps.clone())
+            .unwrap_or_default();
         let binding = request
             .bindings
             .iter()
             .find(|candidate| candidate.signal_id == signal.signal_id);
         match binding {
-            Some(binding) => project_signal_binding(signal, binding, &hardware, &[], &mut issues),
+            Some(binding) => {
+                // The facility's own saved masts on the chosen board never
+                // contest its pins, exactly as the compose treats them.
+                let own_masts: Vec<u32> = match &binding.binding {
+                    ChannelBinding::SignalLccRgOutputs { node_key } => request
+                        .signal_boards
+                        .iter()
+                        .filter(|board| canonical_node_key(&board.node_key) == canonical_node_key(node_key))
+                        .map(|board| board.mast)
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                project_signal_binding(signal, binding, &hardware, &own_masts, &mut issues)
+            }
             None => unbound = true,
         }
     }
@@ -601,12 +777,15 @@ fn project_signal_binding(
     own_masts: &[u32],
     issues: &mut Vec<ProposalIssue>,
 ) {
-    // Pins held by the facility's own masts are free to it.
-    let held_by_other = |output: &SignalOutput| match output.owner {
-        None => false,
-        Some(SignalOutputOwner::Mast(n)) => !own_masts.contains(&n),
-        Some(SignalOutputOwner::DirectLamp(_)) => true,
+    // Pins held only by the facility's own masts are free to it; a pin
+    // contested by any other claimant is taken.
+    let other_claimant = |output: &SignalOutput| {
+        output.claimants().into_iter().map(|claim| claim.owner).find(|owner| match owner {
+            SignalOutputOwner::Mast(n) => !own_masts.contains(n),
+            SignalOutputOwner::DirectLamp(_) => true,
+        })
     };
+    let held_by_other = |output: &SignalOutput| other_claimant(output).is_some();
     if selection.role != ChannelRole::SignalIndication {
         issues.push(ProposalIssue::InvalidSignalBinding {
             signal_id: signal.signal_id.clone(),
@@ -615,12 +794,7 @@ fn project_signal_binding(
         return;
     }
 
-    let ChannelBinding::SignalLccRgOutputs {
-        node_key,
-        green_output,
-        red_output,
-    } = &selection.binding
-    else {
+    let ChannelBinding::SignalLccRgOutputs { node_key } = &selection.binding else {
         issues.push(ProposalIssue::InvalidSignalBinding {
             signal_id: signal.signal_id.clone(),
             reason: "The selected signal style requires one same-host red/green output binding."
@@ -664,6 +838,25 @@ fn project_signal_binding(
         appearances: appearances_for(&host.style.appearances),
     });
 
+    // A lamp with no pick that the board shows on several pins is mixed: the
+    // user picks one, and nothing else is checked until both lamps have a pin.
+    let (Some(green_output), Some(red_output)) = (&selection.green_output, &selection.red_output) else {
+        for record in signal.lamps.iter().filter(|record| record.pins.len() > 1) {
+            let picked = match record.lamp {
+                compiler::SignalLamp::Red => selection.red_output,
+                compiler::SignalLamp::Green => selection.green_output,
+                compiler::SignalLamp::Unused => Some(0),
+            };
+            if picked.is_none() {
+                issues.push(ProposalIssue::SignalLampMixed {
+                    signal_id: signal.signal_id.clone(),
+                    lamp: record.lamp,
+                    pins: record.pins.clone(),
+                });
+            }
+        }
+        return;
+    };
     if green_output == red_output {
         issues.push(ProposalIssue::DuplicateSignalOutputs {
             signal_id: signal.signal_id.clone(),
@@ -711,7 +904,7 @@ fn project_signal_binding(
             .iter()
             .find(|output| output.ordinal == output_ordinal)
             .expect("validated output remains present");
-        if let Some(owner) = output.owner.filter(|_| held_by_other(output)) {
+        if let Some(owner) = other_claimant(output) {
             issues.push(ProposalIssue::SignalOutputConflict {
                 signal_id: signal.signal_id.clone(),
                 node_key: node_key.clone(),

@@ -143,6 +143,8 @@ export async function executeConfigReadCandidates({
       }
 
       const result = await readAllConfigValues(nodeId, nodeIndex, nodes.length);
+      // An incomplete read (abortError) is the one failure path: nothing is
+      // committed, so the node is neither marked read nor reloaded.
       if (result.abortError) {
         nodeReadStates = updateNodeReadState(nodeReadStates, nodeIndex, { status: 'failed' });
         failures.push({ error: result.abortError, nodeId, nodeName, status: 'failed' });
@@ -150,21 +152,14 @@ export async function executeConfigReadCandidates({
         throw new Error(result.abortError);
       }
 
-      if (result.failedReads === 0) {
-        markNodeConfigRead(nodeId);
-      } else {
+      // failedReads without abortError are parse failures only: the read itself
+      // completed and was committed.
+      if (result.failedReads > 0) {
         warn(
-          `Config read for ${nodeName}: ${result.failedReads}/${result.totalElements} elements failed — node not marked as read`,
+          `Config read for ${nodeName}: ${result.failedReads}/${result.totalElements} elements could not be parsed`,
         );
-        nodeReadStates = updateNodeReadState(nodeReadStates, nodeIndex, { status: 'failed' });
-        failures.push({
-          error: `${result.failedReads}/${result.totalElements} elements failed`,
-          nodeId,
-          nodeName,
-          status: 'failed',
-        });
-        setNodeReadStates(nodeReadStates);
       }
+      markNodeConfigRead(nodeId);
 
       await reloadTree(nodeId);
       await afterReloadTree?.(nodeId);

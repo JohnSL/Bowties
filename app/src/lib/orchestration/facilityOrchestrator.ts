@@ -4,6 +4,7 @@ import type { InformationChannel } from '$lib/api/channels';
 import { behaviorTemplatesStore } from '$lib/stores/behaviorTemplates.svelte';
 import { channelsStore } from '$lib/stores/channels.svelte';
 import { facilitiesStore } from '$lib/stores/facilities.svelte';
+import { connectorSelectionsStore } from '$lib/stores/connectorSelections.svelte';
 import { configEditor } from '$lib/stores/configEditor.svelte';
 import { configChangesStore, type ConfigDraftEntry } from '$lib/stores/configChanges.svelte';
 import { nodeTreeStore } from '$lib/stores/nodeTree.svelte';
@@ -14,6 +15,7 @@ import { editKeyForLeaf, parseEditKey } from '$lib/utils/editKey';
 import {
   composeBlockSignals,
   type BlockSignalsPreviewRequest,
+  type ComposedEdit,
   type ComposeIssue,
   type ReleasedOwner,
   type RemovalEdit,
@@ -33,24 +35,58 @@ export class UnknownReferenceError extends Error {
 }
 
 /**
- * Push the current facility + channel draft deltas into
- * `LayoutState.drafts` so the compose IPC — which reads through
- * `LayoutState.effective_*` — observes the frontend's pending edits.
+ * Push the complete current draft set (facility, channel and node-mode
+ * selection deltas, plus unsaved config edits) into `LayoutState.drafts`, so
+ * backend views built through `LayoutState.effective_*` (compose previews,
+ * managed-field mismatches) observe the frontend's pending edits.
  *
- * The frontend still owns the draft layer per ADR-0012; this call is
- * the on-demand mirror described in ADR-0015. Callers send the
- * complete current delta set (idempotent w.r.t. re-sync).
+ * The frontend still owns the draft layer per ADR-0012; this call is the
+ * on-demand mirror described in ADR-0015. Drafts are read when the call
+ * runs, and the set sent is always complete (idempotent w.r.t. re-sync).
+ * This is the one push function; `mismatchRefreshOrchestrator` calls it too.
  */
-export async function syncDraftsForComposition(): Promise<void> {
+export async function syncLayoutDraftsToBackend(): Promise<void> {
   const deltas = [
     ...facilitiesStore.collectDeltas(),
     ...channelsStore.collectDeltas(),
+    ...connectorSelectionsStore.collectDeltas(),
   ];
   const configDrafts = configChangesStore.draftEntries().map(({ key, value }) => {
     const { normalizedNodeId, space, address } = parseEditKey(key);
     return { nodeKey: normalizedNodeId, space, address, value };
   });
   await syncLayoutDrafts(deltas, configDrafts);
+}
+
+/** Compose-time push: the compose IPC reads drafts through the backend's effective view. */
+export async function syncDraftsForComposition(): Promise<void> {
+  await syncLayoutDraftsToBackend();
+}
+
+/** What an editor's live check keeps from a compose dry-run: the issues, and the edits Done would stage. */
+export interface FacilityCheck<I> {
+  issues: I[];
+  /** Edits with a value; a fresh-event-ID edit is generated at Done and compares with nothing on the board. */
+  edits: ComposedEdit[];
+}
+
+/**
+ * The editors' one check sequence (the Done check, run live): sync drafts so
+ * the backend sees unsaved edits, run the compose dry-run, and drop the answer
+ * when `isCurrent()` says a newer request or a close has superseded it.
+ * Returns `null` for a stale answer; a failed sync or compose rejects.
+ */
+export async function runFacilityCheck<I>(
+  compose: () => Promise<{ issues: I[]; edits: RemovalEdit[] }>,
+  isCurrent: () => boolean,
+): Promise<FacilityCheck<I> | null> {
+  await syncDraftsForComposition();
+  const response = await compose();
+  if (!isCurrent()) return null;
+  const edits = response.edits.flatMap((edit): ComposedEdit[] =>
+    edit.value.type === 'freshEventId' ? [] : [{ ...edit, value: edit.value }],
+  );
+  return { issues: response.issues, edits };
 }
 
 /** User-owned channel IDs bound to the facility's slots (snapshot before delete). */
@@ -160,12 +196,8 @@ async function stageBlockSignalsFacility(
         if (!wired) throw new Error(`No wiring for signal '${signal.signalId}'`);
         const resources = composed.signalResources.find((r) => r.signalId === signal.signalId)?.resources;
         if (!resources) throw new Error(`No board resources planned for signal '${signal.signalId}'`);
-        const binding = {
-          kind: 'signalLccRgOutputs' as const,
-          nodeKey: wired.nodeKey,
-          greenOutput: wired.greenOutput,
-          redOutput: wired.redOutput,
-        };
+        // The pins are written to the board by the compiled edits; the binding names only the board.
+        const binding = { kind: 'signalLccRgOutputs' as const, nodeKey: wired.nodeKey };
         const savedChannelId = savedChannelIds.get(signal.signalId);
         if (savedChannelId) {
           tx.renameChannel(savedChannelId, signal.name);

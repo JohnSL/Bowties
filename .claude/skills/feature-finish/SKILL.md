@@ -66,9 +66,18 @@ If this work has an active spec:
 - Review whether all spec requirements were addressed
 - Note any requirements that were descoped or deferred (should already be captured as ideas in step 6)
 
-### 9. Summary
+### 9. Pre-merge validation
+
+Features are squash-merged to `main` locally, so this step is the last check before merge; CI on `main` runs only after the merge. Skip it only when the feature changed no source, test, dependency, build, or runtime configuration files (see `product/quality/testing-strategy.md`).
+
+- Run the complete runner from the repository root: `pwsh -NoProfile -File .ppun-all-tests.ps1`. Every suite must pass.
+- Run `npm run check` from `app/`. It must report 0 errors.
+- If either fails, report the failures and stop. Do not describe the feature as ready to merge.
+
+### 10. Summary
 
 Output a concise summary:
+- Pre-merge validation result (runner counts, svelte-check errors)
 - What product/ docs were updated and why
 - What aiwiki/ docs were updated and why
 - What ideas were captured

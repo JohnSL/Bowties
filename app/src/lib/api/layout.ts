@@ -188,6 +188,14 @@ export async function clearLayoutDrafts(): Promise<void> {
 }
 
 /**
+ * Spec 022 S4: drop every unsaved captured re-read change in the backend
+ * (emits `node-tree-updated` per dropped node).
+ */
+export async function discardCapturedChanges(): Promise<void> {
+  await invoke('discard_captured_changes');
+}
+
+/**
  * Three-phase save: layout first, then bus writes (if connected) for exactly
  * `recordedChangeIds` (the Pending Change rows this Save recorded), then reconcile.
  */
@@ -286,10 +294,10 @@ export async function getNodeTree(
 // ── Per-layout connection registry (Spec 013 / S4) ─────────────────────────
 
 /** Adapter / transport variant matching the Rust `AdapterType` enum. */
-export type LayoutAdapterType = 'tcp' | 'gridConnectSerial' | 'slcanSerial';
+export type LayoutAdapterType = 'tcp' | 'gridConnectSerial' | 'mergGridConnectSerial' | 'slcanSerial';
 
 /** Hardware flow control mode matching the Rust `FlowControl` enum. */
-export type LayoutFlowControl = 'none' | 'rtsCts';
+export type LayoutFlowControl = 'none' | 'rtsCts' | 'xonXoff';
 
 /**
  * A saved connection entry persisted inside a layout manifest's

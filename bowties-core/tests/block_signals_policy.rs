@@ -456,11 +456,9 @@ fn rg_request(green_output: u32, red_output: u32) -> BlockSignalsRequest {
             signal_id: WEST_YARD_EAST.to_string(),
             role: ChannelRole::SignalIndication,
             style: "two-driver-rg-signal".to_string(),
-            binding: ChannelBinding::SignalLccRgOutputs {
-                node_key: "05010101FF000101".to_string(),
-                green_output,
-                red_output,
-            },
+            binding: ChannelBinding::SignalLccRgOutputs { node_key: "05010101FF000101".to_string() },
+            green_output: Some(green_output),
+            red_output: Some(red_output),
         }],
         ..request(vec![block("block:west-yard", "West Yard")])
     }
@@ -481,8 +479,8 @@ fn complete_rg_facts(outputs: Vec<SignalOutput>) -> SignalHardwareFacts {
 
 fn free_outputs() -> Vec<SignalOutput> {
     vec![
-        SignalOutput { ordinal: 1, label: "#1 H1-G".to_string(), owner: None, facility: None },
-        SignalOutput { ordinal: 2, label: "#2 H1-R".to_string(), owner: None, facility: None },
+        SignalOutput { ordinal: 1, label: "#1 H1-G".to_string(), owner: None, facility: None, contested_by: Vec::new(), pin_claimants: Vec::new() },
+        SignalOutput { ordinal: 2, label: "#2 H1-R".to_string(), owner: None, facility: None, contested_by: Vec::new(), pin_claimants: Vec::new() },
     ]
 }
 
@@ -536,8 +534,8 @@ fn rejects_an_output_that_is_not_in_the_authoritative_host_configuration() {
     let preview = preview_block_signals_with_hardware(
         rg_request(1, 99),
         complete_rg_facts(vec![
-            SignalOutput { ordinal: 1, label: "#1 H1-G".to_string(), owner: None, facility: None },
-            SignalOutput { ordinal: 2, label: "#2 H1-R".to_string(), owner: None, facility: None },
+            SignalOutput { ordinal: 1, label: "#1 H1-G".to_string(), owner: None, facility: None, contested_by: Vec::new(), pin_claimants: Vec::new() },
+            SignalOutput { ordinal: 2, label: "#2 H1-R".to_string(), owner: None, facility: None, contested_by: Vec::new(), pin_claimants: Vec::new() },
         ]),
     );
 
@@ -553,8 +551,8 @@ fn rejects_an_output_that_is_not_in_the_authoritative_host_configuration() {
 #[test]
 fn rejects_a_style_that_the_selected_host_does_not_declare() {
     let mut facts = complete_rg_facts(vec![
-        SignalOutput { ordinal: 1, label: "#1 H1-G".to_string(), owner: None, facility: None },
-        SignalOutput { ordinal: 2, label: "#2 H1-R".to_string(), owner: None, facility: None },
+        SignalOutput { ordinal: 1, label: "#1 H1-G".to_string(), owner: None, facility: None, contested_by: Vec::new(), pin_claimants: Vec::new() },
+        SignalOutput { ordinal: 2, label: "#2 H1-R".to_string(), owner: None, facility: None, contested_by: Vec::new(), pin_claimants: Vec::new() },
     ]);
     facts.hosts[0].style.style_id = "single-led-direct-lamp".to_string();
 
@@ -573,8 +571,8 @@ fn rejects_a_style_that_the_selected_host_does_not_declare() {
 #[test]
 fn keeps_a_valid_editor_choice_but_reports_unavailable_hardware_evidence() {
     let mut facts = complete_rg_facts(vec![
-        SignalOutput { ordinal: 1, label: "#1 H1-G".to_string(), owner: None, facility: None },
-        SignalOutput { ordinal: 2, label: "#2 H1-R".to_string(), owner: None, facility: None },
+        SignalOutput { ordinal: 1, label: "#1 H1-G".to_string(), owner: None, facility: None, contested_by: Vec::new(), pin_claimants: Vec::new() },
+        SignalOutput { ordinal: 2, label: "#2 H1-R".to_string(), owner: None, facility: None, contested_by: Vec::new(), pin_claimants: Vec::new() },
     ]);
     facts.hosts[0].evidence = SignalHardwareEvidence::Unavailable;
     facts.hosts[0].evidence_detail = Some(
@@ -599,12 +597,14 @@ fn reports_insufficient_current_output_capacity_from_complete_configuration() {
     let preview = preview_block_signals_with_hardware(
         rg_request(1, 2),
         complete_rg_facts(vec![
-            SignalOutput { ordinal: 1, label: "#1 H1-G".to_string(), owner: None, facility: None },
+            SignalOutput { ordinal: 1, label: "#1 H1-G".to_string(), owner: None, facility: None, contested_by: Vec::new(), pin_claimants: Vec::new() },
             SignalOutput {
                 ordinal: 2,
                 label: "#2 H1-R".to_string(),
                 owner: Some(bowties_core::signaling::SignalOutputOwner::Mast(7)),
                 facility: None,
+                contested_by: Vec::new(),
+                pin_claimants: Vec::new(),
             },
         ]),
     );
@@ -625,14 +625,16 @@ fn reports_the_current_owner_of_a_selected_conflicting_output() {
     let preview = preview_block_signals_with_hardware(
         rg_request(1, 2),
         complete_rg_facts(vec![
-            SignalOutput { ordinal: 1, label: "#1 H1-G".to_string(), owner: None, facility: None },
+            SignalOutput { ordinal: 1, label: "#1 H1-G".to_string(), owner: None, facility: None, contested_by: Vec::new(), pin_claimants: Vec::new() },
             SignalOutput {
                 ordinal: 2,
                 label: "#2 H1-R".to_string(),
                 owner: Some(bowties_core::signaling::SignalOutputOwner::Mast(7)),
                 facility: None,
+                contested_by: Vec::new(),
+                pin_claimants: Vec::new(),
             },
-            SignalOutput { ordinal: 3, label: "#3 H1-Y".to_string(), owner: None, facility: None },
+            SignalOutput { ordinal: 3, label: "#3 H1-Y".to_string(), owner: None, facility: None, contested_by: Vec::new(), pin_claimants: Vec::new() },
         ]),
     );
 
@@ -645,4 +647,151 @@ fn reports_the_current_owner_of_a_selected_conflicting_output() {
             owner: "Mast 7".to_string(),
         }],
     );
+}
+
+// ---- S8e: lamps follow the board --------------------------------------------
+
+mod lamps_follow_the_board {
+    use super::*;
+    use bowties_core::signaling::compiler::{SignalAspect, SignalLamp};
+    use bowties_core::signaling::outputs::LampPin;
+    use bowties_core::signaling::{SavedSignalBoard, SignalLampRecord, SignalOutputOwner};
+
+    const BOARD: &str = "05010101FF000101";
+
+    fn lamp(lamp: SignalLamp, pins: Vec<(u32, Vec<SignalAspect>)>, saved_pin: Option<u32>) -> SignalLampRecord {
+        SignalLampRecord {
+            lamp,
+            pins: pins.into_iter().map(|(pin, aspects)| LampPin { pin, aspects }).collect(),
+            saved_pin,
+        }
+    }
+
+    fn board(mast: u32, lamps: Vec<SignalLampRecord>) -> SavedSignalBoard {
+        SavedSignalBoard { signal_id: WEST_YARD_EAST.to_string(), node_key: BOARD.to_string(), mast, lamps }
+    }
+
+    fn request_with(green: Option<u32>, red: Option<u32>, boards: Vec<SavedSignalBoard>) -> BlockSignalsRequest {
+        let mut request = rg_request(0, 0);
+        request.bindings[0].green_output = green;
+        request.bindings[0].red_output = red;
+        request.signal_boards = boards;
+        request
+    }
+
+    fn held(ordinal: u32, owner: SignalOutputOwner) -> SignalOutput {
+        SignalOutput {
+            ordinal,
+            label: format!("#{ordinal} H1-G"),
+            owner: Some(owner),
+            facility: None,
+            contested_by: Vec::new(),
+            pin_claimants: Vec::new(),
+        }
+    }
+
+    fn free(ordinal: u32) -> SignalOutput {
+        SignalOutput { owner: None, ..held(ordinal, SignalOutputOwner::Mast(1)) }
+    }
+
+    #[test]
+    fn a_lamp_with_no_pick_that_the_board_shows_on_several_pins_is_a_blocking_mixed_issue() {
+        let mixed_red = lamp(
+            SignalLamp::Red,
+            vec![(8, vec![SignalAspect::Stop]), (10, vec![SignalAspect::Approach])],
+            Some(10),
+        );
+        let settled_green = lamp(SignalLamp::Green, vec![(1, vec![SignalAspect::Clear])], Some(1));
+        let request = request_with(Some(1), None, vec![board(1, vec![mixed_red.clone(), settled_green])]);
+
+        let preview = preview_block_signals_with_hardware(request, complete_rg_facts(free_outputs()));
+
+        assert_eq!(
+            preview.issues,
+            vec![ProposalIssue::SignalLampMixed {
+                signal_id: WEST_YARD_EAST.to_string(),
+                lamp: SignalLamp::Red,
+                pins: mixed_red.pins.clone(),
+            }],
+            "the mixed lamp is reported with its pins and aspects, and no other missing-pin issue",
+        );
+        let json = serde_json::to_value(&preview.issues[0]).unwrap();
+        assert_eq!(
+            json,
+            json!({
+                "kind": "signalLampMixed",
+                "signalId": WEST_YARD_EAST,
+                "lamp": "red",
+                "pins": [
+                    {"pin": 8, "aspects": ["stop"]},
+                    {"pin": 10, "aspects": ["approach"]},
+                ],
+            })
+        );
+    }
+
+    #[test]
+    fn picking_a_pin_for_the_mixed_lamp_clears_the_mixed_issue() {
+        let mixed_red = lamp(
+            SignalLamp::Red,
+            vec![(8, vec![SignalAspect::Stop]), (10, vec![SignalAspect::Approach])],
+            None,
+        );
+        let request = request_with(Some(1), Some(2), vec![board(1, vec![mixed_red])]);
+
+        let preview = preview_block_signals_with_hardware(request, complete_rg_facts(free_outputs()));
+
+        assert!(preview.issues.is_empty(), "{:?}", preview.issues);
+    }
+
+    #[test]
+    fn a_pin_held_by_another_facilitys_part_or_an_outside_owner_is_a_conflict() {
+        // Mast 2 (another mast) and Direct lamp 1 (outside Bowties) hold both pins.
+        let outputs = vec![held(1, SignalOutputOwner::Mast(2)), held(2, SignalOutputOwner::DirectLamp(1)), free(3), free(4)];
+        let request = request_with(Some(1), Some(2), vec![board(1, vec![])]);
+
+        let preview = preview_block_signals_with_hardware(request, complete_rg_facts(outputs));
+
+        assert_eq!(
+            preview.issues,
+            vec![
+                ProposalIssue::SignalOutputConflict {
+                    signal_id: WEST_YARD_EAST.to_string(),
+                    node_key: BOARD.to_string(),
+                    output: 1,
+                    owner: "Mast 2".to_string(),
+                },
+                ProposalIssue::SignalOutputConflict {
+                    signal_id: WEST_YARD_EAST.to_string(),
+                    node_key: BOARD.to_string(),
+                    output: 2,
+                    owner: "Direct lamp 1".to_string(),
+                },
+            ],
+        );
+    }
+
+    #[test]
+    fn the_facilitys_own_mast_holding_its_own_pins_is_not_a_conflict_in_the_preview() {
+        let outputs = vec![held(1, SignalOutputOwner::Mast(1)), held(2, SignalOutputOwner::Mast(1)), free(3)];
+        let request = request_with(Some(1), Some(2), vec![board(1, vec![])]);
+
+        let preview = preview_block_signals_with_hardware(request, complete_rg_facts(outputs));
+
+        assert!(preview.issues.is_empty(), "{:?}", preview.issues);
+    }
+
+    #[test]
+    fn the_preview_ships_each_lamps_board_pins_and_saved_pin_per_signal() {
+        let red = lamp(SignalLamp::Red, vec![(8, vec![SignalAspect::Stop, SignalAspect::Approach])], Some(10));
+        let request = request_with(Some(1), Some(8), vec![board(1, vec![red.clone()])]);
+
+        let preview = preview_block_signals_with_hardware(request, complete_rg_facts(free_outputs()));
+
+        assert_eq!(preview.signals[0].lamps, vec![red]);
+        assert_eq!(
+            serde_json::to_value(&preview.signals[0].lamps).unwrap(),
+            json!([{"lamp": "red", "pins": [{"pin": 8, "aspects": ["stop", "approach"]}], "savedPin": 10}])
+        );
+    }
 }

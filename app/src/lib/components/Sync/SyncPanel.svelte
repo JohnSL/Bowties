@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
   import { syncPanelStore } from '$lib/stores/syncPanel.svelte';
+  import { nodeRereadStore } from '$lib/stores/nodeReread.svelte';
+  import { REREAD_IN_PROGRESS_MESSAGE } from '$lib/utils/rereadEligibility';
   import { reconcileOfflineTreesAfterSyncApply } from '$lib/orchestration/syncApplyOrchestrator';
   import {
     applySyncModeChoice,
@@ -244,7 +246,8 @@
               <button
                 class="sp-btn sp-btn-primary"
                 onclick={handleApply}
-                disabled={!syncPanelStore.canApply || syncPanelStore.isApplying}
+                disabled={!syncPanelStore.canApply || syncPanelStore.isApplying || nodeRereadStore.anyReading}
+                title={nodeRereadStore.anyReading ? REREAD_IN_PROGRESS_MESSAGE : undefined}
               >
                 {#if syncPanelStore.isApplying}
                   Applying…

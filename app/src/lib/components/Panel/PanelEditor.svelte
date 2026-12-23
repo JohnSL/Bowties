@@ -10,6 +10,8 @@
   import DialogTitle from '$lib/components/Dialog/DialogTitle.svelte';
   import DialogActions from '$lib/components/Dialog/DialogActions.svelte';
   import Button from '$lib/components/Dialog/Button.svelte';
+  import FacilityEditorWarnings from '$lib/components/Facilities/FacilityEditorWarnings.svelte';
+  import AttentionMark from '$lib/components/Attention/AttentionMark.svelte';
   import BlocksStep from './BlocksStep.svelte';
   import WiringStep from './WiringStep.svelte';
 
@@ -30,11 +32,13 @@
     bar.blocksCount === 0 ? 'no blocks yet' : `${bar.blocksCount} block${bar.blocksCount === 1 ? '' : 's'}`,
   );
   const wiringState = $derived.by(() => {
-    if (bar.wiring === 'none') return { text: '—', tone: '' };
-    if (bar.wiring === 'allWired') return { text: 'all wired', tone: 'ok' };
+    if (bar.blocked > 0) return { text: `${bar.blocked} blocked`, tone: 'attn', attention: true };
+    if (bar.wiring === 'none') return { text: '—', tone: '', attention: false };
+    if (bar.wiring === 'allWired') return { text: 'all wired', tone: 'ok', attention: false };
     const need = bar.wiring.needLamp;
-    return { text: `${need} need${need === 1 ? 's' : ''} a lamp`, tone: 'attn' };
+    return { text: `${need} need${need === 1 ? 's' : ''} a lamp`, tone: 'attn', attention: false };
   });
+  const entryIds = $derived(view.entries.map((entry) => entry.entryId));
   const needLamp = $derived(typeof bar.wiring === 'object' ? bar.wiring.needLamp : 0);
 
 </script>
@@ -57,13 +61,16 @@
       </li>
       <li class="step" class:current={view.step === 'wiring'}>
         <button type="button" aria-current={view.step === 'wiring' ? 'step' : undefined} onclick={() => intents.goTo('wiring')}>
-          <span class="step-num">2</span>Wiring <span class="step-state {wiringState.tone}">{wiringState.text}</span>
+          <span class="step-num">2</span>Wiring <span class="step-state {wiringState.tone}">{wiringState.text}</span>{#if wiringState.attention}<AttentionMark label=", needs attention" />{/if}
         </button>
       </li>
     </ol>
 
     {#if view.finishError}
       <p class="error" role="alert">{view.finishError}</p>
+    {/if}
+    {#if view.mode === 'edit'}
+      <FacilityEditorWarnings facilityId={view.facilityId} edits={view.checkEdits} partIds={entryIds} />
     {/if}
     {#if view.step === 'wiring' && needLamp > 0}
       <p class="lamp-note">{needLamp} block{needLamp === 1 ? '' : 's'} without a lamp. Done saves the panel as Incomplete.</p>
@@ -83,8 +90,11 @@
       {#if view.step === 'blocks'}
         <Button appearance="primary" onclick={() => intents.goTo('wiring')}>Next: Wiring</Button>
       {:else}
+        {#if view.mode === 'edit'}
+          <FacilityEditorWarnings facilityId={view.facilityId} edits={view.checkEdits} show="doneChanges" />
+        {/if}
         <Button appearance="secondary" onclick={() => intents.goTo('blocks')}>Back</Button>
-        <Button appearance="primary" onclick={intents.finish}>Done</Button>
+        <Button appearance="primary" disabled={!view.canFinish} onclick={intents.finish}>Done</Button>
       {/if}
     </DialogActions>
   {/snippet}

@@ -56,3 +56,4 @@ pub fn panel_saved_rows(facility: &Facility, channels: &ChannelsDocument) -> Vec
 }
 
 pub mod compiler;
+pub mod emit;

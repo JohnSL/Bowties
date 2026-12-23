@@ -5,6 +5,7 @@
     connectorsGetWarnings,
     layoutSession,
     effectiveNodeStore,
+    effectiveLayoutStore,
   } from '$lib/layout';
 
   import { createEventDispatcher, onMount } from 'svelte';
@@ -17,8 +18,10 @@
   import { layoutOpenInProgress } from '$lib/stores/layoutOpenLifecycle';
   import NodeEntry from './NodeEntry.svelte';
   import SegmentEntry from './SegmentEntry.svelte';
+  import { nodeRereadStore } from '$lib/stores/nodeReread.svelte';
   import { nodeTreeStore } from '$lib/stores/nodeTree.svelte';
   import type { SegmentInfo } from '$lib/stores/configSidebar';
+  import type { NodeConfigTree } from '$lib/types/nodeTree';
   import {
     buildSidebarNodeEntries,
     getNodePendingState,
@@ -35,18 +38,23 @@
   /** Loading state per nodeId */
   let nodeLoadingMap = $state(new Map<string, boolean>());
 
+  /** Map a node's config tree segments to sidebar segment entries. */
+  function toSegmentInfos(tree: NodeConfigTree): SegmentInfo[] {
+    return tree.segments.map((seg, idx) => ({
+      segmentId: `seg:${idx}`,
+      segmentPath: `seg:${idx}`,
+      segmentName: seg.name ?? 'Unnamed Segment',
+      description: seg.description ?? null,
+      space: seg.space,
+      origin: seg.origin,
+    }));
+  }
+
   /** Load a node's config tree and populate nodeSegments from it. */
   async function loadSegmentsForNode(nodeId: string): Promise<void> {
     const cachedTree = nodeTreeStore.getTree(nodeId);
     if (cachedTree) {
-      const segments: SegmentInfo[] = cachedTree.segments.map((seg, idx) => ({
-        segmentId: `seg:${idx}`,
-        segmentPath: `seg:${idx}`,
-        segmentName: seg.name ?? 'Unnamed Segment',
-        description: seg.description ?? null,
-        space: seg.space,
-        origin: seg.origin,
-      }));
+      const segments = toSegmentInfos(cachedTree);
       nodeSegments = new Map(nodeSegments.set(nodeId, segments));
       configSidebarStore.setNodeSegments(nodeId, segments);
       return;
@@ -57,14 +65,7 @@
     try {
       const tree = await nodeTreeStore.loadTree(nodeId);
       if (tree) {
-        const segments: SegmentInfo[] = tree.segments.map((seg, idx) => ({
-          segmentId: `seg:${idx}`,
-          segmentPath: `seg:${idx}`,
-          segmentName: seg.name ?? 'Unnamed Segment',
-          description: seg.description ?? null,
-          space: seg.space,
-          origin: seg.origin,
-        }));
+        const segments = toSegmentInfos(tree);
         nodeSegments = new Map(nodeSegments.set(nodeId, segments));
         configSidebarStore.setNodeSegments(nodeId, segments);
       } else {
@@ -89,14 +90,7 @@
         // synchronously so the user sees them immediately without a loading flash.
         const tree = nodeTreeStore.getTree(nodeId);
         if (tree) {
-          const segments: SegmentInfo[] = tree.segments.map((seg, idx) => ({
-            segmentId: `seg:${idx}`,
-            segmentPath: `seg:${idx}`,
-            segmentName: seg.name ?? 'Unnamed Segment',
-            description: seg.description ?? null,
-            space: seg.space,
-            origin: seg.origin,
-          }));
+          const segments = toSegmentInfos(tree);
           nodeSegments = new Map(nodeSegments.set(nodeId, segments));
           configSidebarStore.setNodeSegments(nodeId, segments);
         } else {
@@ -106,14 +100,29 @@
     }
   });
 
-  /** Handle node toggle — expand/collapse and load segments on first expand */
-  async function handleNodeToggle(nodeId: string, node: any, isCurrentlyExpanded: boolean) {
-    configSidebarStore.toggleNodeExpanded(nodeId);
-
-    // Load segments on first expansion via unified tree (Spec 007, Phase 4)
-    if (!isCurrentlyExpanded && !nodeSegments.has(nodeId)) {
+  /** Load segments on first expansion via unified tree (Spec 007, Phase 4) */
+  async function ensureSegmentsLoaded(nodeId: string) {
+    if (!nodeSegments.has(nodeId)) {
       await loadSegmentsForNode(nodeId);
     }
+  }
+
+  /** Row click: select the node and expand it if collapsed (never collapses). */
+  async function handleNodeSelect(nodeId: string) {
+    configSidebarStore.selectNode(nodeId);
+    await ensureSegmentsLoaded(nodeId);
+  }
+
+  /** Chevron click: toggle expansion only. */
+  async function handleNodeToggle(nodeId: string, isCurrentlyExpanded: boolean) {
+    configSidebarStore.toggleNodeExpanded(nodeId);
+    if (!isCurrentlyExpanded) await ensureSegmentsLoaded(nodeId);
+  }
+
+  /** Arrow keys / double-click: set expansion explicitly. */
+  async function handleSetExpanded(nodeId: string, expanded: boolean) {
+    configSidebarStore.setNodeExpanded(nodeId, expanded);
+    if (expanded) await ensureSegmentsLoaded(nodeId);
   }
 
   /** Handle segment selection */
@@ -178,10 +187,17 @@
             {isLoading}
             configNotRead={isConfigNotRead && !entry.isUnsavedNew}
             isSelected={isNodeSelected}
+            rereadSession={nodeRereadStore.get(nodeId)}
+            mismatchCount={effectiveLayoutStore.mismatchesForNode(nodeId).length}
+            hasUncheckedFacility={effectiveLayoutStore.uncheckedForNode(nodeId).length > 0}
             hasPendingEdits={nodePending.hasPendingEdits || isFullyCapturedUnsavedAddition}
             hasPendingApply={nodePending.hasPendingApply}
             isUnsavedNew={entry.isUnsavedNew}
-            on:toggle={() => handleNodeToggle(nodeId, node, isExpanded)}
+            on:select={() => handleNodeSelect(nodeId)}
+            on:toggle={() => handleNodeToggle(nodeId, isExpanded)}
+            on:collapse={() => handleSetExpanded(nodeId, false)}
+            on:expand={() => handleSetExpanded(nodeId, true)}
+            on:setExpanded={(e) => handleSetExpanded(nodeId, e.detail.expanded)}
             on:readConfig={() => dispatch('readNodeConfig', { nodeId })}
           />
 

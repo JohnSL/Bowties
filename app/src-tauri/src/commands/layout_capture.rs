@@ -247,6 +247,17 @@ pub async fn capture_layout_snapshot(
     })
 }
 
+/// The `captured_at` a saved node snapshot carries: when the node's values were
+/// last read this session, else what the previous snapshot recorded, else the
+/// save time (a node with no read time and no history has only just been seen).
+fn resolve_node_captured_at(
+    read_at: Option<&str>,
+    previous: Option<&str>,
+    save_time: &str,
+) -> String {
+    read_at.or(previous).unwrap_or(save_time).to_string()
+}
+
 #[tauri::command]
 pub async fn save_layout_directory(
     path: String,
@@ -352,9 +363,16 @@ pub async fn save_layout_directory(
                 .get(&node_key)
                 .cloned()
                 .unwrap_or_default();
+            let node_captured_at = resolve_node_captured_at(
+                crate::node_key::NodeKey::parse(&node_key)
+                    .ok()
+                    .and_then(|k| layout_state_snapshot.as_ref()?.captured_node(&k)?.captured_at.as_deref()),
+                previous_snap_by_key.get(&node_key).map(|p| p.captured_at.as_str()),
+                &captured_at,
+            );
             let fresh = build_node_snapshot(
                 handle,
-                &captured_at,
+                &node_captured_at,
                 producer_events,
                 state.inner(),
                 layout_state_snapshot.as_ref(),
@@ -475,7 +493,7 @@ pub async fn save_layout_directory(
                 .read()
                 .await
                 .as_ref()
-                .map(|layout| layout.pending_changes().to_vec())
+                .map(|layout| layout.pending_changes_to_save())
                 .unwrap_or(pending_changes);
         }
     }
@@ -573,15 +591,9 @@ pub async fn save_layout_directory(
     // would base their merge on a stale saved layer (the pre-save state
     // captured at open time) — see ADR-0015 §"Draft-layer sync".
     {
-        let mut layout_guard = state.layout_state.write().await;
+        let mut layout_guard = state.layout_write().await;
         if let Some(layout_state) = layout_guard.as_mut() {
-            *layout_state.facilities_mut() = write_data.facilities.clone();
-            *layout_state.channels_mut() = write_data.channels.clone();
-            *layout_state.bowties_mut() = write_data.bowties.clone();
-            layout_state.set_pending_changes(write_data.pending_changes.clone());
-            layout_state.clear_drafts();
-            layout_state.acknowledge_panel_migration();
-            layout_state.clear_discovered_roles();
+            commit_saved_layout(layout_state, &write_data);
         }
     }
 
@@ -615,13 +627,79 @@ pub async fn save_layout_directory(
     })
 }
 
+/// Fold what Save just wrote into the in-memory layout: the saved documents
+/// and rows become the written ones, drafts and discovered roles are dropped,
+/// and the saved nodes advance. Captured re-read dispositions were applied to
+/// the written rows, so they are cleared last, once the saved rows match.
+fn commit_saved_layout(
+    layout_state: &mut bowties_core::layout::state::LayoutState,
+    write_data: &crate::layout::LayoutDirectoryWriteData,
+) {
+    *layout_state.facilities_mut() = write_data.facilities.clone();
+    *layout_state.channels_mut() = write_data.channels.clone();
+    *layout_state.bowties_mut() = write_data.bowties.clone();
+    layout_state.set_pending_changes(write_data.pending_changes.clone());
+    layout_state.clear_drafts();
+    layout_state.acknowledge_panel_migration();
+    layout_state.clear_discovered_roles();
+    layout_state.commit_saved_nodes(&write_data.node_snapshots);
+    layout_state.commit_dispositions();
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn save_writes_dispositions_and_clears_them_after_commit() {
+        use bowties_core::layout::pending_changes::PendingChangeStatus;
+        let (mut ls, key) = crate::commands::test_support::state_with_unsaved_reread();
+        let rows = ls.pending_changes_to_save();
+        assert_eq!(rows.len(), 1, "the AlreadyApplied row is not written");
+        assert_eq!(rows[0].change_id, "c2");
+        assert_eq!(rows[0].status, PendingChangeStatus::Conflict);
+        assert_eq!(rows[0].error.as_deref(), Some("changed on the node to 7"));
+        let write_data = crate::layout::LayoutDirectoryWriteData {
+            manifest: ls.manifest().clone(),
+            node_snapshots: Vec::new(),
+            bowties: ls.bowties().clone(),
+            pending_changes: rows.clone(),
+            cdi_files: Vec::new(),
+            channels: ls.channels().clone(),
+            facilities: ls.facilities().clone(),
+        };
+
+        super::commit_saved_layout(&mut ls, &write_data);
+
+        assert!(ls.captured_node(&key).unwrap().dispositions.is_empty());
+        assert!(!ls.has_unsaved_capture(&key) || ls.saved_node(&key).is_none());
+        let summary = |rows: &[bowties_core::layout::pending_changes::PendingChange]| {
+            rows.iter().map(|r| (r.change_id.clone(), r.status.clone(), r.error.clone())).collect::<Vec<_>>()
+        };
+        assert_eq!(summary(ls.pending_changes()), summary(&rows));
+        assert_eq!(summary(&ls.effective_pending_changes()), summary(&rows));
+    }
+
     // Connector-selection deltas were removed in Spec 014. The replacement
     // (placeholder boards + `node_mode_selections`) is exercised by
     // `layout::types::tests::s3_*`.
 
     use super::*;
+
+    #[test]
+    fn saved_node_captured_at_is_read_time_then_previous_then_save_time() {
+        let save = "2026-12-13T12:00:00Z";
+        // Read this session: the read time wins.
+        assert_eq!(
+            resolve_node_captured_at(Some("2026-12-13T10:00:00Z"), Some("2026-06-01T00:00:00Z"), save),
+            "2026-12-13T10:00:00Z"
+        );
+        // Not read this session: keep what was saved before.
+        assert_eq!(
+            resolve_node_captured_at(None, Some("2026-06-01T00:00:00Z"), save),
+            "2026-06-01T00:00:00Z"
+        );
+        // Never saved and never read: the save time.
+        assert_eq!(resolve_node_captured_at(None, None, save), save);
+    }
 
     /// Regression: a delta-deleted bowtie must not be resurrected.
     /// After the catalog merge elimination, the save flow only reads
@@ -929,7 +1007,7 @@ pub async fn open_layout_directory(
             cdi_xml_by_key,
             saved_trees_for_state,
         );
-        *state.layout_state.write().await = Some(layout_state);
+        *state.layout_write().await = Some(layout_state);
     }
 
     // S9: Reconstitute placeholder nodes into the registry so they're
@@ -1029,7 +1107,7 @@ pub async fn close_layout(
     }
 
     *state.active_layout.write().await = None;
-    *state.layout_state.write().await = None;
+    *state.layout_write().await = None;
     state.node_registry.clear_layout_scope().await;
     crate::commands::bowties::clear_recent_layout(app).await?;
 
@@ -1055,7 +1133,7 @@ pub async fn create_new_layout_capture(
         layout_node_keys: Vec::new(),
     };
     *state.active_layout.write().await = Some(context);
-    if let Some(layout) = state.layout_state.write().await.as_mut() {
+    if let Some(layout) = state.layout_write().await.as_mut() {
         layout.set_pending_changes(Vec::new());
     }
 

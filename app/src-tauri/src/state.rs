@@ -7,7 +7,6 @@ use crate::connection_session::{publish_session_and_supervise, ConnectionLostPay
 use crate::events::EventRouter;
 use crate::node_registry::NodeRegistry;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 use std::collections::HashMap;
 use tauri::Emitter;
 use tokio::sync::{RwLock, Mutex};
@@ -124,8 +123,8 @@ pub struct AppState {
     /// App-scoped: survives across connections (Option B).
     pub node_registry: Arc<NodeRegistry>,
 
-    /// Cancellation token for config reading operations (T012)
-    pub config_read_cancel: Arc<AtomicBool>,
+    /// Single-flight guard and per-read cancellation for configuration reads.
+    pub config_read_guard: crate::config_read_guard::ConfigReadGuard,
 
     // ── Feature 006: Bowtie catalog fields ────────────────────────────────
 
@@ -145,6 +144,10 @@ pub struct AppState {
     /// Source of truth for the save flow's per-node snapshot building and for
     /// the offline catalog rebuild. See ADR-0015.
     pub layout_state: Arc<RwLock<Option<bowties_core::layout::state::LayoutState>>>,
+
+    /// Announces `layout-state-changed` whenever a [`Self::layout_write`] guard
+    /// observes a change. See `layout_access`.
+    pub layout_changes: crate::layout_access::LayoutChangeNotifier,
 
     // ── Spec 008: Structure profile cache ─────────────────────────────────
 
@@ -173,11 +176,12 @@ impl AppState {
         Self {
             session: Arc::new(RwLock::new(None)),
             node_registry: Arc::new(NodeRegistry::new()),
-            config_read_cancel: Arc::new(AtomicBool::new(false)),
+            config_read_guard: crate::config_read_guard::ConfigReadGuard::new(),
             bowties_catalog: Arc::new(RwLock::new(None)),
             active_layout: Arc::new(RwLock::new(None)),
             sync_mode: Arc::new(RwLock::new(None)),
             layout_state: Arc::new(RwLock::new(None)),
+            layout_changes: Default::default(),
 
             profiles: Arc::new(RwLock::new(HashMap::new())),
             diag_log: crate::diagnostics::new_diag_log(),
@@ -185,6 +189,16 @@ impl AppState {
             frame_ring: crate::diagnostics::new_frame_ring(),
             tuning: TuningConfig::default(),
         }
+    }
+
+    /// The only write path to `layout_state`. The returned guard derefs like
+    /// the raw write guard and announces a change (once, after releasing the
+    /// lock) when it drops.
+    pub async fn layout_write(&self) -> crate::layout_access::LayoutWriteGuard<'_> {
+        crate::layout_access::LayoutWriteGuard::new(
+            self.layout_state.write().await,
+            self.layout_changes.clone(),
+        )
     }
 
     /// Return a `MemoryReadConfig` from the current tuning parameters.

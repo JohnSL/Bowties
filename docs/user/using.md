@@ -148,6 +148,63 @@ The selection describes the hardware attached to that board instance. It also he
 
 For detector daughterboards, follow [Set up block detection](block-detection.md) to match channels to track sections, name the blocks, check the input events, and verify occupied/clear reports before using them in facilities.
 
+## Re-read a board's configuration
+
+Bowties keeps a copy of each board's configuration in the layout. If you change a board with another tool, such as JMRI or the board's own buttons, re-read it so the layout matches the board again.
+
+### Who decides which value is right
+
+- For most fields, **the board is right**. A re-read takes in the board's values.
+- For fields that **Bowties manages**, **the layout is right**. A managed field is one that a channel or facility relies on. For example, a detector daughterboard allows only certain settings on its input lines, and an Automatic Block Signals facility sets up the board's masts and Logic. When a managed field holds a value its rule does not allow, Bowties reports a **mismatch** and leaves the decision to you. Bowties never writes to a board just because you re-read it.
+
+### The board overview
+
+Select a board's row in the **Config** sidebar without selecting a segment. The editor area shows the board overview:
+
+- the board's name, manufacturer, model, versions and Node ID,
+- when its configuration was last read, and the result,
+- the **Re-read Configuration** button,
+- what the last re-read changed,
+- any fields that **Don't match the board**,
+- a **can't check** notice for any facility Bowties cannot check right now, with the reason,
+- what Bowties manages on this board, and which channels and facilities own those fields.
+
+### Re-read
+
+1. Make sure the board is online and you have no unsaved edits on it. Bowties explains on the button why a re-read is not available.
+2. Click **Re-read Configuration**. The sidebar row shows progress. You can cancel at any time, and nothing changes if you do.
+3. When it finishes, review the result:
+   - **No changes**: the layout already matched the board.
+   - **Changes**: the board's new values appear as unsaved edits. **Save** keeps them and **Discard** puts back the values you had before. Either way, the list of changes then goes away. Any mismatch that still holds stays on the overview.
+
+### Resolve a mismatch
+
+A mismatch shows in four places: on the overview, as a ⚠ marker on the board's sidebar row, as **Doesn't match the board** on the channel or facility card in **Railroad**, and on the field itself in Config. You can resolve it in one of three ways:
+
+- **Restore**: click **Restore** on the overview's mismatch row or on the field. Bowties stages the expected value as an unsaved edit, and the mismatch goes away. Click **Save** to write it to the board. If you are offline, it stays a pending change until you apply it through Sync. Restore is not available while any re-read is running.
+- **Change the setup**: if the board really is wired differently, change the setup so Bowties expects the board's value. For a detector input, select a different daughterboard for that connector. For a facility, click **Edit facility**, which opens its editor in **Railroad**. The mismatch clears when the rule no longer applies. There is no way to simply accept the board's value for a facility field: the facility decides it.
+- **Leave it**: if you do nothing, the warning stays. It is still shown after you close and reopen the layout.
+
+Some mismatches cannot be restored, for example when the rule only rules out some values without naming a correct one. For those, the overview offers only changing the setup.
+
+### Panel lamp pins
+
+Which output pin a Panel lamp uses belongs to the board. If you move a lamp to another pin with another tool, a re-read takes in the new pin as an ordinary change: the Panel card shows the new pin, and **Save** keeps it, as if you had changed it in Bowties. If the new pin is already used by a signal, another lamp or another lamp row, the Panel card warns about the clash until you fix it. The Panel and Automatic Block Signals editors still show that board and its pins: the clashing pin is shown as in conflict and names its other user the same way in both editors (for example "B3 East · Red (Test)" for another facility's signal lamp, or "Outside Bowties · …" for a lamp set up outside Bowties), and the Panel editor marks the lamp as blocked from the moment it opens (the **Wiring** step reads "1 blocked") and keeps **Done** unavailable until you move it to a free pin or release the other owner. Once you move the lamp to a free pin, the editor stops warning about the old pin; the Panel card keeps its mark until you click **Done**.
+
+### Signal lamp pins
+
+Which output pins a signal's red and green lamps use also belongs to the board. If you move a lamp to another pin with another tool, Bowties takes in the new pin: the channel row in **Railroad** shows it, and the Automatic Block Signals editor selects it. If the saved setting was different, the editor's lamp pane says so, for example "Red is #8 H2-L on the board. Its saved setting was #10 H3-Y." **Done** keeps the board's pin.
+
+If the board puts one lamp on different pins for different aspects, for example Red on #8 for Stop and #10 for Approach, the editor marks the lamp with a circled **!** and outlines both pins as "on board" (filled in light blue while that lamp is selected). The lamp pane says "Red is set to two different pins on the board: … Choose one pin for Red." **Done** stays unavailable until you pick one. Once you pick a pin, the mark goes away. If one of those pins is also used by something else, the lamp pane says that too. A signal lamp's pin that is also used outside Bowties is shown as in conflict, as in the Panel editor.
+
+The pin map shows the selected lamp's pin filled in, and the signal's other lamp lightly shaded. A pin shared with another user gets an orange border.
+
+A facility card that needs attention says how many things need it, for example "2 need attention · Open Edit to review", its status reads "Wired · 2 to fix", and a circled **!** marks each affected signal or lamp. The full explanation is in that facility's editor, next to the part it concerns, and on the board's overview. For a field that no longer matches the board, the editor says what **Done** will do with it, for example "Done puts back #10 H3-Y", and lists the board values **Done** changes back, so an outside change is never overwritten without telling you.
+
+### When Bowties can't check a facility
+
+If a facility's saved setup is incomplete, for example a signal with no outputs chosen or a block whose detector events are not read yet, Bowties cannot work out what the facility expects. The overview and the facility card then say **can't check** with the reason, instead of showing no mismatches. Fixing the setup, or reading the missing board, brings the check back.
+
 ## Work with railroad facilities
 
 Open **Railroad** to see **Facilities** and **Channels**.

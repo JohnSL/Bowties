@@ -3,7 +3,7 @@
     pendingChangesView,
     pendingFindPersistedConfigChange,
     pendingRevertToBaseline,
-    configChangeLayers,
+    fieldChangeLayers,
     configRevert,
     configVisibleValue,
     layoutSession,
@@ -26,7 +26,11 @@
   import type { LeafConfigNode, TreeConfigValue, TreeMapEntry } from '$lib/types/nodeTree';
   import type { BowtieCard } from '$lib/api/tauri';
   import { triggerAction } from '$lib/api/config';
-  import { recomputeConnectorCompatibility } from '$lib/orchestration/connectorSelectionOrchestrator';
+  import { refreshConnectorCompatibilityWarnings } from '$lib/orchestration/connectorSelectionOrchestrator';
+  import { restoreMismatch } from '$lib/orchestration/mismatchResolutionOrchestrator';
+  import { nodeRereadStore } from '$lib/stores/nodeReread.svelte';
+  import { REREAD_IN_PROGRESS_MESSAGE } from '$lib/utils/rereadEligibility';
+  import Button from '$lib/components/Dialog/Button.svelte';
   import { bowtieFocusStore } from '$lib/stores/bowtieFocus.svelte';
 
   import { configFocusStore } from '$lib/stores/configFocus.svelte';
@@ -113,13 +117,39 @@
 
   // ── Derived values ─────────────────────────────────────────────────────────
 
-  /** Change layers from the changes store. */
-  let layers = $derived(editKey ? configChangeLayers(editKey) : []);
+  /** Change layers: draft, offline pending, baseline, then the saved value below a re-read change. */
+  let layers = $derived(editKey ? fieldChangeLayers(editKey, leaf) : []);
   let topLayer = $derived(layers[0] ?? null);
   let isDirty = $derived(topLayer?.type === 'draft');
   let hasPendingApply = $derived(layers.some(l => l.type === 'offlinePending'));
   let suppressTransientIndicators = $derived($layoutOpenInProgress);
-  let isDirtyVisible = $derived(isDirty && !suppressTransientIndicators);
+  /** Value the layout last saved, present only when a re-read changed this field. */
+  let savedLayer = $derived(layers.find(l => l.type === 'saved') ?? null);
+  let readFromNodeLayers = $derived(
+    !isDirty && savedLayer && !suppressTransientIndicators
+      ? { saved: savedLayer, read: layers.find(l => l.type === 'baseline') ?? null }
+      : null,
+  );
+  /** Spec 022 / S6: read-only status from the Channel Mismatch seam; never part of the unsaved layers. */
+  let mismatch = $derived(nodeId ? effectiveLayoutStore.mismatchAt(nodeId, leaf) : null);
+  let isDirtyVisible = $derived((isDirty || savedLayer !== null) && !suppressTransientIndicators);
+
+  /**
+   * S8.5 / T10 — placeholder boards render the same EventId field as real
+   * boards (FR-014 revised): show the ID value and producer/consumer badge,
+   * but disabled with no add-connection control.
+   */
+  let isPlaceholderNode = $derived(isPlaceholderInput(nodeId));
+
+  /** Current display value from changes store layer resolution. */
+  let displayValue = $derived(editKey ? configVisibleValue(editKey) ?? leaf.value : leaf.value);
+
+  let selectViewState = $derived(resolveLeafSelectViewState({
+    leaf,
+    displayValue,
+    connectorConstraintState,
+  }));
+  let connectorManagedMapEntries = $derived(selectViewState.managedMapEntries);
 
   /** True when an editable event ID field's effective value is a leading-zero placeholder
    * (per LCC S-9.7.0.3 §5.2 — reserved range, never a valid routable event ID).
@@ -211,28 +241,11 @@
     leaf.elementType === 'float'
   );
 
-  /**
-   * S8.5 / T10 — placeholder boards render the same EventId field as real
-   * boards (FR-014 revised): show the ID value and producer/consumer badge,
-   * but disabled with no add-connection control.
-   */
-  let isPlaceholderNode = $derived(isPlaceholderInput(nodeId));
-
   /** Whether this leaf is an event ID field that supports inline rendering */
   let isEventIdEditable = $derived(
     nodeId.length > 0 &&
     leaf.elementType === 'eventId'
   );
-
-  /** Current display value from changes store layer resolution. */
-  let displayValue = $derived(editKey ? configVisibleValue(editKey) ?? leaf.value : leaf.value);
-
-  let selectViewState = $derived(resolveLeafSelectViewState({
-    leaf,
-    displayValue,
-    connectorConstraintState,
-  }));
-  let connectorManagedMapEntries = $derived(selectViewState.managedMapEntries);
 
   /** String value for controlled text input — local buffer takes priority while typing */
   let inputStr = $derived(
@@ -308,18 +321,18 @@
     if (!editKey) return;
     configEditor.applyEdit(editKey, newVal);
 
-    if (nodeId) void recomputeConnectorCompatibility(nodeId);
+    if (nodeId) void refreshConnectorCompatibilityWarnings(nodeId);
   }
 
   async function revertDraft(): Promise<void> {
     if (!editKey) return;
     configRevert(editKey);
-    if (nodeId) void recomputeConnectorCompatibility(nodeId);
+    if (nodeId) void refreshConnectorCompatibilityWarnings(nodeId);
   }
 
   async function revertPersistedPendingChange(changeId: string): Promise<void> {
     await pendingRevertToBaseline(changeId);
-    if (nodeId) void recomputeConnectorCompatibility(nodeId);
+    if (nodeId) void refreshConnectorCompatibilityWarnings(nodeId);
   }
 
   /** Validate a string value and send to Rust tree */
@@ -692,6 +705,30 @@
       >↩ Revert</button>
     {/if}
 
+    {#if readFromNodeLayers?.read}
+      <span
+        class="pending-change-msg"
+        role="status"
+        title={`Changed on the node. Save keeps it; Discard restores ${formatValue(readFromNodeLayers.saved.value)}.`}
+      >
+        Read from node: {formatValue(readFromNodeLayers.saved.value)} &rarr; {formatValue(readFromNodeLayers.read.value)}
+      </span>
+    {/if}
+
+    {#if mismatch}
+      <span class="mismatch-chip" title={mismatch.explanations.join('\n')}>
+        Doesn't match the board: expected {mismatch.expected}
+      </span>
+      {#if mismatch.mismatch.resolutions.includes('restore')}
+        <Button
+          appearance="subtle"
+          disabled={nodeRereadStore.anyReading}
+          title={nodeRereadStore.anyReading ? REREAD_IN_PROGRESS_MESSAGE : undefined}
+          onclick={() => restoreMismatch(mismatch.mismatch)}
+        >Restore</Button>
+      {/if}
+    {/if}
+
     {#if !suppressTransientIndicators && hasPendingApplyVisible && !isDirty}
       {@const pendingLayer = layers.find(l => l.type === 'offlinePending')}
       {@const baselineLayer = layers.find(l => l.type === 'baseline')}
@@ -835,6 +872,15 @@
     font-family: 'Cascadia Code', 'Cascadia Mono', 'SF Mono', 'Fira Code', 'Consolas', monospace;
     font-size: 12px;
     letter-spacing: -0.01em;
+  }
+
+  .mismatch-chip {
+    color: var(--fluent-warningGlyph, #bc4b09);
+    border: 1px solid var(--fluent-warningGlyph, #bc4b09);
+    border-radius: 10px;
+    padding: 1px 8px;
+    font-size: 11px;
+    line-height: 1.5;
   }
 
   .pending-change-msg {

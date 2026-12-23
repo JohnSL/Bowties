@@ -21,6 +21,7 @@ import type { GroupConfigNode, LeafConfigNode, ConfigNode } from '$lib/types/nod
 import type { ConnectorProfileView, ConnectorSelectionDocument } from '$lib/types/connectorProfile';
 import { groupReplicatedChildren, getInstanceDisplayName } from '$lib/types/nodeTree';
 import { pillSelections, setPillSelection } from '$lib/stores/pillSelection';
+import { capturedChangesStore } from '$lib/stores/capturedChanges.svelte';
 import { editKeyForLeaf } from '$lib/utils/editKey';
 import type { TreeConfigValue } from '$lib/types/nodeTree';
 
@@ -152,6 +153,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
   draftKeys.clear();
+  capturedChangesStore.clear();
   pillSelections.set(new Map());  // reset persisted pill state between tests
 });
 
@@ -414,6 +416,18 @@ describe('TreeGroupAccordion.svelte', () => {
 
       const sectionLabel = screen.getByText('Line');
       expect(sectionLabel).toHaveClass('pill-section-name--dirty');
+    });
+
+    it('marks the group tab dirty when an instance holds a field changed by a re-read', () => {
+      const nodeId = '02.01.00.00.00.01';
+      const [i1, i2, i3] = makeSiblingsWithDistinctAddresses();
+      capturedChangesStore.recordStaged(nodeId, [{ space: 253, address: 100 }]);
+
+      render(TreeGroupAccordion, {
+        props: { group: i1, nodeId, siblings: [i1, i2, i3] },
+      });
+
+      expect(screen.getByText('Line')).toHaveClass('pill-section-name--dirty');
     });
   });
 

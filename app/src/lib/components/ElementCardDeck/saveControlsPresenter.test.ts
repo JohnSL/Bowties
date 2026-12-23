@@ -12,6 +12,7 @@ function emptyBreakdown(): DirtyBreakdown {
     channels: 0,
     facilities: 0,
     connectorSelections: 0,
+    capturedChanges: 0,
     pendingDrafts: 0,
     revertedPendingChanges: 0,
     layoutStruct: 0,
@@ -79,6 +80,23 @@ describe('deriveSaveControlsViewState — one wording, offline or connected', ()
     expect(state.pendingHintText).toBe('Unsaved changes');
     expect(state.hasEdits).toBe(true);
     expect(state.canSave).toBe(true);
+  });
+
+  it('counts changes read from nodes as configuration changes, once', () => {
+    const state = makeState({ capturedChanges: 1 });
+
+    expect(state.pendingHintText).toBe('1 configuration change');
+    expect(state.hasConfigEdits).toBe(true);
+    expect(state.pendingEditCount).toBe(1);
+    expect(state.discardFieldCount).toBe(1);
+  });
+
+  it('adds changes read from nodes to field edits without "+ other edits"', () => {
+    const state = makeState({ config: 2, configNodes: 1, configChanges: 2, capturedChanges: 3 });
+
+    expect(state.pendingHintText).toBe('5 configuration changes');
+    expect(state.pendingEditCount).toBe(5);
+    expect(state.discardFieldCount).toBe(5);
   });
 
   it('counts a reverted saved row and a configuration draft once each through configChanges', () => {

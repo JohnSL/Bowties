@@ -1,0 +1,63 @@
+{
+  "description": "no selection applies base behavior when empty (disable)",
+  "profile": {
+    "nodeId": "05.02.01.02.03.00",
+    "carrierKey": "test::carrier",
+    "slots": [
+      {
+        "slotId": "conn-a",
+        "label": "Connector A",
+        "order": 0,
+        "allowNoneInstalled": true,
+        "supportedDaughterboardIds": [
+          "board-1"
+        ],
+        "affectedPaths": [
+          "Port I/O/Line#1",
+          "Port I/O/Line#2"
+        ],
+        "resolvedAffectedPaths": [
+          [
+            "seg:2",
+            "elem:0#1"
+          ],
+          [
+            "seg:2",
+            "elem:0#2"
+          ]
+        ],
+        "supportedDaughterboardConstraints": [
+          {
+            "daughterboardId": "board-1",
+            "validityRules": []
+          }
+        ],
+        "baseBehaviorWhenEmpty": {
+          "effect": "disable"
+        }
+      }
+    ],
+    "supportedDaughterboards": [
+      {
+        "daughterboardId": "board-1",
+        "displayName": "Board"
+      }
+    ]
+  },
+  "selections": {},
+  "path": [
+    "seg:2",
+    "elem:0#1",
+    "elem:5#2",
+    "elem:0"
+  ],
+  "expected": {
+    "slotId": "conn-a",
+    "hidden": false,
+    "disabled": true,
+    "readOnly": false,
+    "allowedValues": null,
+    "deniedValues": [],
+    "explanations": []
+  }
+}

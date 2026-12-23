@@ -16,6 +16,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { get } from 'svelte/store';
 import type { LayoutEditDelta, LayoutFile } from '$lib/types/bowtie';
+import type { SaveLayoutResult } from '$lib/api/layout';
 
 const addPlaceholderBoardIpcMock = vi.fn();
 const getNodeTreeMock = vi.fn();
@@ -128,11 +129,13 @@ describe('S8.11 — placeholder lifecycle (Scenario B: save)', () => {
 
       // 3. Save. The orchestrator must append exactly one
       //    addNode delta carrying our nodeKey.
-      const saveFile = vi.fn(async (_path: string, deltas: LayoutEditDelta[]) => ({
+      const saveFile = vi.fn(async (_path: string, _deltas: LayoutEditDelta[]): Promise<SaveLayoutResult> => ({
+        manifestPath: '/tmp/layout',
+        nodeFilesWritten: 0,
         warnings: [],
         layout: EMPTY_LAYOUT,
         persistedNodeIds: [nodeKey],
-        capturedDeltas: deltas,
+        nodeSnapshots: [],
       }));
       const rebuildCatalog = vi.fn(async () => ({
         bowties: [],

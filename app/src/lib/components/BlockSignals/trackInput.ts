@@ -26,7 +26,7 @@ export interface TrackLine {
   shapes?: Record<string, TurnoutShape>;
 }
 
-export type TrackInputExtras = Pick<TrackInput, 'selection' | 'selectedSignalId' | 'issueCounts'>;
+export type TrackInputExtras = Pick<TrackInput, 'selection' | 'selectedSignalId' | 'issueCounts' | 'warnedSignalIds'>;
 
 export function trackInputFor(line: TrackLine, mode: TrackInput['mode'], extras: TrackInputExtras = {}): TrackInput {
   return {

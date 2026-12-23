@@ -1,8 +1,8 @@
-import { panelWiringFacts, type PanelWiringPin } from '$lib/api/panels';
+import { composePanel, panelWiringFacts, type PanelLampRequest, type PanelWiringPin } from '$lib/api/panels';
 import type { SelectedDetectedBlock } from '$lib/api/signaling';
-import type { LitWhen } from '$lib/api/facilities';
-import { createPanelFacility, syncDraftsForComposition, updatePanelFacility } from '$lib/orchestration/facilityOrchestrator';
-import { effectiveLayoutStore } from '$lib/layout';
+import type { LitWhen, PanelRecord } from '$lib/api/facilities';
+import { createPanelFacility, runFacilityCheck, syncDraftsForComposition, updatePanelFacility } from '$lib/orchestration/facilityOrchestrator';
+import { getFacilityEditSeed } from '$lib/api/facilitySeed';
 import { facilitiesStore } from '$lib/stores/facilities.svelte';
 import { panelEditorStore as store, type PanelEditorStep } from '$lib/stores/panelEditor.svelte';
 
@@ -10,39 +10,45 @@ import { panelEditorStore as store, type PanelEditorStep } from '$lib/stores/pan
  * Sequences the transient Panel editor. The store owns the user's input; this
  * orchestrator loads wiring facts (once per editor session, after syncing
  * drafts so owners reflect the effective layout), decides what a pin click
- * means from each pin's owner, and hands Done to the facility workflow.
+ * means from each pin's owner, runs the Done check live once facts are loaded
+ * (on open for a saved panel; the shared runFacilityCheck), and hands Done to
+ * the facility workflow.
  * Cancel, Done and layout reset invalidate any request in flight.
  */
 class PanelEditorOrchestrator {
   private requestGeneration = 0;
+  private checkGeneration = 0;
   private finishing = false;
+  /** The wiring-facts load in flight, shared by everyone who needs the facts (open, Next: Wiring). */
+  private factsLoad: Promise<void> | null = null;
 
   start(name: string): void {
     this.requestGeneration += 1;
+    this.checkGeneration += 1;
+    this.factsLoad = null;
     store.start(name);
   }
 
-  /** Open the editor on a saved panel's effective state (each lamp's pin is its row's Lamp Selection). */
-  startEdit(facilityId: string): void {
+  /** Open the editor on a saved panel's effective state, as core maps it (the backend seed). */
+  async startEdit(facilityId: string): Promise<void> {
     const facility = facilitiesStore.facilities.find((f) => f.facilityId === facilityId);
     const record = facility?.panel;
     if (!facility || !record) return;
-    this.requestGeneration += 1;
-    store.startEdit({
-      facilityId,
-      name: facility.name,
-      litWhen: record.litWhen,
-      entries: effectiveLayoutStore.panelCardEntries(facilityId).map((e) => {
-        const litWhen = record.entries.find((entry) => entry.entryId === e.entryId)?.litWhen;
-        return {
-          entryId: e.entryId,
-          blockId: e.blockId,
-          blockName: e.blockName,
-          ...(litWhen ? { litWhen } : {}),
-          ...(e.lamp && e.lamp.pin !== null ? { lamp: { nodeKey: e.lamp.nodeKey, output: e.lamp.pin } } : {}),
-        };
-      }),
-    });
+    const generation = ++this.requestGeneration;
+    this.factsLoad = null;
+    try {
+      await syncDraftsForComposition();
+      const seed = await getFacilityEditSeed(facilityId);
+      if (generation !== this.requestGeneration || seed.kind !== 'panel') return;
+      store.startEdit({ facilityId, name: facility.name, litWhen: record.litWhen, entries: seed.entries });
+    } catch (error) {
+      if (generation === this.requestGeneration) console.error('Could not open the Panel editor', error);
+      return;
+    }
+    // A saved panel may already clash on the board: load its facts (drafts are synced above)
+    // and run the check now, so the Wiring step reads "N blocked" before it is opened.
+    await this.loadFacts({ draftsSynced: true });
+    await this.refreshCheck();
   }
 
   addBlock(block: SelectedDetectedBlock): void {
@@ -52,16 +58,20 @@ class PanelEditorOrchestrator {
   addBlocks(blocks: SelectedDetectedBlock[]): void { store.addBlocks(blocks); }
   moveEntry(entryId: string, direction: -1 | 1): void { store.moveEntry(entryId, direction); }
   moveEntryTo(entryId: string, toIndex: number): void { store.moveEntryTo(entryId, toIndex); }
-  setLitWhen(value: LitWhen): void { store.setLitWhen(value); }
-  setEntryLitWhen(entryId: string, value: LitWhen | undefined): void { store.setEntryLitWhen(entryId, value); }
+  setLitWhen(value: LitWhen): void { store.setLitWhen(value); void this.refreshCheck(); }
+  setEntryLitWhen(entryId: string, value: LitWhen | undefined): void { store.setEntryLitWhen(entryId, value); void this.refreshCheck(); }
 
   removeEntry(entryId: string): void {
     store.removeEntry(entryId);
+    void this.refreshCheck();
   }
 
   async goTo(step: PanelEditorStep): Promise<void> {
     store.goTo(step);
-    if (step === 'wiring') await this.loadFacts();
+    if (step === 'wiring') {
+      await this.loadFacts();
+      await this.refreshCheck();
+    }
   }
 
   selectEntry(entryId: string): void {
@@ -70,6 +80,7 @@ class PanelEditorOrchestrator {
 
   chooseBoard(nodeKey: string): void {
     store.setBoard(nodeKey);
+    void this.refreshCheck();
   }
 
   /** Act on a pin for the selected entry according to who holds it. */
@@ -80,22 +91,30 @@ class PanelEditorOrchestrator {
     const pin = this.findPin(nodeKey, output);
     if (!pin) return;
 
-    const { owner } = pin;
-    const ownPanel = owner.kind === 'panel' && owner.facilityId === store.facilityId;
-    if (owner.kind === 'outside') {
+    // The entry's own lamp is the one claimant it can always move, whoever else the board names.
+    if (store.entryHolding(nodeKey, output)?.entryId === entry.entryId) {
+      store.setPendingRelease(null);
+      store.seatLamp(entry.entryId, nodeKey, output);
+      store.setMessage(undefined);
+      void this.refreshCheck();
+      return;
+    }
+    const [owner] = pin.claimants;
+    if (owner && !owner.facility) {
       store.setPendingRelease({
-        owner: { nodeKey, owner: owner.row === null ? owner.description : `Direct lamp ${owner.row}` },
+        owner: { nodeKey, owner: owner.kind === 'directLamp' ? `Direct lamp ${owner.row}` : `Mast ${owner.mast}` },
         nodeKey,
         output,
-        description: owner.description,
+        description: owner.kind === 'directLamp' ? (owner.description ?? '') : '',
       });
       return;
     }
     store.setPendingRelease(null);
-    if (owner.kind === 'facility' || (owner.kind === 'panel' && !ownPanel)) return;
+    if (owner?.facility && owner.facility.facilityId !== store.facilityId) return;
 
     store.seatLamp(entry.entryId, nodeKey, output);
     store.setMessage(undefined);
+    void this.refreshCheck();
   }
 
   /** Release the pending outside owner, seat the lamp on its pin, and re-read facts with the release. */
@@ -106,6 +125,7 @@ class PanelEditorOrchestrator {
     store.releaseAndSeat(entryId, pending.owner, pending.nodeKey, pending.output);
     store.setMessage(undefined);
     await this.refreshFacts();
+    await this.refreshCheck();
   }
 
   /** Create the panel from the editor's input; the editor closes only on success. */
@@ -115,23 +135,7 @@ class PanelEditorOrchestrator {
     const generation = ++this.requestGeneration;
     try {
       const save = store.mode === 'edit' ? updatePanelFacility : createPanelFacility;
-      const result = await save({
-        facilityId: store.facilityId,
-        name: store.name,
-        release: store.releases,
-        record: {
-          litWhen: store.litWhen,
-          entries: store.entries.map((e) => ({ entryId: e.entryId, blockId: e.blockId, ...(e.litWhen ? { litWhen: e.litWhen } : {}) })),
-        },
-        lamps: store.entries
-          .filter((e) => e.lamp)
-          .map((e) => ({
-            entryId: e.entryId,
-            nodeKey: e.lamp!.nodeKey,
-            output: e.lamp!.output,
-            name: e.blockName,
-          })),
-      });
+      const result = await save({ facilityId: store.facilityId, name: store.name, release: store.releases, ...this.composeInput() });
       if (generation !== this.requestGeneration) return;
       if (result.ok) {
         this.requestGeneration += 1;
@@ -149,6 +153,8 @@ class PanelEditorOrchestrator {
 
   cancel(): void {
     this.requestGeneration += 1;
+    this.checkGeneration += 1;
+    this.factsLoad = null;
     store.reset();
   }
 
@@ -156,15 +162,57 @@ class PanelEditorOrchestrator {
     this.cancel();
   }
 
+  /** The record and lamps the editor's input stands for: what Done composes and the live check dry-runs. */
+  private composeInput(): { record: PanelRecord; lamps: PanelLampRequest[] } {
+    return {
+      record: {
+        litWhen: store.litWhen,
+        entries: store.entries.map((e) => ({ entryId: e.entryId, blockId: e.blockId, ...(e.litWhen ? { litWhen: e.litWhen } : {}) })),
+      },
+      lamps: store.entries
+        .filter((e) => e.lamp)
+        .map((e) => ({ entryId: e.entryId, nodeKey: e.lamp!.nodeKey, output: e.lamp!.output, name: e.blockName })),
+    };
+  }
+
+  /** Dry-run the Done compose once facts are loaded (on either step); the newest answer wins. */
+  private async refreshCheck(): Promise<void> {
+    if (!store.open || !store.factsLoaded) return;
+    const generation = ++this.checkGeneration;
+    try {
+      const check = await runFacilityCheck(
+        () => composePanel({ facilityId: store.facilityId, release: store.releases, ...this.composeInput() }),
+        () => generation === this.checkGeneration,
+      );
+      if (check) store.acceptCheck(check.issues, check.edits);
+    } catch (error) {
+      if (generation === this.checkGeneration) {
+        store.clearCheck();
+        store.setFinishError(error instanceof Error ? error.message : String(error));
+      }
+    }
+  }
+
   private findPin(nodeKey: string, output: number): PanelWiringPin | undefined {
     return store.boards.find((b) => b.nodeKey === nodeKey)?.pins.find((p) => p.output === output);
   }
 
-  private async loadFacts(): Promise<void> {
-    if (store.factsLoaded) return;
+  /** Load the wiring facts once per editor session; a caller arriving mid-load waits on the same load. */
+  private loadFacts(options: { draftsSynced?: boolean } = {}): Promise<void> {
+    if (store.factsLoaded) return Promise.resolve();
+    if (!this.factsLoad) {
+      const load = this.fetchFacts(options.draftsSynced ?? false).finally(() => {
+        if (this.factsLoad === load) this.factsLoad = null;
+      });
+      this.factsLoad = load;
+    }
+    return this.factsLoad;
+  }
+
+  private async fetchFacts(draftsSynced: boolean): Promise<void> {
     const generation = ++this.requestGeneration;
     try {
-      await syncDraftsForComposition();
+      if (!draftsSynced) await syncDraftsForComposition();
       await this.readFacts(generation);
     } catch (error) {
       this.failFacts(generation, error);
@@ -201,7 +249,7 @@ const o = panelEditorOrchestrator;
 /** The intents the Panel editor components emit. */
 export const panelEditorActions = {
   startPanelEditor: (name: string): void => o.start(name),
-  startPanelEdit: (facilityId: string): void => o.startEdit(facilityId),
+  startPanelEdit: (facilityId: string): Promise<void> => o.startEdit(facilityId),
   addBlock: (block: SelectedDetectedBlock): void => o.addBlock(block),
   addBlocks: (blocks: SelectedDetectedBlock[]): void => o.addBlocks(blocks),
   moveEntry: (entryId: string, direction: -1 | 1): void => o.moveEntry(entryId, direction),

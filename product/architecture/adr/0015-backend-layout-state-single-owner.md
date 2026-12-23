@@ -264,6 +264,28 @@ OK / Drift / Unknown with file:line evidence.
   (per-node config values, profile group roles, synthetic `DiscoveredNode` list)
   from `state.layout_state` directly. Audit: grep `offline_bowtie_data` /
   `OfflineBowtieData` — must return zero matches in production source.
+- (2026-12-13, Spec 022; holds once slice S3 lands) The `captured` layer holds
+  **actual values read from the bus that are not yet saved**. Only a read creates
+  a difference between captured and saved. A bus write that the writer confirmed
+  updates saved and captured together. Save commits captured into saved and builds
+  node snapshots from `LayoutState` (captured over saved), with `capturedAt` set to
+  the read time. Discard drops the unsaved captured values of saved nodes. Audit:
+  `LayoutState` exposes no mutable tree handle that could belong to either layer
+  (`config_tree_mut` was removed in S3). Tree mutations go through intent-named
+  methods:
+  - `install_read_tree` writes captured only. Since Spec 022 S2 a read is
+    committed only when it is complete, so the captured tree is installed whole,
+    not merged onto a copy of the saved tree.
+  - `set_saved_captured_at` and `set_captured_read_time` move only the read time
+    (re-read with no changes; ADR-0012 2026-12-13 extension).
+  - `apply_confirmed_write` and `mark_leaf_read_only` write every tree layer and
+    the saved baseline.
+  - `annotate_trees` writes every tree layer.
+  - `discard_unsaved_captures` and `commit_saved_nodes` handle Discard and Save.
+
+  `set_config_tree` and `record_captured` stay for trees and captures of nodes
+  with no saved tree. Unit tests in `state.rs` assert that a confirmed write leaves
+  `has_unsaved_capture` false.
 
 ## 2026-07-03 extension: draft-layer activation (Spec 018 / S6 bugfix)
 
@@ -551,3 +573,115 @@ identifiable malformed Block Indicator record is reported and dropped without
 rejecting valid neighbors. Malformed supported/unknown records and malformed
 YAML documents still fail explicitly; conversion must not silently discard
 current facility intent. Typed and rejected-wire records share backlink cleanup.
+
+## 2026-12-13 extension: the captured layer is the "actual, unsaved" layer (Spec 022)
+
+**Context.** Re-read Node Configuration (Spec 022) needs a place for values read
+back from a node that have not yet been saved. A node's configuration sits in a
+two-by-two grid: actual (on the node) versus planned (to write), and saved versus
+unsaved.
+
+| | Saved | Unsaved |
+|---|---|---|
+| **Actual** | saved snapshot | `captured` |
+| **Planned** | Pending Changes | config drafts |
+
+Today the captured layer's contract is mixed. `config_tree_mut` falls through to
+the saved tree, write-backs mutate whichever tree exists, and Save stamps
+`capturedAt` at save time from proxy data.
+
+**Decision.** Give the captured layer an explicit contract (see Invariants). A
+re-read writes its fresh, annotated tree into captured, and only after a complete
+read. It also writes there the read time, a changed `cdiRef`, and the Pending
+Change dispositions that Save applies. `get_node_tree` and
+`effective_config_tree` already serve captured over saved, so no reader changes.
+
+Rejected: a backend-held `RereadDraft` layer in `DraftLayer`. It would be a second
+"actual, unsaved" layer beside captured, would need precedence changes in
+`get_node_tree`, Save and frontend loading, and would leave the captured layer's
+mixed contract in place. Also rejected: writing re-read values into the snapshot
+immediately (contradicts ADR-0012), and staging them as config drafts (the writer
+would send the node's own values back to it).
+
+**Consequences.** Dirty Aggregation gains one bucket (`capturedChanges`) that
+mirrors `has_unsaved_capture`. The `config_tree_mut` writers in `cdi.rs` and
+`sync_panel.rs` must follow the rule. Spec 022 slice S3 delivers this as a
+behaviour-preserving refactor before re-read accepts changes.
+
+### 2026-12-13 amendment: how S3 delivered the contract
+
+Three decisions were approved in the S3 review:
+
+- **Intent-named mutators replace `config_tree_mut`.** A confirmed write updates
+  the saved tree, the saved snapshot baseline and any captured tree in one call.
+  Annotations (profile metadata, protocol event roles) run on every tree layer
+  present, because roles depend on each layer's own event-ID values and can be
+  neither copied between layers nor replayed on Discard.
+- **The first read writes captured only.** The captured tree is seeded from a
+  clone of the saved tree, or from a fresh build, and the read time is recorded.
+  `has_unsaved_capture` stays derived: it is true when the captured leaf values
+  differ from the saved tree by space and address, and it ignores annotations.
+  No first read runs for saved nodes on open or connect: opening a layout marks
+  every snapshot read, and connecting keeps that status. So connecting creates
+  no unsaved changes.
+- **S3 delivers only the backend half.** The `capturedChanges` bucket, its Discard
+  participant (which calls `discard_unsaved_captures`) and its Lifecycle Reset
+  registration move to S4, where re-read first produces unsaved captures. The
+  bucket is then fed by the re-read result. This replaces the Consequences
+  sentence above that assigned the bucket to S3.
+
+Save commits what it wrote back into `LayoutState.saved` (`commit_saved_nodes`).
+It stamps each node's `capturedAt` with the captured read time, falls back to the
+previous snapshot's `capturedAt`, and uses the save time only when neither exists.
+
+### 2026-12-16 amendment: re-read changes and dispositions (Spec 022 S4)
+
+- **A re-read with changes stages the whole fresh tree.** `apply_reread_read`
+  annotates the tree through the shared `config_read::build_annotated_tree`
+  (also used by `commit_first_read`) and calls
+  `LayoutState::install_reread(key, tree, read_at, dispositions)`. The saved
+  snapshot and its `captured_at` are untouched until Save. The backend emits
+  `node-tree-updated`, so the element cards show the node's values.
+- **Dispositions live on `CapturedNode.dispositions`.** `reconcile_reread` takes
+  the node's waiting Config Pending Changes and classifies each with the
+  writer's `sync::classifier::classify_sync_row` (address identity while the CDI
+  is unchanged): AlreadyApplied, Conflict ("changed on the node to X"), or none.
+  A non-empty list makes `has_unsaved_capture` true.
+- **One effective Pending Change view.** `effective_pending_changes()` overlays
+  the dispositions on the saved rows. `list_pending_changes` serves it, so the
+  Sync Panel shows a conflict before Save. Save writes
+  `pending_changes_to_save()` (effective rows minus AlreadyApplied, which counts
+  as committed, as "already on the board" does) and then calls
+  `commit_dispositions()`. The write flow (`current_pending_changes`) and the
+  catalog keep reading saved rows, so an overlay never drives a write.
+- **Discard.** `discard_captured_changes` (IPC) calls `discard_unsaved_captures`,
+  which drops captured trees, read times and dispositions and returns the
+  dropped keys, and emits `node-tree-updated` for each. The frontend
+  `capturedChangesStore` bucket's Discard participant awaits it.
+
+## 2026-12-19 extension: LayoutState announces its own changes (Spec 022 S6)
+
+**Context.** Mismatches and other views derived from `LayoutState` must refresh
+after any mutation, and Save, Sync Apply, Pending Change edits and re-reads do not
+all emit `node-tree-updated`. Each workflow remembering to trigger a refresh is a
+convention that every new mutator would have to follow.
+
+**Decision.**
+- **Revision.** `LayoutState` carries a private `revision`. Every `pub fn (&mut self …)` mutator calls `self.touch()` first. `instance_id()` tells a freshly loaded layout from the one it replaced.
+- **Enforcement.** Two tests enforce the revision:
+  - a source-scan test fails if a mutator lacks `self.touch()`; the reserved no-op hooks `note_node_present_on_bus` / `note_node_off_bus` are exempt;
+  - a behavioral test covers every mutator.
+- **One write path.** The app writes the layout only through `AppState::layout_write()`, which returns a `LayoutWriteGuard` (`app/src-tauri/src/layout_access.rs`). When the guard drops, it releases the lock and then, if (instance, revision) changed, including open, close or replace, it sends one `layout-state-changed { revision }`. That `revision` is an app-wide monotonic number, so listeners apply the latest one.
+- **Emission seam.** It goes through the `LayoutChangeEmitter` trait, which is bound to the Tauri handle in `lib.rs` setup.
+- **No raw writes.** A source-scan test forbids raw `layout_state.write()` outside the helper.
+
+**Consequences.**
+- **Freshness.** It is a property of the owner. A new mutator or write site inherits the notification. A guard that only reads emits nothing.
+- **Conservative bumps.** A mutator called as a no-op, or a `*_mut()` accessor, still bumps the revision.
+- **Bursts.** Consumers coalesce bursts (the frontend refresh owner does).
+
+Rejected: a list of refresh triggers in the frontend (Save, Discard, Sync Apply,
+re-read and Pending Change edits each calling a refresh), which leaves freshness
+to a per-workflow convention. Also rejected: a closure helper
+`with_layout_mut(FnOnce)`. It cannot cover the write sites in `commands/cdi.rs`
+that hold the lock across `.await`, so the guard announces on drop instead.

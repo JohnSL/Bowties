@@ -28,6 +28,7 @@ const { nodeTreeStore } = await import('$lib/stores/nodeTree.svelte');
 const { configReadNodesStore, markNodeConfigRead } = await import('$lib/stores/configReadStatus');
 const { nodeRoster } = await import('$lib/stores/nodeRoster.svelte');
 const { partialCaptureNodesStore } = await import('$lib/stores/partialCaptureNodes.svelte');
+const { layoutNodeSnapshotsStore } = await import('$lib/stores/layoutNodeSnapshots.svelte');
 const { layoutStore } = await import('$lib/stores/layout.svelte');
 const { channelsStore } = await import('$lib/stores/channels.svelte');
 const { facilitiesStore } = await import('$lib/stores/facilities.svelte');
@@ -102,10 +103,19 @@ beforeEach(() => {
   nodeTreeStore.reset();
   nodeRoster.clearLayoutScope();
   partialCaptureNodesStore.clear();
+  layoutNodeSnapshotsStore.clear();
   layoutStore.reset();
 });
 
 describe('layoutLifecycleOrchestrator.resetForNewLayout', () => {
+  it('clears the saved node snapshots of the closed layout', async () => {
+    layoutNodeSnapshotsStore.replace([{ nodeKey: LIVE_KEY, capturedAt: 't1' } as never]);
+
+    await layoutLifecycleOrchestrator.resetForNewLayout({ connected: false });
+
+    expect(layoutNodeSnapshotsStore.hasAny).toBe(false);
+  });
+
   it('clears placeholders so they do not leak into the new layout (R7)', async () => {
     seedPlaceholder();
     expect(nodeRoster.placeholderEntries.length).toBe(1);
@@ -207,6 +217,14 @@ describe('layoutLifecycleOrchestrator.resetForNewLayout', () => {
 });
 
 describe('layoutLifecycleOrchestrator.resetForFreshLiveSession', () => {
+  it('keeps the saved node snapshots (disconnect rehydrates from them)', () => {
+    layoutNodeSnapshotsStore.replace([{ nodeKey: LIVE_KEY, capturedAt: 't1' } as never]);
+
+    layoutLifecycleOrchestrator.resetForFreshLiveSession();
+
+    expect(layoutNodeSnapshotsStore.hasAny).toBe(true);
+  });
+
   it('preserves placeholders (they are layout-scoped, not bus-scoped)', () => {
     seedPlaceholder();
     seedLive();
@@ -387,10 +405,37 @@ describe('registry-based dispatch', () => {
     expect(layoutScopedParticipants).toContain(panelEditorOrchestrator);
   });
 
+  it('registers the mismatch refresher so a layout reset clears mismatches', async () => {
+    const { mismatchRefreshOrchestrator } = await import('./mismatchRefreshOrchestrator.svelte');
+    const { mismatchesStore } = await import('$lib/stores/mismatches.svelte');
+    expect(layoutScopedParticipants).toContain(mismatchRefreshOrchestrator);
+
+    mismatchesStore.replace({ mismatches: [{ nodeKey: 'A' } as any], unchecked: [], pinClashes: [] }, 4);
+    await layoutLifecycleOrchestrator.resetForNewLayout({ connected: false });
+    expect(mismatchesStore.list).toEqual([]);
+  });
+
+  it('registers the re-read store so a layout reset forgets re-read sessions', async () => {
+    const { nodeRereadStore } = await import('$lib/stores/nodeReread.svelte');
+    expect(layoutScopedParticipants).toContain(nodeRereadStore);
+
+    nodeRereadStore.start('02.01.57.00.00.01', 'r1');
+    await layoutLifecycleOrchestrator.resetForNewLayout({ connected: false });
+    expect(nodeRereadStore.get('02.01.57.00.00.01')).toBeUndefined();
+  });
+
+  it('registers the captured-changes store so a layout reset forgets staged re-read changes', async () => {
+    const { capturedChangesStore } = await import('$lib/stores/capturedChanges.svelte');
+    expect(layoutScopedParticipants).toContain(capturedChangesStore);
+
+    capturedChangesStore.recordStaged('02.01.57.00.00.01', Array.from({ length: 2 }, () => ({ space: null, address: null })));
+    await layoutLifecycleOrchestrator.resetForNewLayout({ connected: false });
+    expect(capturedChangesStore.editCount).toBe(0);
+  });
+
   it('resetForNewLayout dispatches to all registered participants', async () => {
     const spies = layoutScopedParticipants
-      .filter((p: { resetForNewLayout?: unknown }) => typeof p.resetForNewLayout === 'function')
-      .map((p: { resetForNewLayout: () => void }) => vi.spyOn(p, 'resetForNewLayout'));
+      .flatMap((p) => (typeof p.resetForNewLayout === 'function' ? [vi.spyOn(p, 'resetForNewLayout')] : []));
 
     await layoutLifecycleOrchestrator.resetForNewLayout({ connected: false });
 
@@ -403,8 +448,7 @@ describe('registry-based dispatch', () => {
 
   it('resetForFreshLiveSession dispatches to all registered participants', () => {
     const spies = layoutScopedParticipants
-      .filter((p: { resetForFreshLiveSession?: unknown }) => typeof p.resetForFreshLiveSession === 'function')
-      .map((p: { resetForFreshLiveSession: () => void }) => vi.spyOn(p, 'resetForFreshLiveSession'));
+      .flatMap((p) => (typeof p.resetForFreshLiveSession === 'function' ? [vi.spyOn(p, 'resetForFreshLiveSession')] : []));
 
     layoutLifecycleOrchestrator.resetForFreshLiveSession();
 

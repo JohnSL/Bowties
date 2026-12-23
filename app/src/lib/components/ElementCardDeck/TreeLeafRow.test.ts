@@ -13,13 +13,19 @@
  */
 
 import '@testing-library/jest-dom/vitest';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/svelte';
 import TreeLeafRow from './TreeLeafRow.svelte';
 import type { LeafConfigNode, TreeConfigValue } from '$lib/types/nodeTree';
 import type { BowtieCard } from '$lib/api/tauri';
 import { editKeyForLeaf } from '$lib/utils/editKey';
 import { triggerAction } from '$lib/api/config';
+import { capturedChangesStore } from '$lib/stores/capturedChanges.svelte';
+import { mismatchesStore } from '$lib/stores/mismatches.svelte';
+import { nodeRereadStore } from '$lib/stores/nodeReread.svelte';
+
+const { restoreMismatchMock } = vi.hoisted(() => ({ restoreMismatchMock: vi.fn() }));
+vi.mock('$lib/orchestration/mismatchResolutionOrchestrator', () => ({ restoreMismatch: restoreMismatchMock }));
 
 const mockApplyEdit = vi.fn();
 
@@ -40,6 +46,14 @@ vi.mock('$lib/stores/configEditor.svelte', () => ({
   configEditor: {
     applyEdit: (...args: unknown[]) => mockApplyEdit(...args),
   },
+}));
+
+// A field edit may only refresh compatibility warnings; staging a repair is the
+// daughterboard selection change's job (spec 022 FR-019/FR-023). The mock exposes
+// only the refresh entry point, so any other call from the component fails.
+const mockRefreshCompatibility = vi.fn();
+vi.mock('$lib/orchestration/connectorSelectionOrchestrator', () => ({
+  refreshConnectorCompatibilityWarnings: (...args: unknown[]) => mockRefreshCompatibility(...args),
 }));
 
 // Mock $app/navigation
@@ -386,6 +400,20 @@ describe('TreeLeafRow.svelte', () => {
       await fireEvent.input(input, { target: { value: 'new value' } });
 
       expect(mockApplyEdit).toHaveBeenCalledWith(editKeyForLeaf(NODE_ID, 253, 100), { type: 'string', value: 'new value' });
+    });
+
+    it('an edit only refreshes connector compatibility warnings, never stages a repair', async () => {
+      const leaf = makeLeaf({
+        elementType: 'string',
+        value: { type: 'string', value: 'old' },
+        size: 16,
+        address: 100,
+        space: 253,
+      });
+      render(TreeLeafRow, { props: { leaf, nodeId: NODE_ID } });
+      await fireEvent.input(screen.getByRole('textbox'), { target: { value: 'new value' } });
+
+      expect(mockRefreshCompatibility).toHaveBeenCalledWith(NODE_ID);
     });
 
     it('renders single-line input for string leaf with size 64', () => {
@@ -977,6 +1005,105 @@ describe('dirty and write state display', () => {
     });
     render(TreeLeafRow, { props: { leaf, nodeId: NODE_ID } });
     expect(screen.getByRole('spinbutton')).toHaveValue(55);
+  });
+});
+
+// ── Read from node (Spec 022 S4) ──────────────────────────────────────────────
+
+describe('field changed by a re-read', () => {
+  const NODE_ID = '05.01.01.01.03.00';
+
+  afterEach(() => capturedChangesStore.clear());
+
+  it('shows the amber marker and the from -> to message, with no Revert button', () => {
+    capturedChangesStore.recordStaged(NODE_ID, [{ space: 253, address: 0, oldValue: '5' }]);
+    mockLayers = [{ type: 'baseline', value: { type: 'int', value: 9 } }];
+    mockVisible = { type: 'int', value: 9 };
+    const leaf = makeLeaf({ value: { type: 'int', value: 9 } });
+    render(TreeLeafRow, { props: { leaf, nodeId: NODE_ID } });
+    const msg = screen.getByRole('status');
+    expect(msg).toHaveTextContent('Read from node: 5 → 9');
+    expect(msg).toHaveAttribute('title', 'Changed on the node. Save keeps it; Discard restores 5.');
+    expect(screen.getByRole('listitem')).toHaveClass('dirty');
+    expect(screen.queryByRole('button', { name: /revert/i })).toBeNull();
+  });
+
+  it('shows nothing for a field the re-read did not change', () => {
+    mockLayers = [{ type: 'baseline', value: { type: 'int', value: 9 } }];
+    const leaf = makeLeaf({ value: { type: 'int', value: 9 } });
+    render(TreeLeafRow, { props: { leaf, nodeId: NODE_ID } });
+    expect(screen.queryByText(/Read from node/)).toBeNull();
+    expect(screen.getByRole('listitem')).not.toHaveClass('dirty');
+  });
+});
+
+// ── Channel mismatch (Spec 022 S6) ────────────────────────────────────────────
+
+describe('field that does not match the board', () => {
+  const NODE_ID = '05.01.01.01.03.00';
+  const mismatch = {
+    nodeKey: '050101010300', path: 'seg:0/elem:0', space: 253, offset: '0x00000000',
+    elementPath: ['seg:0', 'elem:0'], kind: 'valueBreaksRule' as const, effectiveValue: '9',
+    rule: { kind: 'fixed' as const, value: '5' },
+    owner: { kind: 'channel' as const, channelId: 'ch-1', name: 'Yard Lamp', style: 'output' },
+    restoreValue: '5', resolutions: ['restore' as const], explanations: ['Output must stay at 5'],
+  };
+
+  beforeEach(() => { mockLayers = []; mockVisible = null; });
+  afterEach(() => { capturedChangesStore.clear(); mismatchesStore.reset(); });
+
+  it('shows the expected value with the explanation as tooltip, without the amber unsaved styling', () => {
+    mismatchesStore.replace({ mismatches: [mismatch], unchecked: [], pinClashes: [] }, 1);
+    mockLayers = [{ type: 'baseline', value: { type: 'int', value: 9 } }];
+    render(TreeLeafRow, { props: { leaf: makeLeaf({ value: { type: 'int', value: 9 } }), nodeId: NODE_ID } });
+    const chip = screen.getByText("Doesn't match the board: expected 5");
+    expect(chip).toHaveAttribute('title', 'Output must stay at 5');
+    expect(screen.getByRole('listitem')).not.toHaveClass('dirty');
+  });
+
+  it('Restore beside the chip restores the mismatch through the orchestrator', async () => {
+    mismatchesStore.replace({ mismatches: [mismatch], unchecked: [], pinClashes: [] }, 1);
+    mockLayers = [{ type: 'baseline', value: { type: 'int', value: 9 } }];
+    render(TreeLeafRow, { props: { leaf: makeLeaf({ value: { type: 'int', value: 9 } }), nodeId: NODE_ID } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
+    expect(restoreMismatchMock).toHaveBeenCalledWith(mismatch);
+  });
+
+  it('has no Restore when the mismatch does not offer restore', () => {
+    mismatchesStore.replace({ mismatches: [{ ...mismatch, restoreValue: null, resolutions: ['changeSetup' as const] }], unchecked: [], pinClashes: [] }, 1);
+    mockLayers = [{ type: 'baseline', value: { type: 'int', value: 9 } }];
+    render(TreeLeafRow, { props: { leaf: makeLeaf({ value: { type: 'int', value: 9 } }), nodeId: NODE_ID } });
+    expect(screen.getByText("Doesn't match the board: expected 5")).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Restore' })).toBeNull();
+  });
+
+  it('disables Restore with the re-read tooltip while any re-read runs', async () => {
+    mismatchesStore.replace({ mismatches: [mismatch], unchecked: [], pinClashes: [] }, 1);
+    nodeRereadStore.start('020157000009', 'r1');
+    try {
+      mockLayers = [{ type: 'baseline', value: { type: 'int', value: 9 } }];
+      render(TreeLeafRow, { props: { leaf: makeLeaf({ value: { type: 'int', value: 9 } }), nodeId: NODE_ID } });
+      const button = screen.getByRole('button', { name: 'Restore' });
+      expect(button).toBeDisabled();
+      expect(button).toHaveAttribute('title', 'Configuration re-read in progress');
+    } finally {
+      nodeRereadStore.resetForNewLayout();
+    }
+  });
+
+  it('shows no chip when the field matches', () => {
+    render(TreeLeafRow, { props: { leaf: makeLeaf({ value: { type: 'int', value: 5 } }), nodeId: NODE_ID } });
+    expect(screen.queryByText(/Doesn't match the board/)).toBeNull();
+  });
+
+  it('shows both chips beside each other when the re-read changed the field and it mismatches', () => {
+    mismatchesStore.replace({ mismatches: [mismatch], unchecked: [], pinClashes: [] }, 1);
+    capturedChangesStore.recordStaged(NODE_ID, [{ space: 253, address: 0, oldValue: '5' }]);
+    mockLayers = [{ type: 'baseline', value: { type: 'int', value: 9 } }];
+    mockVisible = { type: 'int', value: 9 };
+    render(TreeLeafRow, { props: { leaf: makeLeaf({ value: { type: 'int', value: 9 } }), nodeId: NODE_ID } });
+    expect(screen.getByText('Read from node: 5 → 9')).toBeInTheDocument();
+    expect(screen.getByText("Doesn't match the board: expected 5")).toBeInTheDocument();
   });
 });
 

@@ -157,7 +157,7 @@ function makeLayoutWith(opts: {
     schemaVersion: '1.0',
     bowties: opts.bowties ?? {},
     roleClassifications: opts.roleClassifications ?? {},
-    connectorSelections: {},
+    nodeModeSelections: {},
   };
 }
 

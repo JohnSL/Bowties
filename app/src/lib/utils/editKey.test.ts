@@ -17,8 +17,9 @@ import {
   offsetHexToAddress,
   parseOfflineValueString,
   configValueToOfflineString,
+  parseLeafValue,
 } from '$lib/utils/editKey';
-import type { TreeConfigValue } from '$lib/types/nodeTree';
+import type { LeafConfigNode, TreeConfigValue } from '$lib/types/nodeTree';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -272,5 +273,34 @@ describe('configValueToOfflineString', () => {
     const parsed = parseOfflineValueString(serialized);
     expect(parsed.type).toBe('eventId');
     expect(parsed).toEqual(original);
+  });
+});
+
+// ─── parseLeafValue ──────────────────────────────────────────────────────────
+
+describe('parseLeafValue', () => {
+  const leafOf = (elementType: string) => ({ elementType }) as Pick<LeafConfigNode, 'elementType'>;
+
+  it('parses a serialized int for an int leaf, and rejects non-numeric text', () => {
+    expect(parseLeafValue('-7', leafOf('int'))).toEqual({ type: 'int', value: -7 });
+    expect(parseLeafValue('abc', leafOf('int'))).toBeNull();
+  });
+
+  it('parses floats and keeps strings verbatim by leaf type', () => {
+    expect(parseLeafValue('1.5', leafOf('float'))).toEqual({ type: 'float', value: 1.5 });
+    expect(parseLeafValue('0102', leafOf('string'))).toEqual({ type: 'string', value: '0102' });
+  });
+
+  it('parses event ids from hex text or an 8-byte array', () => {
+    const bytes = [1, 2, 3, 4, 5, 6, 7, 8];
+    const fromText = parseLeafValue('01.02.03.04.05.06.07.08', leafOf('eventId'));
+    expect(fromText).toMatchObject({ type: 'eventId', bytes });
+    expect(parseLeafValue(bytes, leafOf('eventId'))).toEqual(fromText);
+    expect(parseLeafValue('zz', leafOf('eventId'))).toBeNull();
+  });
+
+  it('returns null for null input or an unsupported leaf type', () => {
+    expect(parseLeafValue(null, leafOf('int'))).toBeNull();
+    expect(parseLeafValue('1', leafOf('action'))).toBeNull();
   });
 });

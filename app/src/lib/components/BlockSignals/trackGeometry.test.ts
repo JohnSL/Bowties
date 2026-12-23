@@ -91,6 +91,14 @@ describe('trackGeometry', () => {
     expect(plain.height).toBeLessThan(flagged.height);
   });
 
+  it('marks the signals that have a facility warning, in signals mode only', () => {
+    const signals = [signal({ signalId: 's1' }), signal({ signalId: 's2' })];
+    const model = buildTrackModel(input({ mode: 'signals', signals, warnedSignalIds: ['s2'] }));
+    expect(model.signals.map((s) => s.warned)).toEqual([false, true]);
+    const summary = buildTrackModel(input({ mode: 'summary', signals, warnedSignalIds: ['s2'] }));
+    expect(summary.signals.map((s) => s.warned)).toEqual([false, true]);
+  });
+
   it('keeps turnouts clear of the block centre', () => {
     const blocks = [block('a', 'A', { turnouts: [{ turnoutId: 't1', name: '1' }, { turnoutId: 't2', name: '2' }] })];
     const model = buildTrackModel(input({ blocks }));

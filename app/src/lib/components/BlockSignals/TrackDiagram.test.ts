@@ -37,3 +37,37 @@ describe('TrackDiagram summary mode', () => {
     expect(container.querySelector('circle.occupancy.clear')).not.toBeNull();
   });
 });
+
+describe('TrackDiagram summary mode warning marker', () => {
+  it('marks a warned signal with a named, non-interactive warning, and leaves the others alone', () => {
+    const other = { ...signal, signalId: 's2', name: 'Mill West' } as SignalPreview;
+    const { container } = render(TrackDiagram, {
+      input: { ...input, signals: [signal, other], warnedSignalIds: ['s1'] },
+    });
+    const marks = container.querySelectorAll('.signal-warning');
+    expect(marks).toHaveLength(1);
+    expect(marks[0].querySelector('[data-testid="attention-mark"]')).not.toBeNull();
+    expect(marks[0].querySelector('title')?.textContent).toBe('Cedar East has a warning');
+    expect(container.querySelector('[role="button"]')).toBeNull();
+    expect(container.querySelector('[tabindex]')).toBeNull();
+  });
+});
+
+describe('TrackDiagram signals mode warning marker', () => {
+  const signalsInput = (over: Partial<TrackInput>): TrackInput => ({ ...input, mode: 'signals', ...over });
+
+  it('draws a warning marker and names the warning on a warned signal, apart from the to-resolve count', () => {
+    const { container } = render(TrackDiagram, { input: signalsInput({ warnedSignalIds: ['s1'], issueCounts: { s1: 2 } }) });
+    const pick = screen.getByRole('button', { name: 'Configure Cedar East; protects Cedar Hill; 2 to resolve, has a warning' });
+    expect(pick.querySelector('.signal-warning')).not.toBeNull();
+    expect(pick.querySelector('[data-testid="attention-mark"]')).not.toBeNull();
+    expect(screen.getByText('2 to resolve')).toBeTruthy();
+    expect(container.querySelectorAll('.signal-warning')).toHaveLength(1);
+  });
+
+  it('draws no marker on a signal without a warning', () => {
+    const { container } = render(TrackDiagram, { input: signalsInput({}) });
+    expect(screen.getByRole('button', { name: 'Configure Cedar East; protects Cedar Hill' })).toBeTruthy();
+    expect(container.querySelector('.signal-warning')).toBeNull();
+  });
+});

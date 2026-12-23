@@ -190,3 +190,67 @@ entry and warns; sharing a block across different panels remains valid.
 Existing bowtie names/tags survive independently of the retired facility
 backlink. No profile-driven manual Lamp Selection prerequisite is needed for
 the retired Add-channel picker: the Panel editor already owns pin selection.
+
+## 2026-12-19 extension: one core definition of constraint state (Spec 022 S6)
+
+The meaning of a field's combined constraint state now has one core owner:
+`bowties-core` `profile::constraint_state::evaluate_connector_constraints_for_path`
+and `is_value_compatible`. They read only the pre-baked slot projection from
+`collect_validity_rules`; they never read the styles catalog. The rules are:
+allowed sets intersect, denials merge and are subtracted from the allowed set,
+`show` cancels an earlier `hide` in rule order, an empty intersection means
+unrestricted, a value matches by its value or its map label, and an
+unselected or unknown slot gets the empty-slot behavior.
+
+The frontend evaluator (`app/src/lib/utils/connectorConstraints.ts`) is kept
+as a mirror, pinned to the core by shared JSON fixtures
+(`bowties-core/tests/fixtures/constraint_state/`). Both `cargo test`
+(`tests/constraint_state_fixtures.rs`) and vitest
+(`connectorConstraints.test.ts`) run every fixture. A change to the combining
+rules on either side must update the fixtures, and so the other side. The
+picker drops denied values even when no allowed set is declared, so every value
+it offers is compatible.
+
+Managed-field expectations (Spec 022) read this core evaluator, so a value the
+restricted picker offers is never a mismatch.
+
+Automatic connector repair (staging the first allowed value for a forbidden
+connector-governed value) runs only when the user changes a daughterboard
+selection (`applyConnectorSelectionChange`). Tree reloads, config reads and
+field edits only refresh the compatibility warnings. A forbidden value read
+from the node therefore stays a mismatch until the user resolves it; a silent
+repair draft would carry the expected value and hide it (Spec 022 FR-019,
+FR-023). The first capture of a node with a board already selected shows
+mismatches rather than auto-repairing.
+
+Rejected: expectations built from one rule at a time (they would restate the
+combining rules a second time, unaligned, and Restore could choose a value
+another rule forbids); expectations built from channel records through the
+styles catalog (a second reader of the catalog that cannot see the CDI-signature
+check or the daughterboard selection).
+
+## 2026-12-20 note: the lamp pin under re-read, and pin clashes (Spec 022 S8)
+
+The 2026-11-25 decision holds: a panel lamp's pin is its row's Lamp Selection and belongs to the node. A re-read that finds a new pin takes it in as an ordinary change. The Panel card shows the new pin and Save keeps it, exactly as a pin change made in Bowties would. The pin never produces a facility expectation (ADR-0004 2026-12-20).
+
+What an outside tool can do that the Panel editor would refuse is select a pin another owner already uses. The PanelCard therefore warns about pin clashes: a mast output, another lamp, or an outside Direct Lamp row on the same pin. The warning comes from one lenient claimant scan (`output_claimants`), which the strict owner view the proposal uses is built on, so both name owners the same way. Clashes are checked on every board a panel lamp is bound to (a structural gate); no structure profile is needed. A clash is a warning only: it is not a mismatch, does not change Facility Status, and does not stop the facility from being checked.
+
+## 2026-12-20 note: a clash keeps the board usable in the editors (Spec 022 S8b)
+
+The editors' board facts are built from the same lenient claimant scan. Only a structural problem marks a Signal LCC's outputs as unavailable: a missing segment, an unreadable leaf, an out-of-range selection, or an unknown Mast Processing value. A pin selected by two owners keeps the board available. Its `SignalOutput` keeps the first claimant in `owner`/`facility` and lists the others in `contestedBy`. `SignalOutput::claimants()` is the one reader of every claimant. The ABS binding check (`project_signal_binding`) and the Panel lamp check (`check_lamp`) both treat a contested pin as taken for every claimant, so each editor reports the clash as "in use" and the user fixes it there by moving their own lamp or signal or by releasing the outside owner. The strict `signal_outputs_from_configuration` keeps its errors for callers that need one owner per pin.
+
+## 2026-12-20 note: the editor check is the Done check (Spec 022 S8c)
+
+Both editors run the same dry-run compose that Done runs, through one sequence (`facilityOrchestrator.runFacilityCheck`: sync drafts, compose, generation guard). The Panel editor now runs it on the wiring step and after each change, so a lamp blocked by a pin clash shows as blocked when the step opens, and Done stays unavailable while any lamp is blocked. The lamp's own contested pin reads "This block · also used by …" from the same claimant facts. There is no separate issues-only command and no frontend copy of `check_lamp`.
+
+## 2026-12-21 extension: signal lamp pins belong to the board (Spec 022 S8e)
+
+The 2026-11-25 principle now covers ABS signal lamps too. A lamp is a place in the mast's rules, and its pin is whatever the board's rules say. This amends the 2026-11-08 and 2026-11-22 binding payload. `signalLccRgOutputs` keeps only `nodeKey`; it no longer stores `redOutput` and `greenOutput`. Old files that still carry those fields load, and the fields are ignored. It also amends S8 D4's ABS clause: a pin changed on the board is taken in, and Done no longer puts the saved pin back.
+
+- One core reader (`signaling::outputs::mast_lamp_board_pins`) works out each lamp's pins per aspect, using the same recipe table (`MAST_RECIPE`) that the emit stage writes. It returns one of three shapes: one pin (settled), several pins (mixed), or none (unset). The saved compile, the editor seed, the pin-claimant lamp colour and the "pin as of the last Save" note all read through it. For that note, the reader runs over the saved-layer tree.
+- The lamp Lamp Selection leaves are node-read, so they are never facility expectations (ADR-0004 2026-12-21).
+- The core editor check (`project_signal_binding`) reports a mixed lamp, or a lamp whose pin another claimant also holds, as a blocking issue. Done is therefore gated by the same compose (S8c). An outside claimant counts as a conflict for ABS, as it already does for Panel (S8b).
+
+Rejected:
+- Keeping the stored pins and copying the board's pin into them. That leaves two copies of one fact, the copy step would stage a draft from a read path, and a stored pair cannot hold a mixed lamp.
+- Deciding mixed or conflict in the frontend. That would be a second Done gate.

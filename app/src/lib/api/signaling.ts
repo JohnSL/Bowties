@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { TreeConfigValue } from '$lib/types/nodeTree';
+import type { ChannelBinding } from '$lib/api/channels';
 import type { NodeLogicPlacement, SignalResources } from '$lib/api/facilities';
 
 /** A detected block in the layout that can be added to the list. */
@@ -65,6 +66,18 @@ export interface BlockSignalsPreviewRequest {
    * so their pins read as free. Optional; empty when omitted.
    */
   release?: ReleasedOwner[];
+  /** The modeler's picks per signal; a lamp with no pick omits its pin. */
+  bindings?: SignalBindingSelection[];
+}
+
+/** One signal's binding and the pins picked for its lamps (the pick, never stored in the binding). */
+export interface SignalBindingSelection {
+  signalId: string;
+  role: 'signal-indication';
+  style: 'two-driver-rg-signal';
+  binding: Extract<ChannelBinding, { kind: 'signalLccRgOutputs' }>;
+  greenOutput?: number;
+  redOutput?: number;
 }
 
 /** An untracked owner named for release; the backend never releases one that is not listed. */
@@ -93,11 +106,26 @@ export interface SignalOutputHost {
   outputs: Array<{
     ordinal: number;
     label: string;
+    /** The board's owner text ("Mast 2", "Direct lamp 1"); the key of a `ReleaseRequest`, never parsed for naming. */
     owner: string | null;
-    /** The Bowties facility that owns this pin's mast; absent when configured outside Bowties. */
-    facility?: { facilityId: string; name: string };
+    /** Everyone who selects this pin: first is the owner, the rest are other users; missing or empty = free. */
+    claimants?: PinClaimant[];
   }>;
 }
+
+/** The Bowties facility a pin claim belongs to. */
+export interface PinClaimantFacility {
+  facilityId: string;
+  name: string;
+}
+
+/**
+ * One user of a board pin, as the core describes it (tagged by `kind`; absent fields are omitted).
+ * `partId` is the facility part (ABS signalId, Panel entryId) the claim belongs to.
+ */
+export type PinClaimant =
+  | { kind: 'mast'; mast: number; facility?: PinClaimantFacility; partId?: string; lamp?: 'red' | 'green' }
+  | { kind: 'directLamp'; row: number; facility?: PinClaimantFacility; partId?: string; description?: string };
 
 export type NextSignal =
   | { kind: 'notUsed' }
@@ -131,6 +159,8 @@ export interface SignalPreview {
   /** Conditions and resulting indications, most restrictive first. */
   rules: Array<{ condition: RuleCondition; indication: SignalIndication }>;
   observation: 'unavailable';
+  /** The board's reading of each lamp; absent for a signal not yet saved. */
+  lamps?: SignalLampPreview[];
 }
 
 export type ProposalIssue =
@@ -158,7 +188,24 @@ export type ProposalIssue =
     available: number;
   }
   | { kind: 'unsupportedSignalStyle'; signalId: string; style: string; nodeKey: string }
-  | { kind: 'unavailableSignalHardware'; signalId: string; reason: string };
+  | { kind: 'unavailableSignalHardware'; signalId: string; reason: string }
+  | { kind: 'signalLampMixed'; signalId: string; lamp: LampColor; pins: LampPinReading[] };
+
+export type LampColor = 'red' | 'green';
+
+/** One pin a lamp's rules select on the board, with the aspects that light it there. */
+export interface LampPinReading {
+  pin: number;
+  aspects: Array<'stop' | 'approach' | 'clear'>;
+}
+
+/** How the board shows one lamp: one pin settled, several mixed, none unset. */
+export interface SignalLampPreview {
+  lamp: LampColor;
+  pins: LampPinReading[];
+  /** The lamp's pin as of the last Save; present only when that reading was settled. */
+  savedPin?: number;
+}
 
 export interface BlockSignalsPreview {
   facilityName: string;

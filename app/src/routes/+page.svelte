@@ -39,6 +39,7 @@
   import ConfigSidebar from '$lib/components/ConfigSidebar/ConfigSidebar.svelte';
   import SidebarResizeHandle from '$lib/components/ConfigSidebar/SidebarResizeHandle.svelte';
   import SegmentView from '$lib/components/ElementCardDeck/SegmentView.svelte';
+  import NodeOverview from '$lib/components/NodeOverview/NodeOverview.svelte';
   import CdiXmlViewer from '$lib/components/CdiXmlViewer.svelte';
   import { configSidebarStore } from '$lib/stores/configSidebar';
   import { sidebarWidthStore } from '$lib/stores/sidebarWidth';
@@ -100,7 +101,7 @@
   } from '$lib/orchestration/configReadOrchestrator';
   import {
     applyConnectorSelectionChange,
-    recomputeConnectorCompatibility,
+    refreshConnectorCompatibilityWarnings,
   } from '$lib/orchestration/connectorSelectionOrchestrator';
   import { ConfigAcquisitionOrchestrator } from '$lib/orchestration/configAcquisitionOrchestrator.svelte';
   import { CdiInspectionOrchestrator } from '$lib/orchestration/cdiInspectionOrchestrator.svelte';
@@ -128,8 +129,15 @@
   import { canonicalizeNodeId } from '$lib/utils/nodeRoster';
 
   import { partialCaptureNodesStore } from '$lib/stores/partialCaptureNodes.svelte';
+import { layoutNodeSnapshotsStore } from '$lib/stores/layoutNodeSnapshots.svelte';
   import { deletePlaceholderBoard } from '$lib/orchestration/placeholderBoardOrchestrator';
   import { isPlaceholderInput } from '$lib/utils/nodeKey';
+  import { nodeRereadStore } from '$lib/stores/nodeReread.svelte';
+  import { restoreMismatch } from '$lib/orchestration/mismatchResolutionOrchestrator';
+  import { openFacilityEditor } from '$lib/orchestration/facilityEditorEntry';
+  import { rereadEligibility, rereadBlockMessage } from '$lib/utils/rereadEligibility';
+  import { nodeRereadOrchestrator } from '$lib/orchestration/nodeRereadOrchestrator';
+  import { mismatchRefreshOrchestrator } from '$lib/orchestration/mismatchRefreshOrchestrator.svelte';
   import RailroadPanel from '$lib/components/Railroad/RailroadPanel.svelte';
   import { startEventStateListening, resolveChannelEventIds } from '$lib/orchestration/eventStateOrchestrator';
   import { eventStateStore } from '$lib/stores/eventState.svelte';
@@ -366,10 +374,7 @@
     }
 
     // Expand node in sidebar if needed
-    const sidebarState = get(configSidebarStore);
-    if (!sidebarState.expandedNodeIds.includes(focus.nodeId)) {
-      configSidebarStore.toggleNodeExpanded(focus.nodeId);
-    }
+    configSidebarStore.setNodeExpanded(focus.nodeId, true);
 
     // Select the segment → triggers card deck render → TreeLeafRow mounts →
     // leafFocusRequest scrolls + focuses the input.
@@ -396,10 +401,6 @@
   let startupBootstrapPending = $state(true);
   let syncPanelVisible = $state(false);
 
-  // Snapshots from the currently active layout file — used to re-hydrate the
-  // offline tree after disconnect so nodes are not lost from the UI (Bug 4).
-  let currentLayoutSnapshots = $state<OfflineNodeSnapshot[]>([]);
-
   // ADR-0011: `effectiveNodeStore` is the single source of truth for the
   // per-node persistability projection and the aggregate "any in-memory
   // change" signal. Callers read `effectiveNodeStore.isDirty` /
@@ -415,12 +416,12 @@
     disconnectLcc: () => invoke('disconnect_lcc'),
     probeForNodes,
     hasLayoutFile: () => layoutSession.hasLayoutFile,
-    hasSnapshots: () => currentLayoutSnapshots.length > 0,
+    hasSnapshots: () => layoutNodeSnapshotsStore.hasAny,
     setLayoutConnected: (value) => { layoutSetConnected(value); },
     resetFreshLiveSessionState: () => { resetFreshLiveSessionState(); },
     rehydrateOffline: async () => {
       nodeTreeStore.reset();
-      await hydrateOfflineSnapshots(currentLayoutSnapshots);
+      await hydrateOfflineSnapshots(layoutNodeSnapshotsStore.snapshots);
       const availableKeys = new Set(nodeRoster.allEntries.map((e) => e.nodeKey));
       configSidebarStore.pruneToAvailableNodes(availableKeys);
       // Spec 016 / S2: the bus session has ended even though the layout
@@ -452,7 +453,7 @@
     return normalizeLayoutTitle(ctx.layoutId) ?? normalizeLayoutTitle(ctx.rootPath);
   });
 
-  async function hydrateOfflineSnapshots(snapshots: OfflineNodeSnapshot[]) {
+  async function hydrateOfflineSnapshots(snapshots: readonly OfflineNodeSnapshot[]) {
     await rehydrateOfflineStateFromSnapshots({
       snapshots,
       nodeIdStringToBytes,
@@ -572,7 +573,6 @@
         store: knownLayoutsStore,
         onOpened: (result) => {
           partialCaptureNodesStore.replace(result.partialNodes);
-          currentLayoutSnapshots = result.nodeSnapshots;
           if (result.recoveryOccurred) {
             toast.push('Previous save was interrupted and has been restored.', {
               theme: { '--toastBackground': '#fff4ce', '--toastColor': '#4f3a04', '--toastBarBackground': '#835b00' },
@@ -630,7 +630,6 @@
         store: knownLayoutsStore,
         onOpened: (result) => {
           partialCaptureNodesStore.replace(result.partialNodes);
-          currentLayoutSnapshots = result.nodeSnapshots;
         },
       });
     } catch (error) {
@@ -745,10 +744,6 @@
         await channelsLoadChannels();
         await facilitiesLoadFacilities();
 
-        // Bug 2b fix: cache the snapshots from this save so the disconnect
-        // transition matrix sees `hasSnapshots: true` and takes the
-        // `rehydrated_offline` path instead of clearing everything.
-        currentLayoutSnapshots = saveResult.nodeSnapshots;
         saveProgressStore.finish(saveResult.writeOutcome);
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -772,7 +767,6 @@
       reprobeLiveNodes,
       probeForNodes,
       afterReset: () => {
-        currentLayoutSnapshots = [];
         syncSessionOrchestrator.resetAutoTrigger();
       },
     });
@@ -792,7 +786,6 @@
       disconnectBeforeClose: () => syncSessionOrchestrator.disconnectBeforeLayoutSwitch(),
       probeForNodes,
       afterReset: () => {
-        currentLayoutSnapshots = [];
         syncSessionOrchestrator.resetAutoTrigger();
       },
       onRecentLayoutClearError: (error) => {
@@ -870,6 +863,26 @@
     $configSidebarStore.selectedSegment?.nodeId ?? $configSidebarStore.selectedNodeId ?? null
   );
 
+  // Node selected with no segment: the editor pane shows the node overview.
+  let overviewNodeId = $derived(
+    $configSidebarStore.selectedSegment ? null : $configSidebarStore.selectedNodeId
+  );
+
+  // Why Re-read Configuration is unavailable for the overview node (null when it is available).
+  let rereadDisabledReason = $derived.by(() => {
+    if (!overviewNodeId) return null;
+    const code = rereadEligibility({
+      isPlaceholder: isPlaceholderInput(overviewNodeId),
+      isOffline: nodeRoster.isOffline(overviewNodeId),
+      isReading: nodeRereadStore.isReading(overviewNodeId),
+      anyReading: nodeRereadStore.anyReading,
+      firstReadRunning: !!configAcquisition.readingRemaining,
+      isWriting: syncPanelStore.isApplying,
+      hasUnsavedEdits: effectiveNodeStore.hasUnsavedEditsForNode(overviewNodeId),
+    });
+    return code ? rereadBlockMessage(code) : null;
+  });
+
   // Config-acquisition workflow owner (preflight → missing-CDI download →
   // reads → progress → cancel). Route delegates intent and subscribes to its
   // reactive getters; the shared cached-CDI set lives in `cdiCacheStore` (S6).
@@ -878,14 +891,14 @@
     getReadNodeIds: () => get(configReadNodesStore),
     getCdiXml,
     downloadCdi,
-    readAllConfigValues: (nodeId, nodeIndex, totalNodes) => (
-      readAllConfigValues(nodeId, undefined, nodeIndex, totalNodes)
+    readAllConfigValues: (nodeId, readId, nodeIndex, totalNodes) => (
+      readAllConfigValues(nodeId, readId, undefined, nodeIndex, totalNodes)
     ),
     cancelConfigReading,
     markNodeConfigRead,
     refreshTree: (nodeId) => nodeTreeStore.refreshTree(nodeId),
     loadTree: (nodeId) => nodeTreeStore.loadTree(nodeId),
-    recomputeConnectorCompatibility,
+    refreshConnectorCompatibilityWarnings,
     setErrorMessage: (message) => { errorMessage = message; },
   });
 
@@ -904,6 +917,8 @@
     // Spec 018 / S1: load the application-scoped behavior template registry
     // once at app start. Templates are code-level and never reload.
     void behaviorTemplatesStore.loadBehaviorTemplates();
+    // Spec 022 / S6: keep managed-field mismatches current for the whole app.
+    void mismatchRefreshOrchestrator.start();
     const unlistens: Array<() => void> = [];
     unlistens.push(
       installMenuShortcuts({
@@ -963,7 +978,6 @@
           resetLayoutOpenPhase,
           onRestored: (opened) => {
             partialCaptureNodesStore.replace(opened.partialNodes);
-            currentLayoutSnapshots = opened.nodeSnapshots;
             if (opened.recoveryOccurred) {
               toast.push('Previous save was interrupted and has been restored.', {
                 theme: { '--toastBackground': '#fff4ce', '--toastColor': '#4f3a04', '--toastBarBackground': '#835b00' },
@@ -980,7 +994,7 @@
           nodeTreeStore.startListening((_nodeId) => {
             // After edit layer refactor: draft reconciliation replaces restamp.
             configPruneResolvedDraftsForNode(_nodeId);
-            void recomputeConnectorCompatibility(_nodeId);
+            void refreshConnectorCompatibilityWarnings(_nodeId);
           });
         },
         hasLayoutFile: () => layoutSession.hasLayoutFile,
@@ -1175,6 +1189,7 @@
 
     // Cleanup all listeners on component unmount
     return () => {
+      mismatchRefreshOrchestrator.stop();
       syncSessionOrchestrator.cancelPendingTrigger();
       unlistens.forEach(u => u());
     };
@@ -1744,7 +1759,23 @@
                 </button>
               </div>
             {/if}
-            <SegmentView on:changeConnectorSelection={(e) => handleConnectorSelectionChange(e.detail)} />
+            {#if overviewNodeId}
+              <NodeOverview
+                nodeId={overviewNodeId}
+                rereadSession={nodeRereadStore.get(overviewNodeId)}
+                {rereadDisabledReason}
+                mismatches={effectiveLayoutStore.mismatchesForNode(overviewNodeId)}
+                managedFields={effectiveLayoutStore.managedFieldsForNode(overviewNodeId)}
+                unchecked={effectiveLayoutStore.uncheckedForNode(overviewNodeId)}
+                onEditFacility={(facilityId) => { activeTab = 'railroad'; void openFacilityEditor(facilityId); }}
+                onReread={() => void nodeRereadOrchestrator.startReread(overviewNodeId)}
+                onCancel={() => void nodeRereadOrchestrator.cancelReread(overviewNodeId)}
+                anyReading={nodeRereadStore.anyReading}
+                onRestore={restoreMismatch}
+              />
+            {:else}
+              <SegmentView on:changeConnectorSelection={(e) => handleConnectorSelectionChange(e.detail)} />
+            {/if}
           {/if}
         </div>
       </div>

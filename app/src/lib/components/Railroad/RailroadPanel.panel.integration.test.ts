@@ -88,7 +88,7 @@ describe('RailroadPanel Panel facility (Spec 021 / S1)', () => {
   }, 15000); // walks the whole editor; near the 5 s default under full-suite load
 
   it('clears a block pin when it is clicked again, and disables a pin owned by Automatic Block Signals', async () => {
-    const facts = wiringFacts({ 14: { kind: 'facility', facilityId: 'abs-1', name: 'Mainline Eastbound' } });
+    const facts = wiringFacts({ 14: { kind: 'mast', mast: 1, facility: { facilityId: 'abs-1', name: 'Mainline Eastbound' } } });
     const editor = await openPanelEditor(invoke, panelIpc(facts));
     await addBlocks(editor, ['Cedar Hill']);
     await goToWiring(editor);
@@ -101,7 +101,7 @@ describe('RailroadPanel Panel facility (Spec 021 / S1)', () => {
     expect(within(blocks).getByText('needs a lamp')).toBeInTheDocument();
     expect(within(editor).getByRole('button', { name: /^#9 H3-G: Free/ })).toBeInTheDocument();
 
-    expect(within(editor).getByRole('button', { name: /^#14 H4-Y: Mainline Eastbound/ })).toBeDisabled();
+    expect(within(editor).getByRole('button', { name: /^#14 H4-Y: Used by Mainline Eastbound/ })).toBeDisabled();
   });
 
   it('Cancel from Wiring leaves no facility, channel or edit', async () => {
@@ -291,8 +291,8 @@ describe('RailroadPanel Panel edit (Spec 021 / S4)', () => {
   /** The wiring fixture on the saved panel's board, with the panel's own pins owned by it. */
   const editFacts = () => {
     const facts = wiringFacts({
-      9: { kind: 'panel', facilityId: 'p-1', name: 'Eagle Creek fascia', row: 1 },
-      3: { kind: 'panel', facilityId: 'p-1', name: 'Eagle Creek fascia', row: 2 },
+      9: { kind: 'directLamp', row: 1, facility: { facilityId: 'p-1', name: 'Eagle Creek fascia' } },
+      3: { kind: 'directLamp', row: 2, facility: { facilityId: 'p-1', name: 'Eagle Creek fascia' } },
     });
     return { ...facts, boards: facts.boards.map((b) => ({ ...b, nodeKey: BOARD })) };
   };
@@ -364,7 +364,7 @@ describe('RailroadPanel Panel edit (Spec 021 / S4)', () => {
     await fireEvent.click(within(editor).getByRole('button', { name: 'Done' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Eagle Creek fascia' })).not.toBeInTheDocument());
 
-    const lamps = (seen[0] as { lamps: Array<{ name: string; output: number }> }).lamps;
+    const lamps = (seen.at(-1) as { lamps: Array<{ name: string; output: number }> }).lamps;
     expect(lamps.map((l) => l.output).sort((a, b) => a - b)).toEqual([3, 12]);
     const drafts = configChangesStore.draftEntries();
     expect(drafts).toHaveLength(1);
@@ -392,7 +392,7 @@ describe('RailroadPanel Panel edit (Spec 021 / S4)', () => {
   it('releases an outside pin: the card shows its Lamp Description, confirming seats the lamp, and Done stages the compose edits including the reset', async () => {
     const seen: Array<{ release?: unknown }> = [];
     const factsRequests: unknown[] = [];
-    const outside = { 12: { kind: 'outside', row: 5, description: 'Aisle light' } } as const;
+    const outside = { 12: { kind: 'directLamp', row: 5, description: 'Aisle light' } } as const;
     const withOutside = (released: boolean) => {
       const facts = wiringFacts(released ? {} : { ...outside });
       return { ...facts, boards: facts.boards.map((b) => ({ ...b, nodeKey: BOARD })) };
@@ -419,7 +419,7 @@ describe('RailroadPanel Panel edit (Spec 021 / S4)', () => {
 
     await fireEvent.click(within(editor).getByRole('button', { name: 'Done' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Eagle Creek fascia' })).not.toBeInTheDocument());
-    expect(seen[0].release).toEqual([{ nodeKey: BOARD, owner: 'Direct lamp 5' }]);
+    expect(seen.at(-1)!.release).toEqual([{ nodeKey: BOARD, owner: 'Direct lamp 5' }]);
     const drafts = configChangesStore.draftEntries();
     expect(drafts.map((d) => (d.value as { value: number }).value).sort((a, b) => a - b)).toEqual([0, 12]);
   }, 15000);

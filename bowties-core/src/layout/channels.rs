@@ -55,13 +55,11 @@ pub enum ChannelBinding {
     LampRow { node_key: String, row_ordinal: u32 },
     /// A single semantic signal indication realised by two physical outputs
     /// on the same Signal-LCC host. It is intentionally one typed binding,
-    /// not two independent lamp meanings.
+    /// not two independent lamp meanings. It names only the host: the board
+    /// owns which output pins the lamps use (read from the mast's rules), and
+    /// `greenOutput`/`redOutput` in older files are ignored on load.
     #[serde(rename_all = "camelCase")]
-    SignalLccRgOutputs {
-        node_key: String,
-        green_output: u32,
-        red_output: u32,
-    },
+    SignalLccRgOutputs { node_key: String },
 }
 
 /// A single information channel in the layout inventory.
@@ -271,16 +269,11 @@ mod tests {
 
     #[test]
     fn signal_lcc_rg_output_binding_serializes_as_one_typed_same_host_binding() {
-        let binding = ChannelBinding::SignalLccRgOutputs {
-            node_key: "05010101FF000101".to_string(),
-            green_output: 1,
-            red_output: 3,
-        };
+        let binding = ChannelBinding::SignalLccRgOutputs { node_key: "05010101FF000101".to_string() };
         let json = serde_json::to_value(&binding).unwrap();
         assert_eq!(json["kind"], "signalLccRgOutputs");
         assert_eq!(json["nodeKey"], "05010101FF000101");
-        assert_eq!(json["greenOutput"], 1);
-        assert_eq!(json["redOutput"], 3);
+        assert!(json.get("greenOutput").is_none() && json.get("redOutput").is_none());
     }
 
     #[test]
@@ -531,11 +524,7 @@ mod tests {
 
         let delta = LayoutEditDelta::SetChannelBinding {
             channel_id: "ch-1".to_string(),
-            binding: ChannelBinding::SignalLccRgOutputs {
-                node_key: "05010101FF000101".to_string(),
-                green_output: 1,
-                red_output: 3,
-            },
+            binding: ChannelBinding::SignalLccRgOutputs { node_key: "05010101FF000101".to_string() },
         };
         let json = serde_json::to_value(&delta).unwrap();
         assert_eq!(json["type"], "setChannelBinding");

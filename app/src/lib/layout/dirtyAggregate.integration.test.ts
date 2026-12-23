@@ -56,6 +56,7 @@ const { channelsStore } = await import('$lib/stores/channels.svelte');
 const { connectorSelectionsStore } = await import(
   '$lib/stores/connectorSelections.svelte'
 );
+const { capturedChangesStore } = await import('$lib/stores/capturedChanges.svelte');
 const { nodeRoster } = await import('$lib/stores/nodeRoster.svelte');
 const { effectiveNodeStore } = await import('./effectiveNodeStore.svelte');
 
@@ -84,13 +85,13 @@ function liveInfo(canonical: string): DiscoveredNode {
     node_id,
     alias: 0,
     snip_data: null,
-    snip_status: 'NotRequested',
+    snip_status: 'Unknown',
     connection_status: 'Connected',
     last_verified: null,
-    last_seen: null,
+    last_seen: '2026-01-01T00:00:00Z',
     cdi: null,
     pip_flags: null,
-    pip_status: 'NotRequested',
+    pip_status: 'Unknown',
   };
 }
 
@@ -155,6 +156,7 @@ type BucketName =
   | 'channels'
   | 'facilities'
   | 'connectorSelections'
+  | 'capturedChanges'
   | 'pendingDrafts'
   | 'revertedPendingChanges'
   | 'layoutStruct'
@@ -170,6 +172,7 @@ const ALL_BUCKETS: readonly BucketName[] = [
   'channels',
   'facilities',
   'connectorSelections',
+  'capturedChanges',
   'pendingDrafts',
   'revertedPendingChanges',
   'layoutStruct',
@@ -207,6 +210,7 @@ beforeEach(async () => {
   facilitiesStore.reset();
   channelsStore.reset();
   connectorSelectionsStore.reset();
+  capturedChangesStore.clear();
   // nodeRoster clears persisted removals as part of its general reset path.
   nodeRoster.clearPersistedRemovals();
 });
@@ -322,6 +326,17 @@ describe('dirty aggregate — connector selections', () => {
     expectOnlyBuckets(effectiveNodeStore.dirtyBreakdown, {
       connectorSelections: 1,
     });
+  });
+});
+
+describe('dirty aggregate — captured re-read changes', () => {
+  it('flips isDirty and surfaces a capturedChanges bucket count', () => {
+    capturedChangesStore.recordStaged(LIVE_A, Array.from({ length: 3 }, () => ({ space: null, address: null })));
+
+    expect(effectiveNodeStore.isDirty).toBe(true);
+    expectOnlyBuckets(effectiveNodeStore.dirtyBreakdown, { capturedChanges: 3 });
+    expect(effectiveNodeStore.hasUnsavedEditsForNode(LIVE_A_DOTTED)).toBe(true);
+    expect(effectiveNodeStore.hasUnsavedEditsForNode('020157000002')).toBe(false);
   });
 });
 

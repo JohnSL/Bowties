@@ -544,7 +544,7 @@ pub async fn build_bowtie_catalog_command(
     // so the save flow can persist them without reading the stale catalog.
     {
         let resolved_roles = extract_catalog_role_classifications(&catalog);
-        let mut layout_guard = state.layout_state.write().await;
+        let mut layout_guard = state.layout_write().await;
         if let Some(layout_state) = layout_guard.as_mut() {
             layout_state.record_discovered_roles(resolved_roles);
         }
@@ -620,7 +620,7 @@ pub async fn set_bowtie_metadata(
 
         // In-memory only pre-save path: upsert same bowtie metadata target.
         let (change_id_out, row_count) = {
-            let mut guard = state.layout_state.write().await;
+            let mut guard = state.layout_write().await;
             let layout = guard.as_mut().ok_or_else(|| "No layout is open".to_string())?;
             let id = layout.upsert_pending_change(pending_change);
             (id, layout.pending_changes().len())

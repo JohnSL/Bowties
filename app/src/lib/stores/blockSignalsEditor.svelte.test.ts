@@ -8,21 +8,20 @@ const statuses = () => store.steps.map((s) => s.status);
 
 function seed(): BlockSignalsEditSeed {
   return {
-    facilityId: 'abs-1',
-    name: 'Cedar Hill',
-    wiring: { 'sig-1': { nodeKey: 'node-a', redOutput: 1, greenOutput: 2 } },
-    record: {
+    line: {
+      facilityId: 'abs-1',
+      facilityName: 'Cedar Hill',
       direction: 'eastward',
       movements: 'oneDirection',
       entranceEnd: { kind: 'noPlant' },
       exitEnd: { kind: 'nothingBeyond' },
       blocks: [{ blockId: 'block:cedar', name: 'Cedar Hill', joinedToPrevious: false, turnouts: [] }],
       settings: { aspects: 3, turnoutNotLined: 'stop', approachLighting: 'alwaysLit' },
-      signals: [{
-        signalId: 'sig-1', name: 'Cedar Hill East', protectedBlock: 'block:cedar', channelId: 'ch-1',
-        resources: { nodeKey: '020157000001', mast: 1, trackCircuits: [] },
-      }],
+      signalOverrides: [],
+      signalNames: { 'sig-1': 'Cedar Hill East' },
+      release: [],
     },
+    wiring: { 'sig-1': { nodeKey: 'node-a', redOutput: 1, greenOutput: 2 } },
   };
 }
 
@@ -227,6 +226,15 @@ describe('blockSignalsEditorStore wiring attention', () => {
 
   beforeEach(() => store.reset());
 
+  it('names a lamp the board shows on several pins as mixed, in place of "choose a pin", until it is picked', () => {
+    store.startEdit({ ...seed(), wiring: { 'sig-1': { nodeKey: 'node-a', redOutput: null, greenOutput: 2 } } });
+    const mixed = { kind: 'signalLampMixed' as const, signalId: 'sig-1', lamp: 'red' as const, pins: [{ pin: 1, aspects: ['stop' as const] }, { pin: 3, aspects: ['clear' as const] }] };
+    store.acceptPreview({ ...previewWith(), issues: [mixed] });
+    expect(store.wiringAttentionFor('sig-1')).toEqual([{ kind: 'mixed', issue: mixed }]);
+    store.seatLamp('sig-1', 'red', 3);
+    expect(store.wiringAttentionFor('sig-1')).toEqual([]);
+  });
+
   it('flags an unwired signal: Wiring needs attention and the signal names what is missing', () => {
     store.startEdit({ ...seed(), wiring: { 'sig-1': { nodeKey: 'node-a', redOutput: 1, greenOutput: 2 } } });
     store.acceptPreview(twoSignals());
@@ -244,7 +252,7 @@ describe('blockSignalsEditorStore wiring attention', () => {
     store.acceptPreview(preview());
     expect(store.steps[3].status).toBe('complete');
     const found = issue({ signalId: 'sig-1' });
-    store.acceptCheck([found]);
+    store.acceptCheck([found], []);
     expect(store.steps[3].status).toBe('needsWork');
     expect(store.wiringAttentionCounts).toEqual({ 'sig-1': 1 });
     expect(store.wiringAttentionFor('sig-1')).toEqual([{ kind: 'issue', issue: found }]);
@@ -261,12 +269,12 @@ describe('blockSignalsEditorStore wiring attention', () => {
     store.acceptPreview(twoSignals());
     const onNode = issue({ nodeKey: 'node-a' });
     const bare = issue({});
-    store.acceptCheck([onNode, bare]);
+    store.acceptCheck([onNode, bare], []);
     expect(store.wiringAttentionCounts).toEqual({ 'sig-1': 1, 'sig-2': 1 });
     expect(store.facilityWiringIssues).toEqual([bare]);
     expect(store.steps[3].status).toBe('needsWork');
     const ownPin = issue({ signalId: 'sig-1', nodeKey: 'node-a' });
-    store.acceptCheck([ownPin]);
+    store.acceptCheck([ownPin], []);
     expect(store.wiringAttentionCounts).toEqual({ 'sig-1': 1 });
   });
 

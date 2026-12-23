@@ -122,14 +122,28 @@ describe('panelEditorStore blocks step', () => {
 
   it('step bar reports block count and wiring need', () => {
     store.start('P');
-    expect(store.stepBar).toEqual({ blocksCount: 0, wiring: 'none' });
+    expect(store.stepBar).toEqual({ blocksCount: 0, wiring: 'none', blocked: 0 });
     store.addBlock(A);
     store.addBlock(B);
-    expect(store.stepBar).toEqual({ blocksCount: 2, wiring: { needLamp: 2 } });
+    expect(store.stepBar).toEqual({ blocksCount: 2, wiring: { needLamp: 2 }, blocked: 0 });
     store.seatLamp(store.entries[0].entryId, 'node1', 3);
     expect(store.stepBar.wiring).toEqual({ needLamp: 1 });
     store.seatLamp(store.entries[1].entryId, 'node1', 4);
     expect(store.stepBar.wiring).toBe('allWired');
+  });
+
+  it('step bar counts each block the live check blocks once', () => {
+    store.start('P');
+    store.addBlock(A);
+    store.addBlock(B);
+    const [a, b] = store.entries;
+    const issue = (entryId: string) => ({ code: 'duplicatePin' as const, entryId, nodeKey: 'node1', output: 3, detail: 'x' });
+    store.acceptCheck([issue(a.entryId), issue(a.entryId)], []);
+    expect(store.stepBar.blocked).toBe(1);
+    store.acceptCheck([issue(a.entryId), issue(b.entryId)], []);
+    expect(store.stepBar.blocked).toBe(2);
+    store.clearCheck();
+    expect(store.stepBar.blocked).toBe(0);
   });
 
   it('goTo switches steps, including Wiring with no blocks', () => {
@@ -244,5 +258,35 @@ describe('panelEditorStore release', () => {
     store.releaseAndSeat('e', owner, 'node1', 10);
     store.reset();
     expect(store.releases).toEqual([]);
+  });
+});
+
+describe('panelEditorStore live check', () => {
+  beforeEach(() => store.reset());
+  const issue = { code: 'pinOwnedElsewhere' as const, entryId: 'e1', nodeKey: '050101010101', output: 8, detail: 'Pin 8 is used by Main ABS.' };
+  const edit = { nodeKey: '050101010101', space: 253, address: 16, path: 'p', value: { type: 'int' as const, value: 3 } };
+
+  it('keeps the check\'s issues and edits, and Done is offered only while no issue stands', () => {
+    store.start('P');
+    expect(store.canFinish).toBe(true);
+    store.acceptCheck([issue], []);
+    expect(store.canFinish).toBe(false);
+    expect(store.issuesFor('e1')).toEqual([issue]);
+    expect(store.issuesFor('e2')).toEqual([]);
+    store.acceptCheck([], [edit]);
+    expect(store.canFinish).toBe(true);
+    expect(store.checkEdits).toEqual([edit]);
+  });
+
+  it('clears the check, and reset clears it too', () => {
+    store.start('P');
+    store.acceptCheck([issue], [edit]);
+    store.clearCheck();
+    expect(store.issues).toEqual([]);
+    expect(store.checkEdits).toEqual([]);
+    store.acceptCheck([issue], [edit]);
+    store.reset();
+    expect(store.issues).toEqual([]);
+    expect(store.checkEdits).toEqual([]);
   });
 });

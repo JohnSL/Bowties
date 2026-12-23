@@ -1,12 +1,19 @@
 import { describe, expect, it } from 'vitest';
 
-import type { TreeMapEntry } from '$lib/types/nodeTree';
-import type { ConnectorProfileView, ConnectorSelectionDocument } from '$lib/types/connectorProfile';
+import type { LeafConfigNode, TreeMapEntry } from '$lib/types/nodeTree';
+import type {
+  ConnectorConstraintRuleView,
+  ConnectorProfileView,
+  ConnectorSelectionDocument,
+  ConnectorSlotView,
+} from '$lib/types/connectorProfile';
 
 import {
   evaluateConnectorConstraintsForPath,
   filterAllowedMapEntries,
+  type ConnectorConstraintState,
 } from './connectorConstraints';
+import { decideConnectorLeafValue } from './connectorLeafDecision';
 
 const OUTPUT_FUNCTION_OPTIONS: TreeMapEntry[] = [
   { value: 0, label: 'No Function' },
@@ -28,8 +35,81 @@ const PRODUCER_TRIGGER_OPTIONS: TreeMapEntry[] = [
   { value: 8, label: 'Gated Off (Non Veto Input)' },
 ];
 
-function makeProfile(): ConnectorProfileView {
+const BOARD_RULES: Record<string, ConnectorConstraintRuleView[]> = {
+  'BOD4': [
+      {
+        targetPath: 'Port I/O/Line/Output Function',
+        resolvedPath: ['seg:2', 'elem:0', 'elem:1'],
+        effect: 'allowValues',
+        lineOrdinals: [1],
+        allowedValues: [0],
+        explanation: 'Detector boards do not drive Tower-LCC output functions.',
+      },
+      {
+        targetPath: 'Port I/O/Line/Event#2/Upon this action',
+        resolvedPath: ['seg:2', 'elem:0', 'elem:5', 'elem:0'],
+        effect: 'allowValues',
+        lineOrdinals: [1],
+        allowedValues: [0, 5, 6, 7, 8],
+        explanation: 'Detector lines can only send producer indications from input transitions.',
+      },
+      {
+        targetPath: 'Port I/O/Line/Receiving the configured Command (C) event(s) will drive or pulse the line:',
+        resolvedPath: ['seg:2', 'elem:0', 'elem:6'],
+        effect: 'hide',
+        lineOrdinals: [1],
+        explanation: 'Detector lines do not drive commanded outputs, so the command-drive polarity setting is irrelevant.',
+      },
+      {
+        targetPath: 'Port I/O/Line/Event#1',
+        resolvedPath: ['seg:2', 'elem:0', 'elem:4'],
+        effect: 'hide',
+        explanation: 'Consumer output events do not apply to detector lines.',
+      },
+        ],
+  'OI-IB-8': [
+      {
+        targetPath: 'Port I/O/Line/Input Function',
+        resolvedPath: ['seg:2', 'elem:0', 'elem:2'],
+        effect: 'allowValues',
+        allowedValues: [0, 1, 2, 5, 6],
+      },
+      {
+        targetPath: 'Port I/O/Line/Event#2/Upon this action',
+        resolvedPath: ['seg:2', 'elem:0', 'elem:5', 'elem:0'],
+        effect: 'allowValues',
+        allowedValues: [0, 5, 6, 7, 8],
+      },
+        ],
+  'OI-OB-8': [
+      {
+        targetPath: 'Port I/O/Line/Input Function',
+        resolvedPath: ['seg:2', 'elem:0', 'elem:2'],
+        effect: 'allowValues',
+        allowedValues: [0],
+      },
+      {
+        targetPath: 'Port I/O/Line/Event#2/Upon this action',
+        resolvedPath: ['seg:2', 'elem:0', 'elem:5', 'elem:0'],
+        effect: 'allowValues',
+        allowedValues: [0, 1, 2, 3, 4],
+      },
+        ],
+};
+
+/** Mirrors the backend projection: rules ride on each slot's supported-daughterboard constraints. */
+function withSlotConstraints(slot: ConnectorSlotView): ConnectorSlotView {
   return {
+    ...slot,
+    supportedDaughterboardConstraints: (slot.supportedDaughterboardIds ?? []).map((daughterboardId) => ({
+      daughterboardId,
+      validityRules: BOARD_RULES[daughterboardId],
+    })),
+  };
+}
+
+function makeProfile(): ConnectorProfileView {
+  const profile: ConnectorProfileView = {
     nodeId: '05.02.01.02.03.00',
     carrierKey: 'rr-cirkits::tower-lcc',
     slots: [
@@ -59,79 +139,12 @@ function makeProfile(): ConnectorProfileView {
       },
     ],
     supportedDaughterboards: [
-      {
-        daughterboardId: 'BOD4',
-        displayName: 'BOD4',
-        validityRules: [
-          {
-            targetPath: 'Port I/O/Line/Output Function',
-            resolvedPath: ['seg:2', 'elem:0', 'elem:1'],
-            effect: 'allowValues',
-            lineOrdinals: [1],
-            allowedValues: [0],
-            explanation: 'Detector boards do not drive Tower-LCC output functions.',
-          },
-          {
-            targetPath: 'Port I/O/Line/Event#2/Upon this action',
-            resolvedPath: ['seg:2', 'elem:0', 'elem:5', 'elem:0'],
-            effect: 'allowValues',
-            lineOrdinals: [1],
-            allowedValues: [0, 5, 6, 7, 8],
-            explanation: 'Detector lines can only send producer indications from input transitions.',
-          },
-          {
-            targetPath: 'Port I/O/Line/Receiving the configured Command (C) event(s) will drive or pulse the line:',
-            resolvedPath: ['seg:2', 'elem:0', 'elem:6'],
-            effect: 'hide',
-            lineOrdinals: [1],
-            explanation: 'Detector lines do not drive commanded outputs, so the command-drive polarity setting is irrelevant.',
-          },
-          {
-            targetPath: 'Port I/O/Line/Event#1',
-            resolvedPath: ['seg:2', 'elem:0', 'elem:4'],
-            effect: 'hide',
-            explanation: 'Consumer output events do not apply to detector lines.',
-          },
-        ],
-      },
-      {
-        daughterboardId: 'OI-IB-8',
-        displayName: 'OI-IB-8',
-        validityRules: [
-          {
-            targetPath: 'Port I/O/Line/Input Function',
-            resolvedPath: ['seg:2', 'elem:0', 'elem:2'],
-            effect: 'allowValues',
-            allowedValues: [0, 1, 2, 5, 6],
-          },
-          {
-            targetPath: 'Port I/O/Line/Event#2/Upon this action',
-            resolvedPath: ['seg:2', 'elem:0', 'elem:5', 'elem:0'],
-            effect: 'allowValues',
-            allowedValues: [0, 5, 6, 7, 8],
-          },
-        ],
-      },
-      {
-        daughterboardId: 'OI-OB-8',
-        displayName: 'OI-OB-8',
-        validityRules: [
-          {
-            targetPath: 'Port I/O/Line/Input Function',
-            resolvedPath: ['seg:2', 'elem:0', 'elem:2'],
-            effect: 'allowValues',
-            allowedValues: [0],
-          },
-          {
-            targetPath: 'Port I/O/Line/Event#2/Upon this action',
-            resolvedPath: ['seg:2', 'elem:0', 'elem:5', 'elem:0'],
-            effect: 'allowValues',
-            allowedValues: [0, 1, 2, 3, 4],
-          },
-        ],
-      },
+      { daughterboardId: 'BOD4', displayName: 'BOD4' },
+      { daughterboardId: 'OI-IB-8', displayName: 'OI-IB-8' },
+      { daughterboardId: 'OI-OB-8', displayName: 'OI-OB-8' },
     ],
   };
+  return { ...profile, slots: profile.slots.map(withSlotConstraints) };
 }
 
 function makeProfileWithEmptyBehavior(): ConnectorProfileView {
@@ -335,11 +348,10 @@ describe('evaluateConnectorConstraintsForPath', () => {
   it('applies replicationOrdinals to constrain individual event replications', () => {
     const profile = makeProfile();
     // Replace the broad producer-action rule with two per-replication rules
-    const bod4 = profile.supportedDaughterboards!.find((d) => d.daughterboardId === 'BOD4')!;
-    bod4.validityRules = bod4.validityRules!.filter(
+    const bod4Rules = BOARD_RULES['BOD4'].filter(
       (r) => r.targetPath !== 'Port I/O/Line/Event#2/Upon this action',
     );
-    bod4.validityRules.push(
+    bod4Rules.push(
       {
         targetPath: 'Port I/O/Line/Event#2/Upon this action',
         resolvedPath: ['seg:2', 'elem:0', 'elem:5', 'elem:0'],
@@ -359,6 +371,9 @@ describe('evaluateConnectorConstraintsForPath', () => {
         explanation: 'Slot 2 must be Input On (clear).',
       },
     );
+    for (const slot of profile.slots) {
+      slot.supportedDaughterboardConstraints!.find((c) => c.daughterboardId === 'BOD4')!.validityRules = bod4Rules;
+    }
 
     const document = makeSelections([
       { slotId: 'connector-a', selectedDaughterboardId: 'BOD4', status: 'selected' },
@@ -448,5 +463,81 @@ describe('filterAllowedMapEntries', () => {
       { value: 3, label: 'Output On (Function hi)' },
       { value: 4, label: 'Output Off (Function lo)' },
     ]);
+  });
+});
+// Shared with the Rust core evaluator (bowties-core/tests/constraint_state_fixtures.rs):
+// the TypeScript evaluator is a mirror of bowties-core's constraint_state.
+interface SharedFixture {
+  description: string;
+  profile: ConnectorProfileView;
+  selections: Record<string, string>;
+  path: string[];
+  compat?: { value: number | string; label?: string; expected: boolean }[];
+  expected: ConnectorConstraintState;
+}
+
+const fixtures = import.meta.glob<SharedFixture>(
+  '../../../../bowties-core/tests/fixtures/constraint_state/*.json',
+  { eager: true, import: 'default' },
+);
+
+describe('shared constraint-state fixtures (mirror of bowties-core)', () => {
+  const files = Object.keys(fixtures);
+
+  it('finds the fixture set', () => {
+    expect(files.length).toBeGreaterThanOrEqual(15);
+  });
+
+  it.each(files)('%s', (file) => {
+    const fixture = fixtures[file];
+    const document: ConnectorSelectionDocument = {
+      nodeId: fixture.profile.nodeId,
+      carrierKey: fixture.profile.carrierKey,
+      slotSelections: Object.entries(fixture.selections).map(([slotId, selectedDaughterboardId]) => ({
+        slotId,
+        selectedDaughterboardId,
+        status: 'selected' as const,
+      })),
+    };
+
+    const state = evaluateConnectorConstraintsForPath(fixture.profile, document, fixture.path);
+    expect(state).toEqual(fixture.expected);
+
+    for (const compat of fixture.compat ?? []) {
+      const leaf = {
+        elementType: 'int',
+        constraints: compat.label
+          ? { mapEntries: [{ value: compat.value as number, label: compat.label }] }
+          : undefined,
+      } as unknown as LeafConfigNode;
+      const decision = decideConnectorLeafValue({
+        leaf,
+        currentValue: { type: 'int', value: compat.value as number },
+        constraintState: state,
+      });
+      expect(decision.kind === 'compatible', `compat ${compat.value} ${compat.label ?? ''}`).toBe(compat.expected);
+    }
+  });
+});
+
+describe('filterAllowedMapEntries denial handling', () => {
+  const baseState: ConnectorConstraintState = {
+    slotId: 'connector-a',
+    hidden: false,
+    disabled: false,
+    readOnly: false,
+    allowedValues: null,
+    deniedValues: [],
+    explanations: [],
+  };
+
+  it('drops denied values (by value or label) when no allowed set is present', () => {
+    const state = { ...baseState, deniedValues: [2, 'Steady Active Hi'] };
+    expect(filterAllowedMapEntries(OUTPUT_FUNCTION_OPTIONS, state).map((entry) => entry.value)).toEqual([0, 9, 10]);
+  });
+
+  it('drops denied values when the allowed set is empty (unrestricted)', () => {
+    const state = { ...baseState, allowedValues: [], deniedValues: [1] };
+    expect(filterAllowedMapEntries(OUTPUT_FUNCTION_OPTIONS, state).map((entry) => entry.value)).toEqual([0, 2, 9, 10]);
   });
 });

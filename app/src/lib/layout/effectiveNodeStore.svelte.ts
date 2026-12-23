@@ -13,6 +13,7 @@
  *   - `nodeOrigin(key)`             → 'live-only' | 'layout-only' | 'both' | 'placeholder'
  *   - `isFullyCaptured(key)`        → tree present AND not partial-capture (ADR-0007)
  *   - `isConfigRead(key)`           → configReadNodesStore membership
+ *   - `savedReadAt(key)`            → saved snapshot `capturedAt`, or null when not in the saved layout
  *   - `isPersistableInLayout(key)`  → fullyCaptured ∧ (configRead ∨ placeholder)
  *   - `unsavedInMemoryNodeIds`      → live persistable additions absent from
  *                                       `layoutStore.activeContext.layoutNodeIds`
@@ -31,14 +32,18 @@ import { nodeTreeStore } from '$lib/stores/nodeTree.svelte';
 import { nodeInfoStore } from '$lib/stores/nodeInfo';
 import { configReadNodesStore } from '$lib/stores/configReadStatus';
 import { partialCaptureNodesStore } from '$lib/stores/partialCaptureNodes.svelte';
+import { layoutNodeSnapshotsStore } from '$lib/stores/layoutNodeSnapshots.svelte';
 import { layoutStore } from '$lib/stores/layout.svelte';
-import { configChangesStore } from '$lib/stores/configChanges.svelte';
+import { configChangesStore, type ChangeLayer, type ChangeLayerType } from '$lib/stores/configChanges.svelte';
 import { bowtieMetadataStore } from '$lib/stores/bowtieMetadata.svelte';
 import { pendingChangesStore } from '$lib/stores/pendingChanges.svelte';
 import { facilitiesStore } from '$lib/stores/facilities.svelte';
 import { channelsStore } from '$lib/stores/channels.svelte';
+import { capturedChangesStore } from '$lib/stores/capturedChanges.svelte';
 import { connectorSelectionsStore } from '$lib/stores/connectorSelections.svelte';
 import { nodeRoster } from '$lib/stores/nodeRoster.svelte';
+import { parseOfflineStoredValueForLeaf } from '$lib/utils/treeConfigValuePersistence';
+import type { LeafConfigNode, TreeConfigValue } from '$lib/types/nodeTree';
 import { editKeyForLeaf, offsetHexToAddress, parseEditKey } from '$lib/utils/editKey';
 import {
   isPlaceholderInput,
@@ -75,6 +80,8 @@ export interface DirtyBreakdown {
   facilities: number;
   /** Connector slot selections diverging from baseline. */
   connectorSelections: number;
+  /** Unsaved changes read from nodes by Re-Read (Spec 022), staged in the backend. */
+  capturedChanges: number;
   /** Pending Change draft rows (Spec 013). */
   pendingDrafts: number;
   /** Saved Pending Change rows that have been reverted in memory. */
@@ -91,6 +98,17 @@ export interface DirtyBreakdown {
    * `isDirty`; shown on their own line.
    */
   waitingPendingChanges: number;
+}
+
+/**
+ * A change layer for a field. `saved` is the value the layout last saved, below
+ * the baseline (the value read from the node) when a re-read changed the field.
+ */
+export type FieldChangeLayerType = ChangeLayerType | 'saved';
+
+export interface FieldChangeLayer {
+  type: FieldChangeLayerType;
+  value: TreeConfigValue;
 }
 
 class EffectiveNodeStore {
@@ -137,6 +155,11 @@ class EffectiveNodeStore {
 
   isConfigRead(key: NodeKeyInput): boolean {
     return this._read.has(toCanonicalNodeKey(key));
+  }
+
+  /** When the saved layout last captured this node's config; null if not saved. */
+  savedReadAt(key: NodeKeyInput): string | null {
+    return layoutNodeSnapshotsStore.get(key)?.capturedAt ?? null;
   }
 
   // ── Persistability ───────────────────────────────────────────────────────
@@ -223,6 +246,7 @@ class EffectiveNodeStore {
       channels: channelsStore.editCount,
       facilities: facilitiesStore.editCount,
       connectorSelections: connectorSelectionsStore.editCount,
+      capturedChanges: capturedChangesStore.editCount,
       pendingDrafts: pendingChangesStore.draftCount,
       revertedPendingChanges: pendingChangesStore.revertedPersistedCount,
       layoutStruct: layoutStore.isDirty ? 1 : 0,
@@ -244,12 +268,63 @@ class EffectiveNodeStore {
       || bd.channels > 0
       || bd.facilities > 0
       || bd.connectorSelections > 0
+      || bd.capturedChanges > 0
       || bd.pendingDrafts > 0
       || bd.revertedPendingChanges > 0
       || bd.layoutStruct > 0
       || bd.unsavedNewNodes > 0
       || bd.unsavedRemovedNodes > 0
     );
+  }
+
+  /**
+   * True when this node holds any edit not yet saved to the layout: a
+   * configuration draft, a Pending Change draft row, or changes staged by a
+   * re-read. Gates Re-Read (an unsaved edit would be lost or conflict).
+   */
+  hasUnsavedEditsForNode(nodeKey: NodeKeyInput): boolean {
+    const canonical = toCanonicalNodeKey(nodeKey);
+    if (configChangesStore.hasDraftsForNode(canonical)) return true;
+    if (capturedChangesStore.hasChangesFor(canonical)) return true;
+    return pendingChangesStore.unsavedConfigRows.some(
+      (row) => row.nodeId != null && toCanonicalNodeKey(row.nodeId) === canonical,
+    );
+  }
+
+  /**
+   * Change layers for a field, top to bottom: the configuration layers
+   * (draft, offlinePending, baseline) followed by `saved` when a re-read changed
+   * the field. The field row and the amber dots both read this, so they agree.
+   */
+  fieldChangeLayers(editKey: string, leaf: Pick<LeafConfigNode, 'elementType'>): FieldChangeLayer[] {
+    const layers: FieldChangeLayer[] = configChangesStore.changeLayers(editKey);
+    const { normalizedNodeId, space, address } = parseEditKey(editKey);
+    const saved = capturedChangesStore.savedValueAt(normalizedNodeId, space, address);
+    if (saved) {
+      const raw = saved.raw;
+      const value = (raw === null ? null : parseOfflineStoredValueForLeaf(leaf, raw))
+        ?? { type: 'string' as const, value: raw ?? '' };
+      layers.push({ type: 'saved', value });
+    }
+    return layers;
+  }
+
+  /** True when the top layer is a draft, or a re-read left a saved value below. */
+  hasUnsavedLayer(layers: ReadonlyArray<Pick<ChangeLayer | FieldChangeLayer, 'type'>>): boolean {
+    return layers[0]?.type === 'draft' || layers.some((layer) => layer.type === 'saved');
+  }
+
+  /**
+   * True when this field holds a value not yet saved to the layout: a
+   * configuration draft, or a change read from the node by a re-read. The
+   * single predicate behind the unsaved amber dots (sidebar rows, group tabs).
+   */
+  hasUnsavedValueAt(
+    nodeKey: NodeKeyInput,
+    leaf: Pick<LeafConfigNode, 'space' | 'address' | 'elementType'>,
+  ): boolean {
+    const editKey = editKeyForLeaf(toCanonicalNodeKey(nodeKey), leaf.space, leaf.address);
+    return this.hasUnsavedLayer(this.fieldChangeLayers(editKey, leaf));
   }
 
   // ── Internals ────────────────────────────────────────────────────────────

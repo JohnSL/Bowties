@@ -1,8 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import BlockSignalsEditor from './BlockSignalsEditor.svelte';
 import { fakeView, spyActions, stepsWith } from './editorTestSupport';
 import type { BlockSignalsStep } from '$lib/stores/blockSignalsEditor.svelte';
+import { mismatchesStore } from '$lib/stores/mismatches.svelte';
+import type { MismatchDto } from '$lib/api/reread';
 
 function open(step: BlockSignalsStep, extra = {}) {
   const actions = spyActions();
@@ -116,5 +118,59 @@ describe('scope gating on Blocks and Aspects', () => {
     expect(screen.getByRole('radio', { name: 'Lit when a train approaches' })).toBeDisabled();
     expect(screen.getByRole('radio', { name: 'Always lit' })).toBeEnabled();
     expect(document.body.textContent).not.toMatch(/later release/i);
+  });
+});
+
+describe('BlockSignalsEditor facility warnings (Spec 022 / S8c)', () => {
+  const clash = { facilityId: 'facility-under-edit', entryId: 'e1', nodeKey: '050101010101', pin: 8, claimant: { kind: 'directLamp' as const, row: 2, facility: { facilityId: 'facility-under-edit', name: 'Mine' } } };
+
+  it('shows the card\'s warnings for the facility being edited', () => {
+    mismatchesStore.replace({ mismatches: [], unchecked: [], pinClashes: [clash] }, 1);
+    open('wiring', { mode: 'edit' });
+    expect(screen.getByText('Pin #8 is also used by Mine')).toBeInTheDocument();
+    mismatchesStore.reset();
+  });
+
+  it('shows no warnings while creating a facility', () => {
+    mismatchesStore.replace({ mismatches: [], unchecked: [], pinClashes: [clash] }, 1);
+    open('wiring');
+    expect(screen.queryByText(/is also used by/)).not.toBeInTheDocument();
+    mismatchesStore.reset();
+  });
+});
+
+describe('BlockSignalsEditor warning placement (Spec 022 / S8c T10)', () => {
+  const NODE = '050101010101';
+  const drift: MismatchDto = {
+    nodeKey: NODE, path: 'seg:0/elem:0', space: 253, offset: '0x00000010', elementPath: null,
+    kind: 'valueBreaksRule', effectiveValue: '8', rule: { kind: 'fixed', value: '10' },
+    owner: { kind: 'facility', facilityId: 'facility-under-edit', name: 'Cedar Hill', partId: 'sig-1', role: { kind: 'signalLamp', lamp: 'red', lampIndex: 1, aspect: 'stop' } },
+    restoreValue: '10', resolutions: ['restore', 'changeSetup', 'leave'], explanations: [],
+  };
+  const unchecked = { facilityId: 'facility-under-edit', name: 'Cedar Hill', nodeKeys: [NODE], reason: 'signalWiringMissing' as const, detail: 'no wiring saved' };
+  const putsBack = [{ nodeKey: NODE, space: 253, address: 16, path: 'p', value: { type: 'int' as const, value: 10 } }];
+
+  afterEach(() => mismatchesStore.reset());
+
+  it("keeps a signal's warning out of the top block; only a warning about no part stays there", () => {
+    mismatchesStore.replace({ mismatches: [drift], unchecked: [unchecked], pinClashes: [] }, 1);
+    open('aspects', { mode: 'edit' });
+    expect(screen.getByText(/Bowties couldn't check this facility against the board/)).toBeInTheDocument();
+    expect(screen.queryByText(/the saved setting is/)).not.toBeInTheDocument();
+  });
+
+  it('lists the board values Done changes back beside the Done button', () => {
+    mismatchesStore.replace({ mismatches: [drift], unchecked: [], pinClashes: [] }, 1);
+    open('wiring', { mode: 'edit', canFinish: true, checkEdits: putsBack });
+    const list = screen.getByRole('list', { name: 'Done changes these board values back' });
+    expect(within(screen.getByTestId('dialog-actions-trailing')).getByRole('list', { name: 'Done changes these board values back' })).toBe(list);
+    expect(within(screen.getByTestId('dialog-actions-trailing')).getByRole('button', { name: 'Done' })).toBeEnabled();
+  });
+
+  it('shows the finish error beside Done, not in the signal pane', () => {
+    open('wiring', { finishError: 'Could not stage the changes.' });
+    const error = screen.getByText('Could not stage the changes.');
+    expect(error).toHaveAttribute('role', 'alert');
+    expect(within(screen.getByTestId('dialog-actions-trailing')).getByText('Could not stage the changes.')).toBe(error);
   });
 });

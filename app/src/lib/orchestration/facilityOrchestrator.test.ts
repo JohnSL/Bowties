@@ -215,7 +215,7 @@ describe('createBlockSignalsFacility (Spec 020 / E1a — facilityOrchestrator)',
       role: 'signal-indication',
       style: 'two-driver-rg-signal',
       ownership: 'user-owned',
-      binding: { kind: 'signalLccRgOutputs', nodeKey: ABS_NODE, redOutput: 1, greenOutput: 2 },
+      binding: { kind: 'signalLccRgOutputs', nodeKey: ABS_NODE },
     });
     expect(facility.slotBindings.signals).toEqual([channel.id]);
     expect(facility.blockSignals?.signals).toEqual([
@@ -348,7 +348,7 @@ describe('updateBlockSignalsFacility (Spec 020 / E2a — facilityOrchestrator)',
       role: 'signal-indication',
       style: 'two-driver-rg-signal',
       ownership: 'user-owned',
-      binding: { kind: 'signalLccRgOutputs', nodeKey: ABS_NODE, redOutput: 1, greenOutput: 2 },
+      binding: { kind: 'signalLccRgOutputs', nodeKey: ABS_NODE },
     } as InformationChannel;
   }
 
@@ -399,7 +399,7 @@ describe('updateBlockSignalsFacility (Spec 020 / E2a — facilityOrchestrator)',
     expect(facilitiesStore.logicPlacement).toEqual(COMPOSED.logicPlacement);
     expect(facility.blockSignals?.signals[0].channelId).toBe('ch-sig-1');
     expect(channelsStore.channels).toHaveLength(1);
-    expect(channelsStore.channels[0].binding).toMatchObject({ redOutput: 3, greenOutput: 4 });
+    expect(channelsStore.channels[0].binding).toEqual({ kind: 'signalLccRgOutputs', nodeKey: ABS_NODE });
     expect(configChangesStore.draftEntries().map((d) => d.key)).toEqual([
       editKeyForLeaf(ABS_NODE, 253, 10),
       editKeyForLeaf(ABS_NODE, 253, 20),
@@ -528,7 +528,7 @@ describe('updateBlockSignalsFacility (Spec 020 / E2a — facilityOrchestrator)',
     expect(facility.name).toBe('Main line');
     expect(facility.blockSignals?.settings).toEqual({ mode: 'old' });
     expect(channelsStore.channels[0].name).toBe('Signal A');
-    expect(channelsStore.channels[0].binding).toMatchObject({ redOutput: 1, greenOutput: 2 });
+    expect(channelsStore.channels[0].binding).toEqual({ kind: 'signalLccRgOutputs', nodeKey: ABS_NODE });
     expect(configChangesStore.draftEntries()).toEqual([
       { key: editKeyForLeaf(ABS_NODE, 253, 10), value: { type: 'int', value: 5 } },
     ]);
@@ -590,7 +590,7 @@ describe('removeFacility on Automatic Block Signals (Spec 020 / E2b — facility
     return {
       id: 'ch-sig-1', name: 'Signal A', role: 'signal-indication', style: 'two-driver-rg-signal',
       ownership: 'user-owned',
-      binding: { kind: 'signalLccRgOutputs', nodeKey: ABS_NODE, redOutput: 1, greenOutput: 2 },
+      binding: { kind: 'signalLccRgOutputs', nodeKey: ABS_NODE },
     } as InformationChannel;
   }
 
@@ -1190,7 +1190,7 @@ describe('previewFacilityRemoval and removeFacility for a Panel (Spec 021 S4 —
       {
         id: 'ch-sig-1', name: 'Signal A', role: 'signal-indication', style: 'two-driver-rg-signal',
         ownership: 'user-owned',
-        binding: { kind: 'signalLccRgOutputs', nodeKey: ABS_NODE, redOutput: 1, greenOutput: 2 },
+        binding: { kind: 'signalLccRgOutputs', nodeKey: ABS_NODE },
       } as InformationChannel,
     ]);
     facilitiesStore.hydrateBaseline([
@@ -1254,5 +1254,26 @@ describe('previewFacilityRemoval and removeFacility for a Panel (Spec 021 S4 —
     expect(facilitiesStore.facilities).toHaveLength(2);
     expect(channelsStore.channels).toHaveLength(3);
     expect(configChangesStore.draftEntries()).toEqual([]);
+  });
+});
+
+describe('syncLayoutDraftsToBackend (Spec 022 / S6)', () => {
+  beforeEach(() => {
+    configChangesStore.clearAllDrafts();
+    facilitiesStore.hydrateBaseline([]);
+    channelsStore.hydrateBaseline([]);
+    vi.mocked(syncLayoutDrafts).mockClear();
+  });
+
+  it('pushes the complete unsaved config set as the one push function that composition also uses', async () => {
+    configEditor.applyEdit(editKeyForLeaf(ABS_NODE, 253, 99), { type: 'int', value: 7 });
+
+    await orch.syncLayoutDraftsToBackend();
+    await orch.syncDraftsForComposition();
+
+    const calls = vi.mocked(syncLayoutDrafts).mock.calls as unknown as [unknown, unknown][];
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).toEqual(calls[1]);
+    expect(calls[0][1]).toEqual([{ nodeKey: ABS_NODE, space: 253, address: 99, value: { type: 'int', value: 7 } }]);
   });
 });

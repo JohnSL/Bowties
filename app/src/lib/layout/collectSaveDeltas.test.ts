@@ -169,7 +169,7 @@ describe('collectAllSaveDeltas — registry dispatch', () => {
   it('calls collectDeltas on every registry participant that implements it', () => {
     const fakeDelta: LayoutEditDelta = {
       type: 'deleteBowtie',
-      bowtieEventId: '99.99.99.99.99.99.99.99',
+      eventIdHex: '99.99.99.99.99.99.99.99',
     };
     const fakeParticipant = { collectDeltas: () => [fakeDelta] };
     layoutScopedParticipants.push(fakeParticipant);

@@ -1,6 +1,6 @@
 import {
-  configChangeLayers,
   configHasDraftsForNode,
+  hasUnsavedInChildren,
   resolveNodeName,
   resolveNodeParts,
   type NodeDisplayParts,
@@ -15,8 +15,6 @@ import {
   type ConfigNode,
   type NodeConfigTree,
 } from '$lib/types/nodeTree';
-
-import { editKeyForLeaf } from '$lib/utils/editKey';
 
 import { isUnsavedDiscoveredNode } from '$lib/utils/nodeRoster';
 import { nodeIdToDisplayHex } from '$lib/utils/nodeId';
@@ -141,7 +139,7 @@ export function getSegmentPendingState(
 
   return {
     hasPendingApply: hasPendingApplyInChildren(nodeId, segment.children, persistedRows),
-    hasPendingEdits: hasDraftInChildren(nodeId, segment.children),
+    hasPendingEdits: hasUnsavedInChildren(nodeId, segment.children),
   };
 }
 
@@ -201,23 +199,6 @@ function hasPendingApplyInChildren(
     }
 
     if (isGroup(child) && hasPendingApplyInChildren(nodeId, child.children, persistedRows)) {
-      return true;
-    }
-  }
-
-  return false;
-}
-
-function hasDraftInChildren(nodeId: string, children: ConfigNode[]): boolean {
-  for (const child of children) {
-    if (isLeaf(child)) {
-      const key = editKeyForLeaf(nodeId, child.space, child.address);
-      const layers = configChangeLayers(key);
-      if (layers.some(l => l.type === 'draft')) return true;
-      continue;
-    }
-
-    if (isGroup(child) && hasDraftInChildren(nodeId, child.children)) {
       return true;
     }
   }

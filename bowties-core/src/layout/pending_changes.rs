@@ -74,3 +74,22 @@ impl PendingChange {
         Ok(())
     }
 }
+
+/// How a re-read classified a waiting Config Pending Change against the
+/// freshly read node value (Spec 022, ADR-0015 captured layer). Only the two
+/// outcomes that alter a row exist; an unchanged value gets no disposition.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum DispositionStatus {
+    AlreadyApplied,
+    Conflict,
+}
+
+/// One captured (unsaved) classification of a Pending Change row.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingChangeDisposition {
+    pub change_id: String,
+    pub status: DispositionStatus,
+    pub reason: Option<String>,
+}

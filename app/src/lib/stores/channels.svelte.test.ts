@@ -65,14 +65,14 @@ describe('channelsStore', () => {
 
   describe('groupedByHardware (Spec 020 / E1a signal channels)', () => {
     it('groups signalLccRgOutputs channels per node, apart from connector groups', () => {
-      const sig = (id: string, nodeKey: string, g: number, r: number) =>
+      const sig = (id: string, nodeKey: string) =>
         makeChannel({
           id,
           role: 'signal-indication',
           style: 'two-driver-rg-signal',
-          binding: { kind: 'signalLccRgOutputs', nodeKey, greenOutput: g, redOutput: r },
+          binding: { kind: 'signalLccRgOutputs', nodeKey },
         });
-      channelsStore.setChannels([sig('s1', 'nodeA', 1, 3), sig('s2', 'nodeA', 4, 6), sig('s3', 'nodeB', 1, 3), makeChannel()]);
+      channelsStore.setChannels([sig('s1', 'nodeA'), sig('s2', 'nodeA'), sig('s3', 'nodeB'), makeChannel()]);
 
       const groups = channelsStore.groupedByHardware;
       expect(groups.size).toBe(3);
@@ -536,13 +536,11 @@ describe('channelsStore rebindChannel (Spec 020 / E2a)', () => {
     id: 'sig-1',
     role: 'signal-indication',
     ownership: 'user-owned',
-    binding: { kind: 'signalLccRgOutputs', nodeKey: '05010101FF000002', greenOutput: 1, redOutput: 2 },
+    binding: { kind: 'signalLccRgOutputs', nodeKey: '05010101FF000002' },
   });
   const newBinding = {
     kind: 'signalLccRgOutputs' as const,
-    nodeKey: '05010101FF000002',
-    greenOutput: 3,
-    redOutput: 4,
+    nodeKey: '05010101FF000003',
   };
 
   it('replaces the effective binding as an unsaved change and emits setChannelBinding', () => {

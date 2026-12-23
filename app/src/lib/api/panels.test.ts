@@ -15,11 +15,10 @@ describe('panelWiringFacts', () => {
     const facts: PanelWiringFacts = {
       boards: [{
         nodeKey: '050101010700',
-        name: 'Tower',
         pins: [
-          { output: 9, label: '#9 H3-G', group: 'H3', owner: { kind: 'free' } },
-          { output: 3, label: '#3 H1-G', group: 'H1', owner: { kind: 'panel', facilityId: 'p1', name: 'Panel', row: 3 } },
-          { output: 4, label: '#4 H1-R', group: 'H1', owner: { kind: 'outside', row: null, description: 'Mast 2' } },
+          { output: 9, label: '#9 H3-G', group: 'H3', claimants: [] },
+          { output: 3, label: '#3 H1-G', group: 'H1', claimants: [{ kind: 'directLamp', row: 3, facility: { facilityId: 'p1', name: 'Panel' } }] },
+          { output: 4, label: '#4 H1-R', group: 'H1', claimants: [{ kind: 'mast', mast: 2 }] },
         ],
       }],
       issues: [{ nodeKey: '050101010800', detail: 'not loaded' }],

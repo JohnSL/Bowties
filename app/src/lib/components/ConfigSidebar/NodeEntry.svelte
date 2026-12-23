@@ -2,6 +2,7 @@
   import { createEventDispatcher } from 'svelte';
   import NodeLabel from '$lib/components/NodeLabel.svelte';
   import type { NodeDisplayParts } from '$lib/utils/nodeDisplayName';
+  import type { NodeRereadSession } from '$lib/stores/nodeReread.svelte';
 
   export let nodeId: string;
   export let nodeName: string;
@@ -31,13 +32,86 @@
   export let isPlaceholder: boolean = false;
   /** Whether this node is selected (node-level selection, no segment) */
   export let isSelected: boolean = false;
+  /**
+   * Spec 022: this node's re-read session. While reading, or while a result is
+   * flashing (or the read failed), the row's second line shows
+   * the session status in place of the model text.
+   */
+  export let rereadSession: NodeRereadSession | undefined = undefined;
+  /** Spec 022 / S6: managed fields on this node that do not match the board. A persistent marker, independent of the re-read flash. */
+  export let mismatchCount: number = 0;
+  /** True when a facility on this node cannot be checked (Spec 022 / S8). */
+  export let hasUncheckedFacility: boolean = false;
+
+  $: statusText = rereadStatusText(rereadSession);
+  $: mismatchText = rereadMismatchText(rereadSession);
+  $: showProgress = rereadSession?.status === 'reading';
+  $: labelParts = statusText !== null || showProgress
+    ? { ...nodeParts, model: null, manufacturer: null, isUserNamed: true }
+    : nodeParts;
+
+  function rereadStatusText(session: NodeRereadSession | undefined): string | null {
+    if (!session) return null;
+    switch (session.status) {
+      case 'failed':
+        return 'Read failed';
+      case 'succeeded':
+        if (session.flashUntil === undefined || !session.result) return null;
+        return session.result.kind === 'noChanges' ? 'No changes' : `${session.result.count} changed`;
+      default:
+        return null;
+    }
+  }
+
+  function rereadMismatchText(session: NodeRereadSession | undefined): string | null {
+    if (session?.status !== 'succeeded' || session.flashUntil === undefined) return null;
+    const result = session.result;
+    if (result?.kind !== 'changed' || !result.mismatchCount) return null;
+    return result.mismatchCount === 1 ? '1 mismatch' : `${result.mismatchCount} mismatches`;
+  }
 
   const dispatch = createEventDispatcher<{
+    /** Row activated: select this node (parent also expands a collapsed node). */
+    select: { nodeId: string };
+    /** Chevron activated: toggle expansion only. */
     toggle: { nodeId: string };
+    collapse: { nodeId: string };
+    expand: { nodeId: string };
+    /** Double-click: set expansion to the opposite of its state before the gesture. */
+    setExpanded: { nodeId: string; expanded: boolean };
     readConfig: { nodeId: string };
   }>();
 
-  function handleClick() {
+  /** Expansion state captured at the first click of a click gesture. */
+  let expandedAtGestureStart: boolean | null = null;
+
+  function handleRowClick(event: MouseEvent) {
+    if (event.detail <= 1) expandedAtGestureStart = isExpanded;
+    dispatch('select', { nodeId });
+  }
+
+  function handleRowDoubleClick() {
+    const was = expandedAtGestureStart ?? isExpanded;
+    expandedAtGestureStart = null;
+    dispatch('setExpanded', { nodeId, expanded: !was });
+  }
+
+  function handleRowKeydown(event: KeyboardEvent) {
+    if (event.target !== event.currentTarget) return;
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      dispatch('select', { nodeId });
+    } else if (event.key === 'ArrowLeft') {
+      event.preventDefault();
+      dispatch('collapse', { nodeId });
+    } else if (event.key === 'ArrowRight') {
+      event.preventDefault();
+      dispatch('expand', { nodeId });
+    }
+  }
+
+  function handleChevronClick(event: Event) {
+    event.stopPropagation();
     dispatch('toggle', { nodeId });
   }
 
@@ -47,23 +121,67 @@
   }
 </script>
 
-<button
+<div
   class="node-entry"
   class:expanded={isExpanded}
   class:offline={isOffline}
   class:selected={isSelected}
-  on:click={handleClick}
+  role="treeitem"
+  tabindex="0"
+  aria-selected={isSelected}
   aria-expanded={isExpanded}
+  on:click={handleRowClick}
+  on:dblclick={handleRowDoubleClick}
+  on:keydown={handleRowKeydown}
   title={nodeTooltip ?? undefined}
 >
-  <span class="expand-icon" aria-hidden="true">{isExpanded ? '▾' : '▸'}</span>
+  <button
+    type="button"
+    class="expand-icon"
+    tabindex="-1"
+    aria-label={isExpanded ? 'Collapse' : 'Expand'}
+    aria-expanded={isExpanded}
+    on:click={handleChevronClick}
+    on:dblclick|stopPropagation
+  >{isExpanded ? '▾' : '▸'}</button>
 
   <span class="node-info">
-    <NodeLabel parts={nodeParts} orientation="compact" />
+    <NodeLabel parts={labelParts} orientation="compact" />
+    {#if showProgress}
+      <span
+        class="reread-status"
+        role="progressbar"
+        aria-label="Re-reading configuration"
+        aria-valuemin="0"
+        aria-valuemax="100"
+        aria-valuenow={rereadSession?.percentage ?? 0}
+      >
+        <span class="reread-bar" style="width: {rereadSession?.percentage ?? 0}%"></span>
+      </span>
+    {:else if statusText !== null}
+      <span class="reread-status reread-text">{statusText}</span>
+      {#if mismatchText !== null}
+        <span class="reread-status reread-text reread-mismatch">{mismatchText}</span>
+      {/if}
+    {/if}
   </span>
 
   {#if isOffline}
     <span class="offline-indicator" title="Offline" aria-label="offline">⚠</span>
+  {/if}
+
+  {#if mismatchCount > 0}
+    <span
+      class="mismatch-marker"
+      title="Doesn't match the board ({mismatchCount})"
+      aria-label="Doesn't match the board ({mismatchCount})"
+    >⚠</span>
+  {:else if hasUncheckedFacility}
+    <span
+      class="mismatch-marker"
+      title="Bowties can't check a facility on this node"
+      aria-label="Bowties can't check a facility on this node"
+    >⚠</span>
   {/if}
 
   {#if hasPendingEdits}
@@ -117,12 +235,13 @@
       <span class="not-read-dot" aria-hidden="true"></span>
     </span>
   {/if}
-</button>
+</div>
 
 <style>
   .node-entry {
     display: flex;
     align-items: center;
+    box-sizing: border-box;
     width: 100%;
     padding: 8px 12px;
     background: none;
@@ -151,6 +270,11 @@
   }
 
   .expand-icon {
+    padding: 0;
+    background: none;
+    border: none;
+    cursor: pointer;
+    text-align: left;
     flex-shrink: 0;
     width: 18px;
     font-size: 22px;
@@ -164,6 +288,34 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
+  }
+
+  /* Same box as the model line (0.85em text) so the row height is unchanged. */
+  .reread-status {
+    display: flex;
+    align-items: center;
+    height: 1.2em;
+    font-size: 0.85em;
+  }
+
+  .reread-text {
+    color: var(--fluent-neutralForeground3, #616161);
+  }
+
+  .reread-status[role='progressbar'] {
+    width: 100%;
+    background: rgba(0, 120, 212, 0.15);
+    border-radius: 2px;
+    height: 4px;
+    margin: 4px 0;
+    overflow: hidden;
+  }
+
+  .reread-bar {
+    display: block;
+    height: 100%;
+    background: #0078d4;
+    transition: width 0.15s;
   }
 
   .offline-indicator {
@@ -215,6 +367,17 @@
     background-color: var(--warning-color, #f59e0b);
     border: 1.5px solid #fff;
     box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.3);
+  }
+
+  .reread-mismatch {
+    color: var(--fluent-warningGlyph, #bc4b09);
+  }
+
+  .mismatch-marker {
+    flex-shrink: 0;
+    font-size: 12px;
+    line-height: 1;
+    color: var(--fluent-warningGlyph, #bc4b09);
   }
 
   .pending-edits-dot {

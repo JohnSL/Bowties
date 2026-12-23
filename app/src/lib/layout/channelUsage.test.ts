@@ -116,7 +116,7 @@ describe('channelUsageMap — signal channel on an Automatic Block Signals facil
     const sig: InformationChannel = {
       id: 'ch-sig', name: 'Mast A', role: 'signal-indication', style: 'two-driver-rg-signal',
       ownership: 'user-owned',
-      binding: { kind: 'signalLccRgOutputs', nodeKey: 'N3', greenOutput: 1, redOutput: 3 },
+      binding: { kind: 'signalLccRgOutputs', nodeKey: 'N3' },
     };
     channelsStore.hydrateBaseline([sig]);
     facilitiesStore.hydrateBaseline([{

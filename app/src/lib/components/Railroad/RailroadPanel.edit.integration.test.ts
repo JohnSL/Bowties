@@ -3,7 +3,12 @@
  * through the Facilities card: real stores and orchestrators, IPC mocked only.
  * The layout starts as loaded from disk (seeded baseline), not built through the editor.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { layoutStore } from '$lib/stores/layout.svelte';
+import { mismatchesStore } from '$lib/stores/mismatches.svelte';
+import { MismatchRefreshOrchestrator } from '$lib/orchestration/mismatchRefreshOrchestrator.svelte';
+import { syncLayoutDraftsToBackend } from '$lib/orchestration/facilityOrchestrator';
+import { getLayoutMismatches } from '$lib/api/reread';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { channelsStore } from '$lib/stores/channels.svelte';
 import { facilitiesStore } from '$lib/stores/facilities.svelte';
@@ -16,6 +21,7 @@ import SaveControls from '../ElementCardDeck/SaveControls.svelte';
 import {
   addBlock,
   chooseWiringNode,
+  layoutCheckWithBoardPins,
   mockIpc,
   openEditor,
   releaseOutsideIpc,
@@ -36,6 +42,9 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke }));
 
 describe('Edit a saved Automatic Block Signals facility (E2a-T1)', () => {
   let editValue = 3;
+  /** The pins the fake board shows for the saved signal; the layout check reports them. */
+  let board = { red: 3, green: 1 };
+  let refresh: MismatchRefreshOrchestrator;
 
   beforeEach(async () => {
     channelsStore.reset();
@@ -45,10 +54,29 @@ describe('Edit a saved Automatic Block Signals facility (E2a-T1)', () => {
     cancelBlockSignalsEditor();
     invoke.mockReset();
     editValue = 3;
+    board = { red: 3, green: 1 };
     seedSavedBlockSignals();
-    mockIpc(invoke, signalIpc(() => [], () => editValue));
+    mockIpc(invoke, {
+      ...signalIpc(() => [], () => editValue),
+      get_layout_mismatches: () => layoutCheckWithBoardPins(board),
+    });
     await renderRailroadPanel();
     render(SaveControls, { props: { toolbar: true } });
+    // the layout is open and the check's single refresh owner follows the drafts
+    layoutStore.setActiveContext({ layoutId: 'L', rootPath: '', mode: 'legacy_file', pendingChangeCount: 0 });
+    refresh = new MismatchRefreshOrchestrator({
+      push: syncLayoutDraftsToBackend,
+      getLayoutMismatches,
+      getManagedFields: async () => ({ owners: [] }),
+      listenLayoutStateChanged: async () => () => {},
+    });
+    await refresh.start();
+  });
+
+  afterEach(() => {
+    refresh.stop();
+    mismatchesStore.reset();
+    layoutStore.reset();
   });
 
   const signalRow = () => within(screen.getByRole('table')).getByText('Cedar Hill East').closest('tr')!;
@@ -56,7 +84,7 @@ describe('Edit a saved Automatic Block Signals facility (E2a-T1)', () => {
 
   it('reopens on the saved choices, stages new pins on the same channel, and Discard restores them', { timeout: 20000 }, async () => {
     expect(effectiveNodeStore.isDirty).toBe(false);
-    expect(signalRow()).toHaveTextContent('#3 / #1');
+    await waitFor(() => expect(signalRow()).toHaveTextContent('#3 / #1'));
 
     await fireEvent.click(within(screen.getByTestId('facility-card')).getByRole('button', { name: 'Edit facility' }));
     const editor = await screen.findByRole('dialog', { name: /edit automatic block signals/i });
@@ -75,6 +103,7 @@ describe('Edit a saved Automatic Block Signals facility (E2a-T1)', () => {
 
     // change red then green
     editValue = 5;
+    board = { red: 2, green: 4 };
     await fireEvent.click(within(grid).getByRole('button', { name: '#2 H2-R: Free' }));
     await fireEvent.click(within(editor).getByRole('button', { name: /Green lamp/ }));
     await fireEvent.click(within(grid).getByRole('button', { name: '#4 H2-G: Free' }));
@@ -87,14 +116,16 @@ describe('Edit a saved Automatic Block Signals facility (E2a-T1)', () => {
     const composes = invoke.mock.calls.filter(([command]) => command === 'compose_block_signals');
     expect((composes[composes.length - 1][1] as { request: ComposeBlockSignalsRequest }).request.facilityId).toBe(SAVED_FACILITY_ID);
     expect(channelsStore.channels.filter((c) => c.name === 'Cedar Hill East').map((c) => c.id)).toEqual([SAVED_SIGNAL_CHANNEL_ID]);
-    expect(signalRow()).toHaveTextContent('#2 / #4');
+    // the row shows the board's pins from the layout check, which refreshes after the staged change
+    await waitFor(() => expect(signalRow()).toHaveTextContent('#2 / #4'));
     expect(signalRow()).toHaveTextContent(`${SAVED_FACILITY_NAME} / signals`);
 
-    // the change shows up as unsaved work
+    // the change is unsaved board configuration only: the channel keeps no pins, so it stages no channel edit
     const toolbar = screen.getByRole('group', { name: 'Configuration save controls' });
-    expect(effectiveNodeStore.dirtyBreakdown).toMatchObject({ channels: 1, config: 1, configNodes: 1 });
+    expect(effectiveNodeStore.dirtyBreakdown).toMatchObject({ channels: 0, config: 1, configNodes: 1 });
 
     // Discard restores the saved pins
+    board = { red: 3, green: 1 };
     await fireEvent.click(within(toolbar).getByRole('button', { name: 'Discard pending changes' }));
     await fireEvent.click(await screen.findByRole('button', { name: 'Revert' }));
     await waitFor(() => expect(signalRow()).toHaveTextContent('#3 / #1'));
@@ -340,9 +371,9 @@ describe('Add a second block to a saved facility (E3-T1)', () => {
     expect(record.signals[0]).toMatchObject({ name: 'Cedar Hill East', channelId: SAVED_SIGNAL_CHANNEL_ID });
     expect(record.signals[0].resources).toEqual({ nodeKey: SIGNAL_NODE, mast: 1, trackCircuits: [1] });
     expect(record.signals[1].resources).toEqual({ nodeKey: SIGNAL_NODE, mast: 2, trackCircuits: [] });
-    expect(channelsStore.channels.find((c) => c.id === SAVED_SIGNAL_CHANNEL_ID)?.binding).toMatchObject({
-      greenOutput: 1,
-      redOutput: 3,
+    expect(channelsStore.channels.find((c) => c.id === SAVED_SIGNAL_CHANNEL_ID)?.binding).toEqual({
+      kind: 'signalLccRgOutputs',
+      nodeKey: SIGNAL_NODE,
     });
     expect(facilitiesStore.logicPlacement[0].groups.map((g) => [g.signalId, g.first, g.length])).toEqual([
       [FIRST_SIGNAL_ID, 1, 2],
@@ -366,6 +397,6 @@ describe('Add a second block to a saved facility (E3-T1)', () => {
     expect(await within(editor).findByText('1 of 2 signals wired')).toBeInTheDocument();
     expect(within(editor).getByRole('button', { name: /Configure Mill curve East; .*; 1 to resolve$/ })).toBeInTheDocument();
     await fireEvent.click(within(editor).getByRole('button', { name: /Next unwired signal/ }));
-    expect(within(editor).getByRole('list', { name: 'Choices needing attention' })).toHaveTextContent(/choose a signal lcc/i);
+    expect(within(editor).getByRole('region', { name: 'Lamps' }).querySelector('[role="alert"]')).toHaveTextContent(/choose a signal lcc/i);
   });
 });

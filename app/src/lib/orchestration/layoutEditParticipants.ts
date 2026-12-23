@@ -1,15 +1,17 @@
 import type { DirtyBreakdown } from '$lib/layout/effectiveNodeStore.svelte';
 import { discardAllConfigDrafts } from '$lib/orchestration/configDraftOrchestrator';
 import { bowtieMetadataStore } from '$lib/stores/bowtieMetadata.svelte';
+import { capturedChangesStore } from '$lib/stores/capturedChanges.svelte';
 import { connectorSelectionsStore } from '$lib/stores/connectorSelections.svelte';
 import { channelsStore } from '$lib/stores/channels.svelte';
 import { facilitiesStore } from '$lib/stores/facilities.svelte';
+import { nodeRereadStore } from '$lib/stores/nodeReread.svelte';
 import { layoutStore } from '$lib/stores/layout.svelte';
 
 /** An edit layer with a baseline-relative discard operation. */
 export interface LayoutEditParticipant {
   readonly dirtyBucket: keyof DirtyBreakdown;
-  discard(): void;
+  discard(): void | Promise<void>;
 }
 
 /** Distinct from layout-scope lifecycle reset participants. */
@@ -17,6 +19,11 @@ export const layoutEditParticipants = {
   config: { dirtyBucket: 'config', discard: () => discardAllConfigDrafts() },
   metadata: { dirtyBucket: 'metadata', discard: () => bowtieMetadataStore.clearAll() },
   connectors: { dirtyBucket: 'connectorSelections', discard: () => connectorSelectionsStore.discard() },
+  capturedChanges: { dirtyBucket: 'capturedChanges', discard: async () => {
+      await capturedChangesStore.discard();
+      nodeRereadStore.clearChangedResults();
+    },
+  },
   channels: { dirtyBucket: 'channels', discard: () => channelsStore.discard() },
   facilities: { dirtyBucket: 'facilities', discard: () => facilitiesStore.discard() },
   layout: { dirtyBucket: 'layoutStruct', discard: () => layoutStore.revertToSaved() },

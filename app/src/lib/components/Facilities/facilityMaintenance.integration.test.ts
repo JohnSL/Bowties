@@ -22,6 +22,24 @@ vi.mock('$lib/api/channels', () => ({ listChannels: async () => [] }));
 vi.mock('$lib/api/layout', () => ({
   syncLayoutDrafts: vi.fn(async () => undefined),
   clearLayoutDrafts: vi.fn(async () => undefined),
+  discardCapturedChanges: vi.fn(async () => undefined),
+}));
+vi.mock('$lib/api/facilitySeed', () => ({
+  getFacilityEditSeed: vi.fn(async () => ({
+    kind: 'blockSignals',
+    line: {
+      facilityId: 'abs-1', facilityName: 'Cedar Hill', direction: 'eastward', movements: 'oneDirection',
+      blocks: [
+        { blockId: 'b1', name: 'Cedar', joinedToPrevious: false, turnouts: [] },
+        { blockId: 'b2', name: 'Mill', joinedToPrevious: false, turnouts: [] },
+        { blockId: 'b3', name: 'Quarry', joinedToPrevious: false, turnouts: [] },
+      ],
+      entranceEnd: { kind: 'noPlant' }, exitEnd: { kind: 'nothingBeyond' },
+      settings: { aspects: 3, turnoutNotLined: 'stop', approachLighting: 'alwaysLit' },
+      signalOverrides: [], signalNames: { s1: 'Cedar East' }, release: [],
+    },
+    wiring: [{ signalId: 's1', nodeKey: '050101018800', redOutput: 1, greenOutput: 2 }],
+  })),
 }));
 vi.mock('$lib/api/signaling', () => ({
   composeBlockSignals: vi.fn(),
@@ -97,7 +115,7 @@ beforeEach(async () => {
     {
       id: 'ch-sig-1', name: 'Cedar East', role: 'signal-indication', style: 'two-driver-rg-signal',
       ownership: 'user-owned',
-      binding: { kind: 'signalLccRgOutputs', nodeKey: HOST, redOutput: 1, greenOutput: 2 },
+      binding: { kind: 'signalLccRgOutputs', nodeKey: HOST },
     },
     {
       id: 'ch-bod-1', name: 'BOD Cedar', role: 'block-occupancy', style: 'bod-block-detector-input',

@@ -4,7 +4,7 @@ import { configChangesStore } from '$lib/stores/configChanges.svelte';
 import { nodeTreeStore } from '$lib/stores/nodeTree.svelte';
 import { pendingChangesStore } from '$lib/stores/pendingChanges.svelte';
 import { normalizeNodeId } from '$lib/utils/nodeId';
-import { editKeyForLeaf } from '$lib/utils/editKey';
+import { editKeyForLeaf, parseLeafValue } from '$lib/utils/editKey';
 import { generateDefaultChannelName } from '$lib/utils/channelDefaults';
 import { resolveNodeName } from '$lib/layout';
 import type { ChannelRole, InformationChannel } from '$lib/api/channels';
@@ -27,7 +27,6 @@ import {
 } from '$lib/types/nodeTree';
 import { evaluateConnectorConstraintsForPath } from '$lib/utils/connectorConstraints';
 import { decideConnectorLeafValue } from '$lib/utils/connectorLeafDecision';
-import { canonicalEventIdHex, parseEventIdHex } from '$lib/utils/serialize';
 
 interface CompatibilityState {
   stagedRepairs: StagedRepair[];
@@ -76,7 +75,7 @@ export async function applyConnectorSelectionChange(detail: {
     // the re-shaped relevance + event-role annotations.
     await nodeTreeStore.refreshTree(detail.nodeId);
 
-    await recomputeConnectorCompatibility(detail.nodeId);
+    await repairConnectorCompatibility(detail.nodeId);
 
     // Spec 015 / S3+S5: auto-create channels when a board with channelInputs
     // metadata is selected. Remove channels for the slot if the board changed.
@@ -86,7 +85,18 @@ export async function applyConnectorSelectionChange(detail: {
   });
 }
 
-export async function recomputeConnectorCompatibility(nodeId: string): Promise<void> {
+/**
+ * Repair owner: runs ONLY from `applyConnectorSelectionChange` (the
+ * daughterboard selection change). It stages the first compatible allowed
+ * value for every connector-governed leaf whose current value is forbidden.
+ *
+ * Do not call this from tree reloads, config reads, or field edits: a managed
+ * field the node changed to a forbidden value must stay a mismatch until the
+ * user chooses Restore (spec 022 FR-019 / FR-023); a silent repair draft would
+ * carry the expected value and hide it. Those paths use
+ * `refreshConnectorCompatibilityWarnings`.
+ */
+async function repairConnectorCompatibility(nodeId: string): Promise<void> {
   const tree = nodeTreeStore.getTree(nodeId) ?? null;
   const profile = connectorSelectionsStore.getProfile(nodeId) ?? tree?.connectorProfile ?? null;
   const document = connectorSelectionsStore.getDocument(nodeId);
@@ -113,6 +123,31 @@ export async function recomputeConnectorCompatibility(nodeId: string): Promise<v
 
   pendingChangesStore.applyConnectorCompatibilityConfigChanges(nodeId, compatibilityState.stagedRepairs);
   applyCompatibilityDrafts(nodeId, compatibilityState.stagedRepairs);
+}
+
+/**
+ * Refresh-only entry point for every non-selection trigger (tree reload after
+ * a re-read, config read, field edit/revert). Recomputes the compatibility
+ * warnings and nothing else: it never clears or stages drafts, so forbidden
+ * node values surface as mismatches rather than being silently repaired.
+ */
+export async function refreshConnectorCompatibilityWarnings(nodeId: string): Promise<void> {
+  const tree = nodeTreeStore.getTree(nodeId) ?? null;
+  const profile = connectorSelectionsStore.getProfile(nodeId) ?? tree?.connectorProfile ?? null;
+  const document = connectorSelectionsStore.getDocument(nodeId);
+
+  if (!tree || !profile || !document) {
+    connectorSelectionsStore.setCompatibilityWarnings(nodeId, []);
+    return;
+  }
+
+  const { warnings } = computeConnectorCompatibilityState(
+    tree,
+    profile,
+    document,
+    (leaf: LeafConfigNode) => pendingChangesStore.resolveEffectiveCurrentValue(nodeId, leaf),
+  );
+  connectorSelectionsStore.setCompatibilityWarnings(nodeId, warnings);
 }
 
 /**
@@ -260,7 +295,7 @@ function applyCompatibilityDrafts(
       continue;
     }
 
-    const nextValue = parseSerializedValueForLeaf(repair.plannedValue, leaf);
+    const nextValue = parseLeafValue(repair.plannedValue, leaf);
     if (!nextValue) {
       continue;
     }
@@ -328,49 +363,6 @@ function isPathPrefix(prefix: string[], fullPath: string[]): boolean {
   return prefix.every((step, index) => fullPath[index] === step);
 }
 
-function toTreeConfigValue(rawValue: unknown, leaf: LeafConfigNode): TreeConfigValue | null {
-  if (rawValue == null) {
-    return null;
-  }
-
-  if (leaf.elementType === 'int') {
-    if (typeof rawValue === 'number') {
-      return { type: 'int', value: Math.trunc(rawValue) };
-    }
-    if (typeof rawValue === 'string' && /^-?\d+$/.test(rawValue.trim())) {
-      return { type: 'int', value: Number.parseInt(rawValue, 10) };
-    }
-  }
-
-  if (leaf.elementType === 'float') {
-    if (typeof rawValue === 'number') {
-      return { type: 'float', value: rawValue };
-    }
-    if (typeof rawValue === 'string' && /^-?\d+(?:\.\d+)?$/.test(rawValue.trim())) {
-      return { type: 'float', value: Number.parseFloat(rawValue) };
-    }
-  }
-
-  if (leaf.elementType === 'string') {
-    return { type: 'string', value: String(rawValue) };
-  }
-
-  if (leaf.elementType === 'eventId') {
-    if (Array.isArray(rawValue) && rawValue.length === 8 && rawValue.every((byte) => typeof byte === 'number')) {
-      const bytes = rawValue.map((byte) => Number(byte));
-      return { type: 'eventId', bytes, hex: canonicalEventIdHex(bytes) };
-    }
-    if (typeof rawValue === 'string') {
-      const bytes = parseEventIdHex(rawValue);
-      if (bytes) {
-        return { type: 'eventId', bytes, hex: canonicalEventIdHex(bytes) };
-      }
-    }
-  }
-
-  return null;
-}
-
 function serializeTreeConfigValue(value: TreeConfigValue): string {
   switch (value.type) {
     case 'int':
@@ -382,13 +374,6 @@ function serializeTreeConfigValue(value: TreeConfigValue): string {
     case 'eventId':
       return value.hex;
   }
-}
-
-function parseSerializedValueForLeaf(
-  serializedValue: string,
-  leaf: LeafConfigNode,
-): TreeConfigValue | null {
-  return toTreeConfigValue(serializedValue, leaf);
 }
 
 function toOffsetHex(address: number): string {

@@ -218,6 +218,7 @@ fn chain(
                 rules,
                 observation: Observation::Unavailable,
                 display: None,
+                lamps: Vec::new(),
             }
         })
         .collect()

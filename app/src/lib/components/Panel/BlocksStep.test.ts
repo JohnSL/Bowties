@@ -9,6 +9,7 @@ vi.mock('$lib/api/panels', () => ({ panelWiringFacts: panelWiringFactsMock }));
 vi.mock('$lib/orchestration/facilityOrchestrator', () => ({
   createPanelFacility: vi.fn(),
   syncDraftsForComposition: vi.fn(async () => undefined),
+  runFacilityCheck: vi.fn(async () => ({ issues: [], edits: [] })),
 }));
 
 const { default: PanelEditor } = await import('./PanelEditor.svelte');

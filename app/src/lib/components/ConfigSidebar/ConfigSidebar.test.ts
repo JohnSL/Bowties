@@ -13,6 +13,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/svelte';
+import { get } from 'svelte/store';
 import { nodeInfoStore } from '$lib/stores/nodeInfo';
 import { toCanonicalNodeKey } from '$lib/utils/nodeKey';
 import { configSidebarStore } from '$lib/stores/configSidebar';
@@ -21,6 +22,8 @@ import { nodeTreeStore } from '$lib/stores/nodeTree.svelte';
 import { configChangesStore } from '$lib/stores/configChanges.svelte';
 import { editKeyForLeaf } from '$lib/utils/editKey';
 import { clearConfigReadStatus, markNodeConfigRead } from '$lib/stores/configReadStatus';
+import { nodeRereadStore } from '$lib/stores/nodeReread.svelte';
+import { mismatchesStore } from '$lib/stores/mismatches.svelte';
 import ConfigSidebar from './ConfigSidebar.svelte';
 
 /**
@@ -83,6 +86,29 @@ describe('ConfigSidebar.svelte', () => {
   it('shows empty-state message when no nodes are discovered (FR-002 edge case)', () => {
     render(ConfigSidebar);
     expect(screen.getByText(/no nodes discovered/i)).toBeInTheDocument();
+  });
+
+  it('shows the re-read progress on the matching node row (spec 022 S2)', async () => {
+    setNodeInfo([['02.01.57.00.00.01', MOCK_NODE as any]]);
+    nodeRereadStore.resetForNewLayout();
+    nodeRereadStore.start('02.01.57.00.00.01', 'r1');
+    nodeRereadStore.progress('02.01.57.00.00.01', 'r1', 55);
+    render(ConfigSidebar);
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '55');
+    nodeRereadStore.resetForNewLayout();
+  });
+
+  it('marks the node row that has mismatches (spec 022 S6)', () => {
+    setNodeInfo([['02.01.57.00.00.01', MOCK_NODE as any]]);
+    mismatchesStore.replace({ unchecked: [], pinClashes: [], mismatches: [{
+      nodeKey: '020157000001', path: 'seg:0/elem:3', space: 253, offset: '0x00000010', elementPath: ['seg:0', 'elem:3'],
+      kind: 'valueBreaksRule', effectiveValue: '9', rule: { kind: 'fixed', value: '5' },
+      owner: { kind: 'channel', channelId: 'ch-1', name: 'Yard Lamp', style: 'output' },
+      restoreValue: '5', resolutions: ['restore'], explanations: [],
+    }] }, 1);
+    render(ConfigSidebar);
+    expect(screen.getByTitle("Doesn't match the board (1)")).toBeInTheDocument();
+    mismatchesStore.reset();
   });
 
   it('renders a node name for each discovered node', async () => {
@@ -276,16 +302,59 @@ describe('ConfigSidebar.svelte', () => {
     expect(state.selectedSegment?.segmentId).toBe('seg:0');
   });
 
-  it('collapses a node when clicked a second time (FR-002)', () => {
+  it('row click on an expanded node keeps it expanded and selected (FR-030)', async () => {
     setNodeInfo([['02.01.57.00.00.01', MOCK_NODE as any]]);
+    nodeTreeStore.setTree('02.01.57.00.00.01', { nodeId: '02.01.57.00.00.01', identity: null, segments: [] } as any);
     render(ConfigSidebar);
 
-    configSidebarStore.toggleNodeExpanded('02.01.57.00.00.01');
-    configSidebarStore.toggleNodeExpanded('02.01.57.00.00.01');
+    await fireEvent.click(screen.getByText('Test Node'), { detail: 1 });
+    await fireEvent.click(screen.getByText('Test Node'), { detail: 1 });
 
-    let state: any;
-    configSidebarStore.subscribe(s => (state = s))();
-    expect(state.expandedNodeIds).not.toContain('02.01.57.00.00.01');
+    const state = get(configSidebarStore);
+    expect(state.expandedNodeIds).toEqual(['020157000001']);
+    expect(state.selectedNodeId).toBe('020157000001');
+  });
+
+  it('chevron collapses an expanded node without changing selection (FR-030)', async () => {
+    setNodeInfo([['02.01.57.00.00.01', MOCK_NODE as any]]);
+    nodeTreeStore.setTree('02.01.57.00.00.01', { nodeId: '02.01.57.00.00.01', identity: null, segments: [] } as any);
+    render(ConfigSidebar);
+    await fireEvent.click(screen.getByText('Test Node'), { detail: 1 });
+
+    await fireEvent.click(screen.getByRole('button', { name: /collapse/i }));
+
+    const state = get(configSidebarStore);
+    expect(state.expandedNodeIds).toEqual([]);
+    expect(state.selectedNodeId).toBe('020157000001');
+  });
+
+  it('ArrowLeft collapses and ArrowRight expands the focused node row', async () => {
+    setNodeInfo([['02.01.57.00.00.01', MOCK_NODE as any]]);
+    nodeTreeStore.setTree('02.01.57.00.00.01', { nodeId: '02.01.57.00.00.01', identity: null, segments: [] } as any);
+    render(ConfigSidebar);
+    const row = screen.getByRole('treeitem');
+
+    await fireEvent.keyDown(row, { key: 'ArrowRight' });
+    expect(get(configSidebarStore).expandedNodeIds).toEqual(['020157000001']);
+    await fireEvent.keyDown(row, { key: 'ArrowLeft' });
+    expect(get(configSidebarStore).expandedNodeIds).toEqual([]);
+  });
+
+  it('double-click on an expanded row nets to collapsed, on a collapsed row to expanded', async () => {
+    setNodeInfo([['02.01.57.00.00.01', MOCK_NODE as any]]);
+    nodeTreeStore.setTree('02.01.57.00.00.01', { nodeId: '02.01.57.00.00.01', identity: null, segments: [] } as any);
+    render(ConfigSidebar);
+    const row = () => screen.getByRole('treeitem');
+    const dbl = async () => {
+      await fireEvent.click(row(), { detail: 1 });
+      await fireEvent.click(row(), { detail: 2 });
+      await fireEvent.dblClick(row());
+    };
+
+    await dbl();
+    expect(get(configSidebarStore).expandedNodeIds).toEqual(['020157000001']);
+    await dbl();
+    expect(get(configSidebarStore).expandedNodeIds).toEqual([]);
   });
 
   it('shows segments on remount without requiring the user to re-expand the node (route change)', async () => {
@@ -550,16 +619,11 @@ describe('ConfigSidebar.svelte', () => {
       segments: [],
     } as any);
     connectorSelectionsStore.hydrateFromLayout({
-      connectorSelections: {
-        '020157000001': {
-          carrierKey: 'rr-cirkits::tower-lcc',
-          slotSelections: {
-            'connector-a': {
-              selectedDaughterboardId: 'BOD4-CP',
-              status: 'selected',
-            },
-          },
-        },
+      schemaVersion: '1.0',
+      bowties: {},
+      roleClassifications: {},
+      nodeModeSelections: {
+        '020157000001': { 'connector-a': 'BOD4-CP' },
       },
     });
     configSidebarStore.toggleNodeExpanded(nodeId);

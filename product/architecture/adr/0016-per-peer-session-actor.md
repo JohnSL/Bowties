@@ -295,13 +295,15 @@ slice:
 
 1. **Single owner per peer.** For every discovered NodeID at most one
    `PeerSession` task exists at a time. Audit hint: grep for
-   `PeerSessionRegistry::spawn` — sole call site is the spawn-watcher
-   task in `peer_session_registry.rs`.
+   `PeerSession::spawn_with_tasks` — the only production call sites are
+   in `peer_session_registry.rs` (spawn-watcher and alias re-spawn
+   paths).
 2. **Sole spawner.** `PeerSession` construction happens exclusively
-   inside `PeerSessionRegistry::spawn`. Audit hint: grep for
-   `PeerSession::new` and `PeerSession::spawn` across the workspace —
-   zero call sites outside `peer_session_registry.rs` and its test
-   modules (`new_for_test` on `PeerSession` is `#[cfg(test)]` only).
+   inside `PeerSessionRegistry` (via `PeerSession::spawn_with_tasks`).
+   Audit hint: grep for `PeerSession::spawn_with_tasks` and
+   `PeerSession::spawn` across the workspace — zero production call
+   sites outside `peer_session_registry.rs`; the `lcc-rs/tests/`
+   harnesses and `#[cfg(test)]` helpers are exempt.
 3. **NodeID-carrying qualification.** Session spawn is triggered
    exclusively by MTI `0x0170` (VNI), `0x0100` (InitComplete), and
    `0x0701` (AMD). Audit hint: read the spawn-watcher's match arms;
@@ -318,10 +320,11 @@ slice:
    exchange completes. Audit hint: the actor's `run()` loop never
    assigns `self.active = Some(...)` when it is already `Some`.
 6. **Single outbound sender per peer.** Every outbound frame from
-   `PeerSession` is sent via `self.outbound` (the transport mpsc).
-   Audit hint: grep inside `peer_session.rs` for `TransportHandle::send`
-   / `send_direct` — zero direct calls; every outbound path goes
-   through `self.outbound`.
+   `PeerSession` is sent via its `self.transport` handle's queued
+   `send`, never `send_direct`. Audit hint: grep inside
+   `peer_session.rs` for `send_direct` — must be zero. (2026-12-13
+   audit: two `send_direct` calls remain; retirement is tracked by
+   idea #22.)
 7. **`TerminateDueToError` exactly once (live wire).** On our-fault
    exchange termination on a live wire, the session emits
    `TerminateDueToError` addressed to the peer exactly once before
@@ -699,3 +702,32 @@ it.
 
 These run in real time: the mock transport rules out paused tokio time.
 An exhaustion test takes about 6 s.
+
+## 2026-12-13 extension: single-flight configuration reads with cancel by read id (Spec 022 S2)
+
+Configuration reads (the first-read acquisition and Re-read Configuration)
+run one at a time across the app. `app/src-tauri/src/config_read_guard.rs`
+owns one slot on `AppState.config_read_guard`:
+
+- `try_acquire(read_id, …)` returns an RAII token or `Busy`. The token
+  carries its own cancel flag and frees the slot when dropped, so an early
+  return cannot leave the slot taken.
+- `cancel_config_reading(readId)` cancels only the read with that id. A cancel
+  for an id that does not hold the slot yet is remembered once (last id only),
+  so a cancel sent just before its read starts is not lost.
+- The frontend orchestrators create the read id (`configAcquisitionOrchestrator`
+  per node read, `nodeRereadOrchestrator` per re-read).
+
+This replaced the shared `config_read_cancel` flag, which every read reset at
+start: a cancel aimed at one read could be cleared by, or land on, another.
+Per-peer serialisation (invariant 5) is unchanged; the guard adds an app-wide
+rule above it, required because the re-read contract returns `busy` while any
+configuration read runs.
+
+JMRI reference: JMRI's "Refresh All" (`OpenLCB_Java` `CdiPanel.java` ~L247)
+calls `ConfigRepresentation.reloadAll()` for that one node's panel, with no
+app-wide single-flight rule and no cancel. This guard is a Bowties workflow
+rule, not on-wire behaviour: it emits nothing on the wire.
+
+Invariant: every configuration read acquires `ConfigReadGuard` for its whole
+duration and checks only its own token for cancellation.
