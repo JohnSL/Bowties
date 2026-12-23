@@ -177,6 +177,8 @@ Select a board's row in the **Config** sidebar without selecting a segment. The 
    - **No changes**: the layout already matched the board.
    - **Changes**: the board's new values appear as unsaved edits. **Save** keeps them and **Discard** puts back the values you had before. Either way, the list of changes then goes away. Any mismatch that still holds stays on the overview.
 
+> **Known limitation:** re-reading a board after a firmware update is not supported yet. A re-read assumes the board's configuration layout has not changed since it was captured, so after a firmware update that moves settings, the list of changes and mismatches may be wrong.
+
 ### Resolve a mismatch
 
 A mismatch shows in four places: on the overview, as a ⚠ marker on the board's sidebar row, as **Doesn't match the board** on the channel or facility card in **Railroad**, and on the field itself in Config. You can resolve it in one of three ways:

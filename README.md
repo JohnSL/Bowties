@@ -45,6 +45,7 @@ The main tabs are **Config**, **Railroad**, and **Bowties**. Config is the start
 - **Guides** Panel and Automatic Block Signals setup in the Railroad tab (preview)
 - **Shows** event producer/consumer relationships as connection cards in the Bowties tab
 - **Captures** the current layout so you can reopen it offline, browse saved node data, and plan changes away from the bus
+- **Re-reads** a board's configuration after you change it with another tool, and flags any setting a channel or facility relies on that no longer matches
 - **Syncs** pending changes (edits saved in the layout that a board has not yet confirmed) back to the bus with conflict review when you reconnect
 - **Links** events between nodes: pick a producer and consumer, review the staged changes, and use Save to persist them and write them while connected
 
