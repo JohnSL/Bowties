@@ -2,7 +2,7 @@
 
 Branch: 022-node-config-reread
 Generated: 2026-12-13
-Status: 11/15 slices complete
+Status: 12/15 slices complete
 
 Slice IDs match the Architecture Assessment in [plan.md](plan.md). The roadmap lists them in build order: S3 comes before S2, so the captured layer contract and the meaning of `capturedAt` are settled before the read stage is split.
 
@@ -117,7 +117,7 @@ Spec 022 has no mockups, so every UI slice and every worker brief carries this v
 | S8b | Editors survive a pin clash | AFK | S8 | done |
 | S8c | The editor shows the card's warnings | HITL | S8b | done |
 | S8d | One pin map presentation | HITL | S8c | done |
-| S8e | Signal lamps follow the board | HITL | S8d | sketched |
+| S8e | Signal lamps follow the board | HITL | S8d | done |
 | S9 | CDI change | AFK | S4, S6 | sketched |
 | S10 | Catalog reads event usage from the effective trees | REFACTOR | None | sketched |
 | S11 | Bowtie effects and orphan names | AFK | S4, S10 | sketched |
@@ -747,7 +747,7 @@ Spec 022 has no mockups, so every UI slice and every worker brief carries this v
 **Intent**: An ABS signal's lamp pins follow the board, as Panel lamps do: the editor shows the board's current pin as selected (in conflict when it clashes) and says which pin was saved before, so the user can see what happened and choose.
 **Boundary**: Core (signal lamp ownership, facility check) → Backend → Layout facade → ABS editor
 **Blocked by**: S8d
-**Status**: sketched
+**Status**: done
 
 **Origin**: S8c running-app check, 2026-12-20. The user: "For the ABS editor, yes, I think it should show the "current" pin selected on the board. That makes it obvious why there is a conflict. We can still have a message that provides the information about what pin used to be selected." Reverses part of D4 (S8) and ADR-0013; needs a dated ADR note or a superseding ADR.
 
@@ -758,11 +758,57 @@ Spec 022 has no mockups, so every UI slice and every worker brief carries this v
 
 **From the S8d running-app check (2026-12-20)**: a foreign mast claimant's lamp colour is found by matching the pin against the signal's saved lamp pins (`SignalLccRgOutputs`), so a pin moved on the board gets no colour: the Panel reads "B3 East (Test)" instead of "B3 East · Red (Test)". Once lamps follow the board, the colour should come from the board's pin.
 
-**Acceptance criteria** (draft; refine at tasking):
-- [ ] The ABS editor shows each lamp's board pin as selected, and a message names the previously saved pin when they differ.
-- [ ] A lamp whose board pin clashes, or whose rules disagree, shows the conflict state and a ⚠ marker; Done is disabled until it is resolved.
-- [ ] A lamp moved outside Bowties with no conflict is accepted: no facility mismatch, and Done keeps the board's pin.
-- [ ] The S8 facility check and its tests follow the new ownership rule.
+**Acceptance criteria**:
+- [x] One core reader gives each ABS signal lamp's board pins per aspect, from the mast's rules, using the same recipe table that writes them: one pin = settled, several = mixed, none = unset. The signal's channel stores only the node (no red/green pins); old layout files still load.
+- [x] The ABS editor selects each lamp's board pin. When it differs from the pin as of the last Save, a message in the lamp pane names the saved pin.
+- [x] A mixed lamp highlights every board pin it uses and shows a ⚠ marker beside the lamp; selecting it shows the detail ("On the board, Red is #8 H2-L in Stop and #10 H3-Y in Approach and Clear"). Picking a pin sets it for every rule.
+- [x] A lamp whose pin is also claimed by another facility's part or by something outside Bowties is in conflict (both editors agree, D3).
+- [x] A mixed or conflicting lamp is a blocking issue from the core editor check, so Done is disabled through the existing "no issues" gate; the preview and the compose use the same own-mast rule.
+- [x] A lamp moved outside Bowties with no conflict is accepted: the ABS rules' lamp Lamp Selections are read from the board (`node_read`), never expectations, so there is no facility mismatch, and Done keeps the board's pin.
+- [x] Other editors name a foreign mast claimant's lamp from the board ("B3 East · Red (Test)"), and the Railroad channel row shows the board's pin.
+- [x] The S8 facility check and its tests follow the new ownership rule.
+
+**HITL decisions (approved 2026-12-21)**:
+- **D1 (A) The board owns the lamp pin.** Read from the mast's rules, as Panel reads its row's Lamp Selection (ADR-0013 2026-11-25 principle applied to signal lamps). `signalLccRgOutputs` keeps only `nodeKey`; `saved_block_signals_input` reads pins through the reader; the four lamp Lamp Selection leaves are `node_read`; "previously saved" is the same reader over the saved-layer tree (`saved_node().tree`). Rejected: (B) keep stored pins and adopt the board's (two copies; adoption stages from a read path, which the mismatch rule forbids; cannot hold a mixed lamp).
+- **D2 (A) Core decides mixed and conflict.** The reader returns a typed per-lamp record (`pins: [{pin, aspects}]`, conflict); `project_signal_binding` turns mixed and conflict into blocking issues with lamp and aspect structure; Done stays gated by `canFinish` (no issues). The preview passes the facility's own masts as the compose does. The frontend only draws (pinView, part pane) and words once (`utils/wiringIssueText.ts`). Rejected: (B) frontend derivation (a frontend copy of the lamp check, against ADR-0013 S8c); (C) split (two Done deciders).
+- **D3 (A) An outside claimant on an ABS lamp pin is a conflict**, as in Panel (ADR-0013 S8b: a contested pin is taken for every claimant). Replaces the S8d "released" exception. Rejected: (B) released in both editors.
+- ADR handling: dated ADR-0013 extension (signal lamp pins belong to the board; amends the 2026-11-08/2026-11-22 binding payload and S8 D4's ABS clause) and a dated ADR-0004 amendment (the ABS lamp Lamp Selections become node-read). No superseding ADR.
+
+**Mid-slice decisions (approved 2026-12-21)**:
+- **D4 (A) The channel row's board pins come from the layout check.** Core `LayoutCheck` carries each signal channel's board pins (the join in core); the reread DTO ships them; `mismatchesStore` holds them; the facade exposes `signalBoardPins(channelId)`; `ChannelsPanel` passes them to `ChannelRow`. One refresh owner (`mismatchRefreshOrchestrator`), so the row follows Done, Discard and rollback. `list_channels` returns plain saved channels again. Rejected: (B) a sibling IPC and store (two results that can disagree); board pins on the saved inventory (stale after Done; the only refresh resets the baseline).
+- **Running-app findings (user, 2026-12-21), approved fixes:**
+  - F1 A mixed lamp's board pins are not "selected": they get their own state ("on board", labelled with the aspects), so nothing looks selected until the user picks.
+  - F2 The mixed message says what to do: "Red is set to two different pins on the board: #8 H2-L for Stop and #10 H3-Y for Approach. Choose one pin for Red."
+  - F3 Shared `pinView`: a pin held by the other lamp with another claimant gets its own "other lamp · in conflict" state (light fill, conflict border), not the selected-conflict look. Applies to both editors.
+  - F4 Core facility check reports a mixed lamp as a typed reason, not a generic "can't check"; the editor drops the "can't compare" banner when the lamp pane explains it. A remaining unexplained "can't check" is worded around what the user can do.
+  - F6 (second check, 2026-12-21) Panel editor: a pin-clash warning whose part the edit's Done moves off that pin is dropped in the editor (row ⚠ and pane), through the same join with the live check's edits that words "Done puts back"; the card keeps it until Done.
+  - F7 (second check) Facility card: the core's can't-check carries the signal (part id) and lamp; the card words a mixed lamp as "B3 East's red lamp is set to two different pins on the board. Open Edit to choose one."; the card's diagram marks ⚠ on every signal with a warning (mixed lamp or mismatch).
+  - Third check (user, 2026-12-22), approved:
+    - F8 One attention mark: the circled "!" (as on the ABS Wiring tab) as one shared component that owns its spacing; it replaces ⚠ markers in diagrams, lamp rows, block rows, signal titles, card tiles and message lines.
+    - F9 Cards summarise: one line "! N need attention · Open Edit to review" plus the mark on each affected signal or lamp tile; the full wording lives in the editor panes and the board overview; the status chip reads "Wired · N to fix" when anything needs attention.
+    - F10 A mixed lamp's board pins: when that lamp is selected, light blue fill with dashed blue border, labelled "Red · Stop" / "Red · Approach"; when the other lamp is selected, the faint dashed look; a conflict keeps its orange border.
+    - F11 Editor-only filter extends F6: a mixed-lamp can't-check is dropped once the edit picks a pin for that lamp, so the diagram mark, title and lamp row clear; the card keeps it until Done.
+    - F12 Panel stepper uses the ABS rule: "Wiring · N blocked" with the attention mark when a block has blocking issues.
+    - F13 A pin the signal's own board rule still uses but the edit has moved away from reads "B3 East · Red, until Done", not as another user.
+  - Fourth check (user, 2026-12-23):
+    - F14 The Panel editor runs its Done check when it opens on a saved panel (facts load then, one shared in-flight load with Next: Wiring), so the Wiring step reads "N blocked" from the start.
+    - F15 The Panel card tile puts the mark after the block name, not on its own line.
+    - F16 The attention mark centres on the capitals instead of sitting low: an outer box in the surrounding font (`overflow: hidden`, so its bottom edge is the baseline) raised by `0.43em − size/2` (tuned by eye); the "!" glyph sits inside it. (A plain offset failed: the inline-block took the "!"'s baseline and its em was the mark's own small font.)
+  - F5 The lamp pane shows every message for the selected lamp's pins, including a conflict on any of a mixed lamp's board pins ("#8 H2-L is also used by B4 (Test Panel)").
+
+**Complexity**: L. **User stories**: 3 (facility mismatches), FR-016 to FR-021.
+
+**Expected surface**: core `signaling/{outputs,compiler,emit,mod,facts,slots}.rs`, `facility_check/mod.rs`, `layout/channels.rs`, `channel_events.rs` + tests (`tests/{facility_check,block_signals_compiler,block_signals_policy,block_signals_layout_roundtrip}.rs`, unit tests); backend `app/src-tauri/src/signaling/mod.rs`, `commands/{facility_seed,channel_events}.rs` + tests; frontend `api/{signaling,channels}.ts`, `stores/blockSignalsEditor.svelte.ts`, `orchestration/{blockSignalsEditorOrchestrator,facilityOrchestrator}.ts`, `utils/{pinView,wiringIssueText}.ts`, `BlockSignals/{WiringStep.svelte,wiringText.ts}`, `Railroad/ChannelRow.svelte`, `layout/` facade only if the saved-pin note needs it, test support and fixtures that carry `greenOutput`/`redOutput` bindings, and their tests; docs (ADR-0013 and ADR-0004 dated notes, aiwiki seams and owners, user docs).
+
+**Tasks**:
+- [x] T1 Integration test (Vitest, IPC mocked, beside `SignalLcc/pinMapPresentation.integration.test.ts`): on the S8 clash board (B3 East red moved to #8 on the board, saved #10; B4 Panel lamp on #8), the ABS editor selects #8 for Red in the conflict state with a "saved setting was #10 H3-Y" message, Done is disabled; the Panel names the other user "B3 East · Red (Test)"; with the clash removed, a board-moved pin shows no mismatch and Done keeps it; a lamp mixed across rules highlights both pins with ⚠ and disables Done.
+- [x] T2 Core lamp reader: per-aspect board pins for each signal lamp from the shared recipe table (settled, mixed, unset); `pin_claimant` lamp colour from the reader. (+ Rust tests)
+- [x] T3 Core ownership: `saved_block_signals_input` reads pins from the board; the lamp Lamp Selections are `node_read` (a board move is not a mismatch; Done keeps it); `signalLccRgOutputs` loses red/green (old files load). (+ Rust tests)
+- [x] T4 Core check and preview: blocking issues for a mixed lamp and a conflicting lamp (including an outside claimant, D3); preview uses the own-mast rule; the preview ships each lamp's board record and its saved-layer pin. (+ Rust tests)
+- [x] T5 Backend: preview and edit seed carry the lamp records and saved pins; binding types and channel events follow. (+ tests)
+- [x] T6 Frontend: API types; the seed selects the board pin (none for mixed); `pinView` holds every pin of a mixed lamp; WiringStep ⚠ marker, mixed detail and saved-pin message worded in `wiringIssueText.ts`; Done rebinds only the node; ChannelRow shows the board pin. (+ tests)
+- [x] T7 Docs: ADR-0013 and ADR-0004 dated notes, aiwiki seams and owners, user docs.
+- [x] T8 Validation: complete runner, `svelte-check --threshold error`, changed-file set, running-app check (ABS editor on the S8 clash board: #8 selected in conflict, saved-pin message, Done disabled; Panel "B3 East · Red (Test)"; seat, swap, clear and release still work).
 
 ### S9: CDI change [AFK]
 

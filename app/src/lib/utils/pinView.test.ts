@@ -32,6 +32,14 @@ describe('pinView for an ABS signal', () => {
     });
   });
 
+  it("shows the signal's other lamp in its own conflict state when another user, including one outside Bowties, holds its pin", () => {
+    expect(pinView(pin([ownMast, outside]), ctx(held({ kind: 'ownOther', who: 'Green' })))).toMatchObject({
+      state: 'mineConflict', who: 'Green',
+      subLabel: 'Also used by Outside Bowties · “Yard lamp”',
+      ariaLabel: '#8 H2-L: Green, in conflict: also used by Outside Bowties · “Yard lamp”',
+    });
+  });
+
   it('shows the selected lamp in conflict, naming the other users', () => {
     expect(pinView(pin([ownMast, otherLamp, outside]), ctx(held({ kind: 'selected', who: 'Red' })))).toMatchObject({
       state: 'conflict',
@@ -39,6 +47,28 @@ describe('pinView for an ABS signal', () => {
       subLabel: 'Also used by B4 (Test Panel) and Outside Bowties · “Yard lamp”',
       ariaLabel: '#8 H2-L: Red, in conflict: also used by B4 (Test Panel) and Outside Bowties · “Yard lamp”',
       disabled: false,
+    });
+  });
+
+  it("shows a mixed lamp's board pin as on the board with its aspects, not selected, and still clickable", () => {
+    expect(pinView(pin([]), ctx(held({ kind: 'onBoard', who: 'Red', aspects: ['Approach', 'Clear'] })))).toEqual({
+      state: 'onBoard', who: 'Red on board · Approach and Clear', ariaLabel: '#8 H2-L: Red on board in Approach and Clear', disabled: false,
+    });
+  });
+
+  it("shows the selected mixed lamp's board pins as the strong on-board state, who line 'Red · Stop', conflict kept", () => {
+    expect(pinView(pin([]), ctx(held({ kind: 'onBoard', who: 'Red', aspects: ['Stop'], selectedLamp: true })))).toEqual({
+      state: 'onBoardSelected', who: 'Red · Stop', ariaLabel: '#8 H2-L: Red on board in Stop', disabled: false,
+    });
+    expect(pinView(pin([ownMast, otherLamp]), ctx(held({ kind: 'onBoard', who: 'Red', aspects: ['Stop'], selectedLamp: true })))).toMatchObject({
+      state: 'onBoardSelected', who: 'Red · Stop', subLabel: 'Also used by B4 (Test Panel)',
+    });
+  });
+
+  it("keeps a mixed lamp's board pin as on the board when another user holds it, naming that user", () => {
+    expect(pinView(pin([ownMast, otherLamp]), ctx(held({ kind: 'onBoard', who: 'Red', aspects: ['Stop'] })))).toMatchObject({
+      state: 'onBoard', who: 'Red on board · Stop', subLabel: 'Also used by B4 (Test Panel)',
+      ariaLabel: '#8 H2-L: Red on board in Stop, in conflict: also used by B4 (Test Panel)',
     });
   });
 
@@ -52,7 +82,7 @@ describe('pinView for an ABS signal', () => {
     expect(pinView(pin([ownMast]), ctx())).toMatchObject({ state: 'free', who: 'Free' });
     const nameOwn = (claimant: PinClaimant) => (claimant === ownMast ? 'Own signal' : null);
     expect(pinView(pin([ownMast]), ctx({ nameOwn }))).toMatchObject({
-      state: 'free', who: 'Own signal', ariaLabel: '#8 H2-L: Own signal (this facility)', disabled: false,
+      state: 'free', who: 'Own signal · Green, until Done', ariaLabel: '#8 H2-L: Own signal · Green, until Done (this facility)', disabled: false,
     });
   });
 
@@ -65,10 +95,14 @@ describe('pinView for an ABS signal', () => {
     });
   });
 
-  it('names an own claim in a contested pin with the editor\'s words', () => {
+  it('names this facility\'s own claim the edit no longer holds as "until Done", after the other users, which alone decide the state', () => {
     const nameOwn = (claimant: PinClaimant) => (claimant === ownMast ? 'Own signal' : null);
     expect(pinView(pin([ownMast, otherLamp]), ctx({ nameOwn }))).toMatchObject({
-      state: 'facility', who: 'Own signal and B4 (Test Panel)',
+      state: 'facility', who: 'B4 (Test Panel) and Own signal · Green, until Done',
+      ariaLabel: '#8 H2-L: Used by B4 (Test Panel) and Own signal · Green, until Done', disabled: true,
+    });
+    expect(pinView(pin([ownMast, outside]), ctx({ nameOwn }))).toMatchObject({
+      state: 'outside', who: 'Outside Bowties · “Yard lamp” and Own signal · Green, until Done',
     });
   });
 
@@ -115,7 +149,7 @@ describe('pinView for a Panel block', () => {
 
 describe('legend', () => {
   it('has one table in one order', () => {
-    expect(PIN_LEGEND.map((entry) => entry.state)).toEqual(['selected', 'conflict', 'mine', 'sibling', 'facility', 'outside', 'free']);
+    expect(PIN_LEGEND.map((entry) => entry.state)).toEqual(['selected', 'conflict', 'mine', 'mineConflict', 'onBoardSelected', 'onBoard', 'sibling', 'facility', 'outside', 'free']);
   });
 
   it('words an ABS legend with the signal\'s other lamp', () => {
@@ -123,6 +157,9 @@ describe('legend', () => {
       { state: 'selected', text: 'Selected lamp' },
       { state: 'conflict', text: 'Selected · in conflict' },
       { state: 'mine', text: 'This signal\'s other lamp' },
+      { state: 'mineConflict', text: 'This signal\'s other lamp · in conflict' },
+      { state: 'onBoardSelected', text: 'On the board, selected lamp (choose one)' },
+      { state: 'onBoard', text: 'On the board (lamp not chosen yet)' },
       { state: 'sibling', text: 'Used by another signal in this facility' },
       { state: 'facility', text: 'Used by another facility' },
       { state: 'outside', text: 'Used outside Bowties' },

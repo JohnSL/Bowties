@@ -155,7 +155,7 @@ describe('BlockSignalsEditor warning placement (Spec 022 / S8c T10)', () => {
   it("keeps a signal's warning out of the top block; only a warning about no part stays there", () => {
     mismatchesStore.replace({ mismatches: [drift], unchecked: [unchecked], pinClashes: [] }, 1);
     open('aspects', { mode: 'edit' });
-    expect(screen.getByText(/Bowties can't compare this facility with the board/)).toBeInTheDocument();
+    expect(screen.getByText(/Bowties couldn't check this facility against the board/)).toBeInTheDocument();
     expect(screen.queryByText(/the saved setting is/)).not.toBeInTheDocument();
   });
 

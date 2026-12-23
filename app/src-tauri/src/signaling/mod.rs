@@ -107,7 +107,7 @@ pub fn propose(
     Ok(preview)
 }
 
-pub(crate) use bowties_core::facility_check::saved_signals_from_layout;
+pub(crate) use bowties_core::facility_check::{saved_signal_boards_from_layout, saved_signals_from_layout};
 
 /// A block's occupied/clear events as resolved from the effective trees; each
 /// is `None` when the block has no occupancy channel or the event is unknown.
@@ -175,6 +175,7 @@ pub async fn preview(
             return propose(&ProposalFacts::default(), request);
         };
         request.saved_signals = saved_signals_from_layout(layout, &request.facility_id);
+        request.signal_boards = saved_signal_boards_from_layout(layout, &request.facility_id);
         let profiles = state.profiles.read().await;
         proposal_facts_from_layout(layout, &profiles, &request.release)
     };
@@ -571,6 +572,64 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn preview_ships_each_saved_signals_lamp_records_from_the_layout() {
+        use bowties_core::layout::facilities::{
+            BlockSignalsRecord, FacilitiesDocument, Facility, SignalRecord, SignalResources,
+        };
+        use bowties_core::signaling::compiler::SignalLamp;
+
+        let signal_id = "signal:abs:westbound-main:block-west-yard:eastward".to_string();
+        let facility = Facility {
+            facility_id: "abs:westbound-main".to_string(),
+            template_id: "automatic-block-signals".to_string(),
+            name: "Westbound main".to_string(),
+            slot_bindings: Default::default(),
+            block_signals: Some(BlockSignalsRecord {
+                direction: Default::default(),
+                movements: Default::default(),
+                entrance_end: Default::default(),
+                exit_end: Default::default(),
+                blocks: vec![test_block("block-west-yard", "West Yard")],
+                settings: Default::default(),
+                signals: vec![SignalRecord {
+                    signal_id: signal_id.clone(),
+                    name: "West".to_string(),
+                    protected_block: "block-west-yard".to_string(),
+                    channel_id: "ch-west".to_string(),
+                    resources: SignalResources {
+                        node_key: "05010101FF02".to_string(),
+                        mast: 1,
+                        track_circuits: vec![],
+                    },
+                }],
+            }),
+            panel: None,
+        };
+        let mut layout = layout_with_facilities(
+            vec![detected_block()],
+            FacilitiesDocument::new(vec![facility]),
+            Some(detected_block_tree()),
+        );
+        layout.record_captured(
+            NodeKey::parse("05010101FF02").unwrap(),
+            CapturedNode { tree: Some(signal_lcc_tree()), ..Default::default() },
+        );
+        let state = AppState::new();
+        *state.layout_write().await = Some(layout);
+        let request = test_request(vec![test_block("block-west-yard", "West Yard")]);
+
+        let previewed = preview(&state, request).await.expect("preview input is selectable");
+
+        let lamps = &previewed.signals[0].lamps;
+        assert_eq!(previewed.signals[0].signal_id, signal_id);
+        assert_eq!(
+            lamps.iter().map(|l| l.lamp).collect::<Vec<_>>(),
+            vec![SignalLamp::Red, SignalLamp::Green],
+            "the preview carries the saved signal's red and green lamp records"
+        );
+    }
+
+    #[tokio::test]
     async fn app_state_adapter_and_headless_proposal_share_profile_backed_rg_hosts_without_detector_channels() {
         let channel = detected_block();
         let mut layout = layout_with_authoritative_detection(
@@ -599,11 +658,9 @@ pub(crate) mod tests {
                 signal_id: "signal:abs:westbound-main:block-west-yard:eastward".to_string(),
                 role: ChannelRole::SignalIndication,
                 style: "two-driver-rg-signal".to_string(),
-                binding: ChannelBinding::SignalLccRgOutputs {
-                    node_key: "05010101FF02".to_string(),
-                    green_output: 1,
-                    red_output: 3,
-                },
+                binding: ChannelBinding::SignalLccRgOutputs { node_key: "05010101FF02".to_string() },
+                green_output: Some(1),
+                red_output: Some(3),
             }],
             ..test_request(vec![test_block("block-west-yard", "stale client name")])
         };

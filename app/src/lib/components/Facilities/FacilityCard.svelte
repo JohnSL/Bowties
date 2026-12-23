@@ -2,13 +2,15 @@
   import type { Facility, FacilityStatus } from '$lib/api/facilities';
   import type { BehaviorTemplate } from '$lib/api/behaviorTemplates';
   import { effectiveLayoutStore } from '$lib/layout/effectiveLayoutStore.svelte';
+  import { warnedPartIds } from '$lib/utils/facilityWarningParts';
   import TrackDiagram from '$lib/components/BlockSignals/TrackDiagram.svelte';
   import { trackInputFor } from '$lib/components/BlockSignals/trackInput';
   import type { BlockOccupancyMap } from '$lib/components/BlockSignals/occupancy';
   import type { FacilityDiagramEntry } from '$lib/stores/facilityDiagrams.svelte';
   import WriteOutcomeList from './WriteOutcomeList.svelte';
   import StatusBadge from './StatusBadge.svelte';
-  import FacilityWarningList from './FacilityWarningList.svelte';
+  import FacilityAttentionSummary from './FacilityAttentionSummary.svelte';
+  import { withAttentionStatus } from '$lib/utils/facilityAttention';
 
   let {
     facility,
@@ -42,6 +44,13 @@
 
   // Spec 022 / S8c: every board warning, shown beside the status and never folded into it.
   const warnings = $derived(effectiveLayoutStore.facilityWarnings(facility.facilityId));
+  const chip = $derived(
+    withAttentionStatus({ text: status, tone: status === 'Wired' ? 'wired' : 'incomplete' }, warnings.length),
+  );
+  // The diagram marks every signal that has any warning (a mixed lamp, a mismatch).
+  const warnedSignalIds = $derived(
+    warnedPartIds(warnings, facility.blockSignals?.signals.map((signal) => signal.signalId) ?? []),
+  );
 
   // Spec 020: the Automatic Block Signals editor creates and owns the facility's
   // signals, so its card draws them read-only as a track diagram (edited via the same editor).
@@ -99,7 +108,7 @@
       {#if writeOutcome.hasWaiting}
         <StatusBadge tone="incomplete" text="Waiting" />
       {:else}
-        <StatusBadge tone={status === 'Wired' ? 'wired' : 'incomplete'} text={status} />
+        <StatusBadge tone={chip.tone} text={chip.text} />
       {/if}
     </div>
     <div class="actions">
@@ -111,7 +120,7 @@
     </div>
   </header>
 
-  <FacilityWarningList {warnings} />
+  <FacilityAttentionSummary count={warnings.length} />
 
   {#if writeOutcome.hasWaiting}
     <WriteOutcomeList boards={writeOutcome.boards} />
@@ -119,7 +128,7 @@
 
   {#if isAutomaticBlockSignals}
     {#if diagram?.status === 'ready' && diagram.preview}
-      <TrackDiagram input={trackInputFor(diagram.preview, 'summary')} {occupancy} />
+      <TrackDiagram input={trackInputFor(diagram.preview, 'summary', { warnedSignalIds })} {occupancy} />
     {:else if diagram?.status === 'failed'}
       <p class="diagram-note">The track diagram couldn't be drawn. {diagram.error}</p>
     {:else}

@@ -9,6 +9,7 @@ import { fireEvent, render, screen } from '@testing-library/svelte';
 import type { BehaviorTemplate } from '$lib/api/behaviorTemplates';
 import type { InformationChannel } from '$lib/api/channels';
 import type { Facility } from '$lib/api/facilities';
+import type { FacilityDiagramEntry } from '$lib/stores/facilityDiagrams.svelte';
 
 const listBehaviorTemplatesMock = vi.fn<() => Promise<BehaviorTemplate[]>>(async () => []);
 vi.mock('$lib/api/behaviorTemplates', () => ({
@@ -92,7 +93,7 @@ describe('FacilityCard Automatic Block Signals (Spec 020 / E1a)', () => {
     role: 'signal-indication',
     style: 'two-driver-rg-signal',
     ownership: 'user-owned',
-    binding: { kind: 'signalLccRgOutputs', nodeKey: '020157000001', greenOutput: 1, redOutput: 3 },
+    binding: { kind: 'signalLccRgOutputs', nodeKey: '020157000001' },
   };
   const absFacility: Facility = { facilityId: 'f-abs', templateId: 'automatic-block-signals', name: 'ABS East', slotBindings: { signals: [signal.id] } };
 
@@ -112,6 +113,41 @@ describe('FacilityCard Automatic Block Signals (Spec 020 / E1a)', () => {
     render(FacilityCard, { props: { facility: absFacility, template: ABS, diagram: { status: 'failed', key: 'k', error: 'Node offline' } } });
     expect(screen.getByText(/The track diagram couldn't be drawn\./)).toHaveTextContent('Node offline');
     expect(screen.queryByText('Drawing the track…')).toBeNull();
+  });
+
+  it("marks a signal with a warning on the card's track diagram, and none without one", async () => {
+    const { mismatchesStore } = await import('$lib/stores/mismatches.svelte');
+    const f: Facility = {
+      ...absFacility,
+      blockSignals: { signals: [{ signalId: 'sig-a', name: 'B3 East' }] } as unknown as Facility['blockSignals'],
+    };
+    facilitiesStore.hydrateBaseline([f]);
+    const preview = {
+      facilityName: 'ABS East',
+      blocks: [{ blockId: 'a', name: 'Cedar Hill', joinedToPrevious: false, turnouts: [] }],
+      direction: 'eastward', movements: 'oneDirection',
+      entranceEnd: { kind: 'unknown' }, exitEnd: { kind: 'unknown' },
+      signals: [{
+        signalId: 'sig-a', name: 'B3 East', governs: 'eastward', run: 'withList', entranceBlockId: 'a',
+        protectedBlockIds: ['a'], turnoutIds: [], settings: { aspects: 3, approachLighting: 'alwaysLit' },
+        overridden: false, next: { kind: 'nothingBeyond' }, rules: [], observation: 'unavailable',
+      }],
+    };
+    const diagram = { status: 'ready', key: 'k', preview } as unknown as FacilityDiagramEntry;
+
+    const first = render(FacilityCard, { props: { facility: f, template: ABS, diagram } });
+    expect(first.container.querySelector('.signal-warning')).toBeNull();
+    first.unmount();
+
+    mismatchesStore.replace({ mismatches: [], pinClashes: [], unchecked: [
+      { facilityId: 'f-abs', name: 'ABS East', nodeKeys: [], reason: 'signalLampMixed', detail: 'x', partId: 'sig-a', lamp: 'red' },
+    ] }, 1);
+    const second = render(FacilityCard, { props: { facility: f, template: ABS, diagram } });
+    expect(second.container.querySelectorAll('.signal-warning')).toHaveLength(1);
+    expect(screen.getByText('B3 East has a warning')).toBeInTheDocument();
+    expect(screen.getByTestId('attention-summary')).toHaveTextContent('1 needs attention · Open Edit to review');
+    expect(screen.queryByTestId('facility-warnings')).toBeNull();
+    mismatchesStore.reset();
   });
 
   it('offers Edit on an Automatic Block Signals card and emits the edit intent', async () => {
@@ -169,7 +205,7 @@ describe('FacilityCard board check (Spec 022 / S8)', () => {
     restoreValue: '5', resolutions: ['restore' as const, 'changeSetup' as const, 'leave' as const], explanations: [explanation],
   });
 
-  it('warns about each differing field, saying what is on the board and the saved setting, leaving the pill alone', async () => {
+  it('warns about each differing field, saying what is on the board and the saved setting, summarising them on the card', async () => {
     const { mismatchesStore } = await import('$lib/stores/mismatches.svelte');
     const f = facility('f-1', { input: ['ch-bod-1'], output: ['ch-lamp-2'] });
     facilitiesStore.hydrateBaseline([f]);
@@ -179,12 +215,13 @@ describe('FacilityCard board check (Spec 022 / S8)', () => {
 
     render(FacilityCard, { props: { facility: f, template: SUPPORTED_TEMPLATE } });
 
-    expect(screen.getAllByText(/^On the board, .* is 9; the saved setting is 5\.$/)).toHaveLength(2);
-    expect(screen.getByText(/^Wired$/)).toBeInTheDocument();
+    expect(screen.getByTestId('attention-summary')).toHaveTextContent('2 need attention · Open Edit to review');
+    expect(screen.queryByText(/On the board/)).toBeNull();
+    expect(screen.getByText('Wired · 2 to fix')).toBeInTheDocument();
     mismatchesStore.replace({ unchecked: [], pinClashes: [], mismatches: [] }, 4);
   });
 
-  it('names a drifted field by its domain role, not its CDI path', async () => {
+  it('counts a drifted field on the card without its CDI path', async () => {
     const { mismatchesStore } = await import('$lib/stores/mismatches.svelte');
     const f = facility('f-1', { input: ['ch-bod-1'], output: ['ch-lamp-2'] });
     facilitiesStore.hydrateBaseline([f]);
@@ -194,14 +231,14 @@ describe('FacilityCard board check (Spec 022 / S8)', () => {
 
     render(FacilityCard, { props: { facility: f, template: SUPPORTED_TEMPLATE } });
 
-    expect(screen.getByText(/^On the board, Red lamp · Stop is 9; the saved setting is 5\.$/)).toBeInTheDocument();
+    expect(screen.getByTestId('attention-summary')).toHaveTextContent('1 needs attention · Open Edit to review');
     expect(screen.queryByText(/Rule to Aspect/)).toBeNull();
     mismatchesStore.replace({ unchecked: [], pinClashes: [], mismatches: [] }, 11);
   });
 });
 
 describe('FacilityCard can\'t-check notice (Spec 022 / S8)', () => {
-  it('says why the facility could not be checked and leaves the pill alone', async () => {
+  it('counts a facility that could not be checked as needing attention', async () => {
     const { mismatchesStore } = await import('$lib/stores/mismatches.svelte');
     const f = facility('f-1', { input: ['ch-bod-1'], output: ['ch-lamp-2'] });
     facilitiesStore.hydrateBaseline([f]);
@@ -211,9 +248,27 @@ describe('FacilityCard can\'t-check notice (Spec 022 / S8)', () => {
 
     render(FacilityCard, { props: { facility: f, template: SUPPORTED_TEMPLATE } });
 
-    expect(screen.getByText("Can't check: no signal wiring saved")).toBeInTheDocument();
-    expect(screen.queryByText(/On the board/)).toBeNull();
-    expect(screen.getByText(/^Wired$/)).toBeInTheDocument();
+    expect(screen.getByTestId('attention-summary')).toHaveTextContent('1 needs attention · Open Edit to review');
+    expect(screen.queryByText(/Can't check/)).toBeNull();
+    expect(screen.getByText('Wired · 1 to fix')).toBeInTheDocument();
     mismatchesStore.replace({ unchecked: [], pinClashes: [], mismatches: [] }, 13);
+  });
+
+  it('counts a mixed lamp on the card without the raw detail', async () => {
+    const { mismatchesStore } = await import('$lib/stores/mismatches.svelte');
+    const f: Facility = {
+      ...facility('f-1', { input: ['ch-bod-1'], output: ['ch-lamp-2'] }),
+      blockSignals: { signals: [{ signalId: 'sig-a', name: 'B3 East' }] } as unknown as Facility['blockSignals'],
+    };
+    facilitiesStore.hydrateBaseline([f]);
+    mismatchesStore.replace({ mismatches: [], pinClashes: [], unchecked: [
+      { facilityId: 'f-1', name: 'Mainline', nodeKeys: ['020157000001'], reason: 'signalLampMixed', detail: 'raw detail', partId: 'sig-a', lamp: 'red' },
+    ] }, 14);
+
+    render(FacilityCard, { props: { facility: f, template: SUPPORTED_TEMPLATE } });
+
+    expect(screen.getByTestId('attention-summary')).toHaveTextContent('1 needs attention · Open Edit to review');
+    expect(screen.queryByText(/raw detail/)).toBeNull();
+    mismatchesStore.replace({ unchecked: [], pinClashes: [], mismatches: [] }, 15);
   });
 });

@@ -42,7 +42,15 @@ export type FacilityWarning =
       role: FieldRoleDto | null;
     }
   | { kind: 'pinClash'; entryId: string; nodeKey: string; pin: number; pinLabel: string; claimant: PinClaimant; claimantPartName: string | null }
-  | { kind: 'unchecked'; reason: UncheckedFacilityDto['reason']; detail: string };
+  | {
+      kind: 'unchecked';
+      reason: UncheckedFacilityDto['reason'];
+      detail: string;
+      /** The signal the reason is about (its part id), when known. */
+      partId?: string;
+      partName?: string | null;
+      lamp?: 'red' | 'green';
+    };
 
 /** Pass this to get the editor form; `outcome` says what Done does with a mismatch. */
 export interface EditorWording {
@@ -70,8 +78,12 @@ export function facilityWarningText(warning: FacilityWarning, editor?: EditorWor
     case 'pinClash':
       return `Pin ${warning.pinLabel} is also used by ${claimantText(warning.claimant, warning.claimantPartName)}`;
     case 'unchecked':
+      if (!editor && warning.reason === 'signalLampMixed' && warning.lamp) {
+        const subject = warning.partName ? `${warning.partName}'s` : "A signal's";
+        return `${subject} ${warning.lamp} lamp is set to two different pins on the board. Open Edit to choose one.`;
+      }
       return editor
-        ? "Bowties can't compare this facility with the board, so Done may change values set outside Bowties."
+        ? "Bowties couldn't check this facility against the board. Done writes the facility's settings to the board, replacing any changes made outside Bowties."
         : `Can't check: ${warning.detail}`;
     default: {
       const unreachable: never = warning;

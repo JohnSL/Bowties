@@ -15,6 +15,7 @@
     type DrawnSignal,
     type TrackInput,
   } from './trackGeometry';
+  import AttentionMarkSvg from '../Attention/AttentionMarkSvg.svelte';
   import { OCCUPANCY_LABEL, occupancyOf, type BlockOccupancyMap } from './occupancy';
 
   let {
@@ -58,6 +59,12 @@
       labelX: x0 + signal.k * 8,
       labelY: Y + signal.sy * 46 + (signal.sy < 0 ? 4 : 0),
     };
+  }
+
+  /** The attention mark sits to the right of the signal's label, clear of its text. */
+  function warningMark(signal: DrawnSignal) {
+    const p = signalParts(signal);
+    return { cx: mx(p.labelX + (signal.name.length * 5.6) / 2 + 10), cy: p.labelY - 3 };
   }
 
   function chipWidth(label: string): number {
@@ -174,6 +181,10 @@
     {#each model.signals as signal (signal.signalId)}
       {#if blocksMode || summaryMode}
         {@render signalShape(signal, 'normal')}
+        {#if summaryMode && signal.warned}
+          {@const m = warningMark(signal)}
+          <g class="signal-warning"><AttentionMarkSvg cx={m.cx} cy={m.cy} title={`${signal.name} has a warning`} /></g>
+        {/if}
       {:else}
         {@const cx = signal.jx - 14 * signal.k}
         {@const w = pickWidth(signal.name)}
@@ -202,7 +213,8 @@
           />
           {@render signalShape(signal, signal.selected ? 'selected' : 'normal')}
           {#if signal.warned}
-            <text class="signal-warning" x={mx(cx + w / 2 - 8)} y={signal.sy > 0 ? Y + 28 : Y - 20 - h + 12} font-size="12" font-weight="700" text-anchor="middle" fill="#bc4b09" aria-hidden="true">⚠</text>
+            {@const m = warningMark(signal)}
+            <g class="signal-warning"><AttentionMarkSvg cx={m.cx} cy={m.cy} /></g>
           {/if}
           {#if signal.issueCount}
             <text x={mx(cx)} y={signal.sy > 0 ? Y + 58 : Y - 54} font-size="9" text-anchor="middle" fill="#9d5d00">{signal.issueCount} to resolve</text>

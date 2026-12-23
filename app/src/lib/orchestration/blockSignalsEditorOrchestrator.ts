@@ -50,7 +50,7 @@ class BlockSignalsEditorOrchestrator {
       const seed = await getFacilityEditSeed(facilityId);
       if (generation !== this.requestGeneration || seed.kind !== 'blockSignals') return;
       const wiring: Record<string, SignalWiringChoice> = {};
-      for (const { signalId, nodeKey, redOutput, greenOutput } of seed.wiring) wiring[signalId] = { nodeKey, redOutput, greenOutput };
+      for (const { signalId, nodeKey, redOutput, greenOutput } of seed.wiring) wiring[signalId] = { nodeKey, redOutput: redOutput ?? null, greenOutput: greenOutput ?? null };
       store.startEdit({ line: seed.line, wiring });
     } catch (error) {
       if (generation === this.requestGeneration) console.error('Could not open the Automatic Block Signals editor', error);

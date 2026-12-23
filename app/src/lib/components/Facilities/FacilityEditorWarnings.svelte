@@ -10,10 +10,10 @@
   import type { ComposedEdit } from '$lib/api/signaling';
   import { effectiveLayoutStore, type FacilityWarning } from '$lib/layout';
   import { boardOutcomeFor, boardOverwrites } from '$lib/utils/boardOverwrites';
-  import { splitWarningsByPart } from '$lib/utils/facilityWarningParts';
+  import { explainedByEditor, splitWarningsByPart, withoutResolvedByEdit, type PartHolds } from '$lib/utils/facilityWarningParts';
   import FacilityWarningList from './FacilityWarningList.svelte';
 
-  let { facilityId, edits, show = 'general', partIds = [], partId, select }: {
+  let { facilityId, edits, show = 'general', partIds = [], partId, select, holds }: {
     facilityId: string;
     edits: ComposedEdit[];
     show?: 'general' | 'part' | 'doneChanges';
@@ -23,9 +23,13 @@
     partId?: string;
     /** `part`: narrow the part's warnings (for example to the selected lamp). */
     select?: (warning: FacilityWarning) => boolean;
+    /** Where the editor holds each part's output: a pin clash the edit moves off is not shown. */
+    holds?: PartHolds;
   } = $props();
 
-  const all = $derived(effectiveLayoutStore.facilityWarnings(facilityId));
+  const all = $derived(
+    withoutResolvedByEdit(effectiveLayoutStore.facilityWarnings(facilityId).filter((warning) => !explainedByEditor(warning)), holds),
+  );
   const split = $derived(splitWarningsByPart(all, show === 'part' && partId ? [partId] : partIds));
   const warnings = $derived(
     show === 'general' ? split.general

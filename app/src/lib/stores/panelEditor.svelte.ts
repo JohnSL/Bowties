@@ -35,6 +35,8 @@ export type PanelWiringStepState = 'none' | 'allWired' | { needLamp: number };
 export interface PanelStepBar {
   blocksCount: number;
   wiring: PanelWiringStepState;
+  /** Blocks the live check blocks (each counted once), as the ABS stepper's "needs attention". */
+  blocked: number;
 }
 
 /** A saved panel's effective state, as the editor opens on it. */
@@ -113,9 +115,10 @@ class PanelEditorStore {
 
   get stepBar(): PanelStepBar {
     const count = this._entries.length;
-    if (count === 0) return { blocksCount: 0, wiring: 'none' };
+    const blocked = new Set(this._issues.map((issue) => issue.entryId)).size;
+    if (count === 0) return { blocksCount: 0, wiring: 'none', blocked };
     const need = this._entries.filter((e) => !e.lamp).length;
-    return { blocksCount: count, wiring: need === 0 ? 'allWired' : { needLamp: need } };
+    return { blocksCount: count, wiring: need === 0 ? 'allWired' : { needLamp: need }, blocked };
   }
 
   lampFor(entryId: string): PanelLamp | null {

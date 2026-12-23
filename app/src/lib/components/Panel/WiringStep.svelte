@@ -5,12 +5,13 @@
    * facility) is mapped here onto the shared PinGrid states; what a click does
    * is decided by the orchestrator.
    */
+  import AttentionMark from '$lib/components/Attention/AttentionMark.svelte';
   import type { PanelEditorView } from './panelEditorView';
   import type { PanelEditorActions } from '$lib/orchestration/panelEditorOrchestrator';
   import { pinLegend, pinView, type PinHold, type PinViewContext } from '$lib/utils/pinView';
   import { pinOwnedElsewhereText } from '$lib/utils/wiringIssueText';
   import { effectiveLayoutStore } from '$lib/layout';
-  import { warnedPartIds } from '$lib/utils/facilityWarningParts';
+  import { warnedPartIds, withoutResolvedByEdit, type PartHolds } from '$lib/utils/facilityWarningParts';
   import { toCanonicalNodeKey } from '$lib/utils/nodeKey';
   import FacilityPartMessages, { type PartMessage } from '$lib/components/Facilities/FacilityPartMessages.svelte';
   import { signalLccName as boardName } from '$lib/components/SignalLcc/signalLccLabel';
@@ -27,7 +28,10 @@
     view.boards.find((candidate) => candidate.nodeKey === nodeKey)?.pins.find((pin) => pin.output === output)?.label ?? '';
 
   /** The facility's warnings (one list, read through the facade), and the blocks that have any. */
-  const warnings = $derived(effectiveLayoutStore.facilityWarnings(view.facilityId));
+  const holds = $derived<PartHolds>(
+    new Map(view.entries.flatMap((entry) => (entry.lamp ? [[entry.entryId, entry.lamp] as const] : []))),
+  );
+  const warnings = $derived(withoutResolvedByEdit(effectiveLayoutStore.facilityWarnings(view.facilityId), holds));
   const warnedEntryIds = $derived(new Set(warnedPartIds(warnings, view.entries.map((entry) => entry.entryId))));
   const PIN_LEGEND = pinLegend('block', false);
 
@@ -120,7 +124,7 @@
                 <span class="chip attn">blocked</span>
               {:else}
                 {#if warnedEntryIds.has(entry.entryId)}
-                  <span class="chip attn"><span aria-hidden="true">⚠</span> warning</span>
+                  <span class="chip attn">warning<AttentionMark size={12} /></span>
                 {/if}
                 {#if entry.lamp}
                   <span class="chip wired">wired</span>
@@ -172,6 +176,7 @@
           facilityId={view.facilityId}
           edits={view.checkEdits}
           partId={selected.entryId}
+          {holds}
           messages={partMessages}
         />
         {#if view.message}

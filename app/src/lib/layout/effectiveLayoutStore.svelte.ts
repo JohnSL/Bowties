@@ -58,7 +58,14 @@ import type { PinClaimant } from '$lib/api/signaling';
 import { editKeyForLeaf, offsetHexToAddress } from '$lib/utils/editKey';
 import { formatSnapshotValue } from '$lib/utils/formatters';
 import { toCanonicalNodeKey } from '$lib/utils/nodeKey';
-import type { ManagedFieldSummaryDto, MismatchDto, OwnerDto, PinClashDto, UncheckedFacilityDto } from '$lib/api/reread';
+import type {
+  ManagedFieldSummaryDto,
+  MismatchDto,
+  OwnerDto,
+  PinClashDto,
+  SignalBoardPins,
+  UncheckedFacilityDto,
+} from '$lib/api/reread';
 import { isPlaceholderEventId } from '$lib/utils/eventIds';
 import { makeValueResolver } from '$lib/utils/displayResolution';
 import { resolveNodePartsFromSnip, type NodeDisplayParts } from '$lib/utils/nodeDisplayName';
@@ -481,6 +488,11 @@ class EffectiveLayoutStore {
     return mismatchesStore.list.filter((m) => m.owner.kind === 'channel' && m.owner.channelId === channelId);
   }
 
+  /** The pins an ABS signal channel's lamps use on its board; `undefined` for any other channel. */
+  signalBoardPins(channelId: string): SignalBoardPins | undefined {
+    return mismatchesStore.signalBoardPins[channelId];
+  }
+
   /** Mismatches whose rule the given facility owns. */
   mismatchesForFacility(facilityId: string): MismatchDto[] {
     return mismatchesStore.list.filter((m) => m.owner.kind === 'facility' && m.owner.facilityId === facilityId);
@@ -554,6 +566,7 @@ class EffectiveLayoutStore {
       kind: 'unchecked',
       reason: u.reason,
       detail: u.detail,
+      ...(u.partId ? { partId: u.partId, partName: partNameOf(facility, u.partId), lamp: u.lamp } : {}),
     }));
     return [...mismatches, ...pinClashes, ...unchecked];
   }

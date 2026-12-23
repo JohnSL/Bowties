@@ -16,7 +16,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use serde::{Deserialize, Serialize};
 
 use crate::channel_events::resolve_connector_input_path_prefix;
-use crate::facility_check::{compile_saved_facility, panel_pin_clashes, CannotCheckReason, PinClash, SavedFacilityCompile};
+use crate::facility_check::{
+    compile_saved_facility, panel_pin_clashes, signal_board_pins_by_channel, CannotCheckReason, PinClash, SavedFacilityCompile,
+    SignalBoardPins, UncheckedPart,
+};
 use crate::layout::capture::flatten_tree_leaves;
 use crate::layout::channels::{ChannelBinding, InformationChannel};
 use crate::layout::state::LayoutState;
@@ -272,6 +275,8 @@ pub struct UncheckedFacility {
     pub node_keys: Vec<String>,
     pub reason: CannotCheckReason,
     pub detail: String,
+    /// The signal and lamp the reason is about, when known.
+    pub part: Option<UncheckedPart>,
 }
 
 /// Every expectation the layout places on its nodes (Channels and saved
@@ -296,6 +301,8 @@ pub struct LayoutCheck {
     pub unchecked: Vec<UncheckedFacility>,
     /// Panel lamps whose pin another owner also selects. Informational only.
     pub pin_clashes: Vec<PinClash>,
+    /// The pins each ABS signal channel's lamps use on its board, keyed by channel id.
+    pub signal_board_pins: HashMap<String, SignalBoardPins>,
 }
 
 /// The one layout-level expectation source. Channel expectations come from
@@ -321,8 +328,8 @@ pub fn layout_expectations(layout: &LayoutState) -> LayoutExpectations {
     for facility in &layout.effective_facilities().facilities {
         match compile_saved_facility(layout, &facility.facility_id) {
             SavedFacilityCompile::NotApplicable => {}
-            SavedFacilityCompile::CannotCheck { facility_id, name, node_keys, reason, detail } => {
-                out.unchecked.push(UncheckedFacility { facility_id, name, node_keys, reason, detail });
+            SavedFacilityCompile::CannotCheck { facility_id, name, node_keys, reason, detail, part } => {
+                out.unchecked.push(UncheckedFacility { facility_id, name, node_keys, reason, detail, part });
             }
             SavedFacilityCompile::Produced { facility_id, name, edits, node_read } => {
                 let owner = ExpectationOwner::Facility { facility_id, name };
@@ -457,7 +464,12 @@ pub fn derive_layout_mismatches(layout: &LayoutState) -> LayoutCheck {
     let mut keys = layout.all_tree_keys();
     keys.sort();
     let mismatches = keys.iter().flat_map(|key| mismatches_of(layout, &expectations, key)).collect();
-    LayoutCheck { mismatches, unchecked: expectations.unchecked, pin_clashes: panel_pin_clashes(layout) }
+    LayoutCheck {
+        mismatches,
+        unchecked: expectations.unchecked,
+        pin_clashes: panel_pin_clashes(layout),
+        signal_board_pins: signal_board_pins_by_channel(layout),
+    }
 }
 
 /// The node's expectations (Channels and facilities) grouped by owner, in first-seen owner order. A

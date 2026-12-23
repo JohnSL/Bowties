@@ -207,8 +207,9 @@ describe('PanelCard board check (Spec 022 / S8)', () => {
       mismatchOf('seg:0/elem:0', 'Lamp 1 needs pin 3'), mismatchOf('seg:0/elem:1', 'Lamp 2 needs pin 9'),
     ] }, 1);
     show(panel([{ entryId: 'e1', blockId: 'b1', lampChannelId: 'l1' }]));
-    expect(screen.getAllByText(/^On the board, .* is 9; the saved setting is 3\.$/)).toHaveLength(2);
-    expect(screen.getByText('Wired')).toBeTruthy();
+    expect(screen.getByTestId('attention-summary')).toHaveTextContent('2 need attention · Open Edit to review');
+    expect(screen.queryByText(/^On the board, /)).toBeNull();
+    expect(screen.getByText('Wired · 2 to fix')).toBeTruthy();
   });
 
   const clashOf = (entryId: string, claimant: PinClashDto['claimant']): PinClashDto => ({
@@ -228,10 +229,14 @@ describe('PanelCard board check (Spec 022 / S8)', () => {
       { entryId: 'e2', blockId: 'b2', lampChannelId: 'l2' },
     ]));
     const tiles = screen.getAllByTestId('panel-tile');
-    expect(within(tiles[0]).getByText(text)).toBeTruthy();
-    expect(within(tiles[1]).queryByText(/is also used by/)).toBeNull();
+    const mark = within(tiles[0]).getByTestId('attention-mark');
+    expect(mark.closest('[title]')).toHaveAttribute('title', text);
+    // The mark follows the block name on its line, not on a line of its own (S8e F15).
+    expect(mark.closest('.t-name')).not.toBeNull();
+    expect(within(tiles[1]).queryByTestId('attention-mark')).toBeNull();
+    expect(screen.getByTestId('attention-summary')).toHaveTextContent('1 needs attention · Open Edit to review');
     expect(screen.queryByText(/On the board/)).toBeNull();
-    expect(screen.getByText('Wired')).toBeTruthy();
+    expect(screen.getByText('Wired · 1 to fix')).toBeTruthy();
   });
 
   it('shows only the new pin from the effective tree when it drifted and nothing clashes', () => {
@@ -254,8 +259,8 @@ describe('PanelCard board check (Spec 022 / S8)', () => {
       { facilityId: 'p-1', name: 'Eagle Creek fascia', nodeKeys: [BOARD], reason: 'nodeTreeMissing', detail: 'Tower Signals has not been read yet' },
     ] }, 1);
     show(panel([{ entryId: 'e1', blockId: 'b1', lampChannelId: 'l1' }]));
-    expect(screen.getByText("Can't check: Tower Signals has not been read yet")).toBeTruthy();
-    expect(screen.queryByText(/On the board/)).toBeNull();
-    expect(screen.getByText('Wired')).toBeTruthy();
+    expect(screen.getByTestId('attention-summary')).toHaveTextContent('1 needs attention · Open Edit to review');
+    expect(screen.queryByText(/Can't check/)).toBeNull();
+    expect(screen.getByText('Wired · 1 to fix')).toBeTruthy();
   });
 });

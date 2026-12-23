@@ -14,6 +14,7 @@ import type {
   ManagedFieldSummaryDto,
   MismatchDto,
   PinClashDto,
+  SignalBoardPins,
   UncheckedFacilityDto,
 } from '$lib/api/reread';
 import { toCanonicalNodeKey, type NodeKeyInput } from '$lib/utils/nodeKey';
@@ -22,6 +23,7 @@ class MismatchesStore {
   private _list = $state<MismatchDto[]>([]);
   private _unchecked = $state<UncheckedFacilityDto[]>([]);
   private _pinClashes = $state<PinClashDto[]>([]);
+  private _signalBoardPins = $state<Record<string, SignalBoardPins>>({});
   private _managed = $state<Record<string, ManagedFieldSummaryDto>>({});
   private _revision = $state(-1);
   /** Set by `mismatchRefreshOrchestrator`; asks it to load a node's summary. */
@@ -30,6 +32,8 @@ class MismatchesStore {
   get list(): MismatchDto[] { return this._list; }
   get unchecked(): UncheckedFacilityDto[] { return this._unchecked; }
   get pinClashes(): PinClashDto[] { return this._pinClashes; }
+  /** Each ABS signal channel's lamp pins on its board, by channel id. */
+  get signalBoardPins(): Record<string, SignalBoardPins> { return this._signalBoardPins; }
   /** Last applied revision; -1 before any. */
   get revision(): number { return this._revision; }
 
@@ -39,6 +43,7 @@ class MismatchesStore {
     this._list = check.mismatches;
     this._unchecked = check.unchecked;
     this._pinClashes = check.pinClashes;
+    this._signalBoardPins = check.signalBoardPins ?? {};
     this._revision = revision;
     return true;
   }
@@ -68,6 +73,7 @@ class MismatchesStore {
     this._list = [];
     this._unchecked = [];
     this._pinClashes = [];
+    this._signalBoardPins = {};
     this._managed = {};
     this._revision = -1;
   }

@@ -75,8 +75,9 @@ describe('ChannelRow signal channel (Spec 020 / E1a)', () => {
     role: 'signal-indication',
     style: 'two-driver-rg-signal',
     ownership: 'user-owned',
-    binding: { kind: 'signalLccRgOutputs', nodeKey: '020157000001', greenOutput: 1, redOutput: 3 },
+    binding: { kind: 'signalLccRgOutputs', nodeKey: '020157000001' },
   };
+  const boardPins = { red: 3, green: 1 };
 
   it('labels the role "Signal" and names the red and green lamps from the node configuration', () => {
     const lampTree = {
@@ -95,7 +96,7 @@ describe('ChannelRow signal channel (Spec 020 / E1a)', () => {
       }],
     } as unknown as NodeConfigTree;
 
-    render(ChannelRow, { channel: signal, usedBy: [{ facilityName: 'ABS East', slotLabel: 'signals' }], nodeTree: () => lampTree });
+    render(ChannelRow, { channel: signal, usedBy: [{ facilityName: 'ABS East', slotLabel: 'signals' }], boardPins, nodeTree: () => lampTree });
 
     expect(screen.getByText('Signal')).toBeInTheDocument();
     expect(screen.getByText('#3 H1-R / #1 H1-G')).toBeInTheDocument();
@@ -103,9 +104,18 @@ describe('ChannelRow signal channel (Spec 020 / E1a)', () => {
   });
 
   it('falls back to output numbers when the node configuration is unavailable', () => {
-    render(ChannelRow, { channel: signal, nodeTree: () => undefined });
+    render(ChannelRow, { channel: signal, boardPins, nodeTree: () => undefined });
 
     expect(screen.getByText('#3 / #1')).toBeInTheDocument();
+  });
+
+  it('shows a dash for a lamp the board does not settle on one pin, and for a channel with no board pins', () => {
+    const { unmount } = render(ChannelRow, { channel: signal, boardPins: { green: 1 }, nodeTree: () => undefined });
+    expect(screen.getByText('— / #1')).toBeInTheDocument();
+    unmount();
+
+    render(ChannelRow, { channel: signal, nodeTree: () => undefined });
+    expect(screen.getByText('— / —')).toBeInTheDocument();
   });
 });
 

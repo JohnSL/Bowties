@@ -203,12 +203,13 @@ pub(super) fn compile_panel_facility(layout: &LayoutState, facility: &Facility) 
             edits,
             node_read,
         },
-        Err(Unchecked { reason, detail }) => SavedFacilityCompile::CannotCheck {
+        Err(Unchecked { reason, detail, part }) => SavedFacilityCompile::CannotCheck {
             facility_id: facility.facility_id.clone(),
             name: facility.name.clone(),
             node_keys: panel_node_keys(layout, facility),
             reason,
             detail,
+            part,
         },
     }
 }

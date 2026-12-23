@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { InformationChannel } from '$lib/api/channels';
+  import type { SignalBoardPins } from '$lib/api/reread';
   import type { NodeConfigTree } from '$lib/types/nodeTree';
   import { resolveConfigTargets, type ConfigTarget } from '$lib/utils/channelConfigNavigation';
   import { configFocusStore } from '$lib/stores/configFocus.svelte';
@@ -37,6 +38,7 @@
     channelState = DEFAULT_STATE,
     usedBy,
     mismatches = [],
+    boardPins,
     onRename,
     nodeTree,
   }: {
@@ -52,6 +54,8 @@
     usedBy?: ReadonlyArray<{ facilityName: string; slotLabel: string }>;
     /** Spec 022 / S6: mismatches whose rule this channel owns; non-empty shows the chip. */
     mismatches?: ReadonlyArray<{ explanations: string[] }>;
+    /** An ABS signal channel's lamp pins on its board (layout check); a lamp not settled on one pin is absent. */
+    boardPins?: SignalBoardPins;
     onRename?: (id: string, newName: string) => void;
     nodeTree?: (nodeKey: string) => NodeConfigTree | undefined;
   } = $props();
@@ -111,7 +115,8 @@
       return `Row ${channel.binding.rowOrdinal}`;
     }
     const tree = nodeTree?.(channel.binding.nodeKey);
-    return `${signalOutputLabel(tree, channel.binding.redOutput)} / ${signalOutputLabel(tree, channel.binding.greenOutput)}`;
+    const lampLabel = (pin: number | undefined) => (pin === undefined ? '—' : signalOutputLabel(tree, pin));
+    return `${lampLabel(boardPins?.red)} / ${lampLabel(boardPins?.green)}`;
   });
   let mismatchTooltip = $derived(mismatches.flatMap((m) => m.explanations).join('\n'));
   let usedByText = $derived.by(() => {

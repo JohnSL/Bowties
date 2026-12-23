@@ -2,7 +2,7 @@
 import type { ComposeIssue, ComposeIssueCode, SignalOutputHost } from '$lib/api/signaling';
 import type { WiringAttentionItem } from '$lib/stores/blockSignalsEditor.svelte';
 import type { ClaimantNaming } from '$lib/utils/pinOwnerText';
-import { outputInUseText } from '$lib/utils/wiringIssueText';
+import { outputInUseText, signalLampMixedText } from '$lib/utils/wiringIssueText';
 import type { FacilityWarning } from '$lib/utils/facilityWarningText';
 
 /** Issues worded from the Logic numbers they name, so they are not in `ISSUE_TEXT`. */
@@ -76,7 +76,9 @@ const MISSING_TEXT: Record<Extract<WiringAttentionItem, { kind: 'missing' }>['wh
 
 /** One Wiring attention item in words: a missing choice or a check issue. */
 export function attentionText(item: WiringAttentionItem, outputs: SignalOutputHost['outputs'], naming: ClaimantNaming = NO_PARTS): string {
-  return item.kind === 'missing' ? MISSING_TEXT[item.what] : issueText(item.issue, outputs, naming);
+  if (item.kind === 'missing') return MISSING_TEXT[item.what];
+  if (item.kind === 'mixed') return signalLampMixedText(item.issue.lamp, item.issue.pins, outputs);
+  return issueText(item.issue, outputs, naming);
 }
 
 /** `outputs` are the chosen Signal LCC's pins, used to name the pin an issue is about. */

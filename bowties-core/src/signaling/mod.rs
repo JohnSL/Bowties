@@ -21,6 +21,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use crate::layout::channels::{ChannelBinding, ChannelRole};
+use crate::layout::facilities::canonical_node_key;
 
 /// A detected block in the facility's list, in travel order.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
@@ -193,6 +194,34 @@ pub struct BlockSignalsRequest {
     /// saved signal ID, so names and channels stay attached across edits.
     #[serde(default)]
     pub saved_signals: Vec<SavedSignalIdentity>,
+    /// The saved signals' masts and lamp pins as the board holds them, filled
+    /// by the backend from the layout. The check reads a mixed lamp from here,
+    /// and the preview's own-mast rule (a pin held only by the facility's own
+    /// masts is free to it) uses the masts.
+    #[serde(default)]
+    pub signal_boards: Vec<SavedSignalBoard>,
+}
+
+/// One saved signal's mast and its lamps' pins on the board.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedSignalBoard {
+    pub signal_id: String,
+    pub node_key: String,
+    pub mast: u32,
+    pub lamps: Vec<SignalLampRecord>,
+}
+
+/// One lamp (red or green) of a signal's mast: the pins its rules select on the
+/// board (one = settled, several = mixed, none = unset) and the pin as of the
+/// last Save, when that reading was settled.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SignalLampRecord {
+    pub lamp: compiler::SignalLamp,
+    pub pins: Vec<outputs::LampPin>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved_pin: Option<u32>,
 }
 
 /// The identity of one saved signal: its ID and the block it protects.
@@ -274,6 +303,9 @@ pub struct SignalPreview {
     /// support the selected style.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display: Option<SignalDisplay>,
+    /// Each lamp's board pins and saved pin, for a saved signal; empty otherwise.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lamps: Vec<SignalLampRecord>,
 }
 
 /// One transient selection of the existing role/style/binding mechanism.
@@ -284,6 +316,14 @@ pub struct SignalBindingSelection {
     pub role: ChannelRole,
     pub style: String,
     pub binding: ChannelBinding,
+    /// The output pins this selection picks for the signal's two lamps. They
+    /// are the pick, not part of the stored binding: the board owns the pins
+    /// once written.
+    /// `None` when the lamp has no pick yet.
+    #[serde(default)]
+    pub green_output: Option<u32>,
+    #[serde(default)]
+    pub red_output: Option<u32>,
 }
 
 /// Driver names used by the profile-declared two-driver RG appearance map.
@@ -573,6 +613,13 @@ pub enum ProposalIssue {
         node_key: String,
         output: u32,
     },
+    /// The lamp has no picked pin and the board shows it on several pins; the
+    /// user picks one, which is written to every rule.
+    SignalLampMixed {
+        signal_id: String,
+        lamp: compiler::SignalLamp,
+        pins: Vec<outputs::LampPin>,
+    },
     SignalOutputConflict {
         signal_id: String,
         node_key: String,
@@ -676,12 +723,31 @@ pub fn preview_block_signals_with_hardware(
 
     let mut unbound = false;
     for signal in &mut signals {
+        signal.lamps = request
+            .signal_boards
+            .iter()
+            .find(|board| board.signal_id == signal.signal_id)
+            .map(|board| board.lamps.clone())
+            .unwrap_or_default();
         let binding = request
             .bindings
             .iter()
             .find(|candidate| candidate.signal_id == signal.signal_id);
         match binding {
-            Some(binding) => project_signal_binding(signal, binding, &hardware, &[], &mut issues),
+            Some(binding) => {
+                // The facility's own saved masts on the chosen board never
+                // contest its pins, exactly as the compose treats them.
+                let own_masts: Vec<u32> = match &binding.binding {
+                    ChannelBinding::SignalLccRgOutputs { node_key } => request
+                        .signal_boards
+                        .iter()
+                        .filter(|board| canonical_node_key(&board.node_key) == canonical_node_key(node_key))
+                        .map(|board| board.mast)
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                project_signal_binding(signal, binding, &hardware, &own_masts, &mut issues)
+            }
             None => unbound = true,
         }
     }
@@ -728,12 +794,7 @@ fn project_signal_binding(
         return;
     }
 
-    let ChannelBinding::SignalLccRgOutputs {
-        node_key,
-        green_output,
-        red_output,
-    } = &selection.binding
-    else {
+    let ChannelBinding::SignalLccRgOutputs { node_key } = &selection.binding else {
         issues.push(ProposalIssue::InvalidSignalBinding {
             signal_id: signal.signal_id.clone(),
             reason: "The selected signal style requires one same-host red/green output binding."
@@ -777,6 +838,25 @@ fn project_signal_binding(
         appearances: appearances_for(&host.style.appearances),
     });
 
+    // A lamp with no pick that the board shows on several pins is mixed: the
+    // user picks one, and nothing else is checked until both lamps have a pin.
+    let (Some(green_output), Some(red_output)) = (&selection.green_output, &selection.red_output) else {
+        for record in signal.lamps.iter().filter(|record| record.pins.len() > 1) {
+            let picked = match record.lamp {
+                compiler::SignalLamp::Red => selection.red_output,
+                compiler::SignalLamp::Green => selection.green_output,
+                compiler::SignalLamp::Unused => Some(0),
+            };
+            if picked.is_none() {
+                issues.push(ProposalIssue::SignalLampMixed {
+                    signal_id: signal.signal_id.clone(),
+                    lamp: record.lamp,
+                    pins: record.pins.clone(),
+                });
+            }
+        }
+        return;
+    };
     if green_output == red_output {
         issues.push(ProposalIssue::DuplicateSignalOutputs {
             signal_id: signal.signal_id.clone(),

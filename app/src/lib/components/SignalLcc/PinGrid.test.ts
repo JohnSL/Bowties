@@ -56,13 +56,12 @@ describe('PinGrid', () => {
     expect(key?.querySelector('i.sibling')).not.toBeNull();
   });
 
-  it('exposes the held-outside mark and owner for focus return', () => {
+  it('exposes the owner for focus return', () => {
     renderGrid({
-      pinView: () => ({ state: 'outside', who: 'Mast 1', ariaLabel: 'x', mark: true, dataOwner: 'Mast 1', inspected: true }),
+      pinView: () => ({ state: 'outside', who: 'Mast 1', ariaLabel: 'x', dataOwner: 'Mast 1', inspected: true }),
     });
     const button = screen.getAllByRole('button')[0];
     expect(button.dataset.owner).toBe('Mast 1');
-    expect(button).toHaveTextContent('⚠');
     expect(button.classList.contains('inspected')).toBe(true);
   });
   it('draws a conflict pin as selected with a warning glyph and a visible sub-label, and keeps it clickable', async () => {
@@ -76,7 +75,7 @@ describe('PinGrid', () => {
     const conflict = screen.getByRole('button', { name: '#2 H1-G: This block, in conflict' });
     expect(conflict).toBeEnabled();
     expect(conflict).toHaveTextContent('Also used by signal mast 1 (Test)');
-    expect(conflict).toHaveTextContent('⚠');
+    expect(conflict.querySelector('[data-testid="attention-mark"]')).not.toBeNull();
     expect(conflict.classList.contains('conflict')).toBe(true);
     expect(document.querySelector('.pin-key')?.textContent).toContain('Selected · in conflict');
     await fireEvent.click(conflict);

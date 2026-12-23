@@ -161,7 +161,7 @@ describe('Panel editor Wiring step', () => {
     const own = await screen.findByRole('button', { name: '#9 H3-G: This block, in conflict: also used by Main ABS and Outside Bowties · “Yard lamp”' });
     expect(own).toBeEnabled();
     expect(own).toHaveTextContent('Also used by Main ABS and Outside Bowties · “Yard lamp”');
-    expect(own).toHaveTextContent('⚠');
+    expect(own.querySelector('[data-testid="attention-mark"]')).not.toBeNull();
     expect(own).toHaveClass('conflict');
     expect(screen.getByText('Selected · in conflict')).toBeInTheDocument();
     await fireEvent.click(own);
@@ -325,5 +325,29 @@ describe("Panel editor Wiring step: a block's facility warnings at the block (Sp
     expect(own).toHaveTextContent('Also used by Main ABS');
     expect(own).toHaveAccessibleName('#8 H2-L: This block, in conflict: also used by Main ABS');
     expect(within(row('Main 1')).getByText('warning')).toBeInTheDocument();
+  });
+
+  it('drops the pin-clash warning, in the lamp pane and on the row, when the block moves to a free pin', async () => {
+    mismatchesStore.replace({ mismatches: [], unchecked: [], pinClashes: [CLASH] }, 1);
+    await openSavedOnWiring();
+    await fireEvent.click(row('Main 1'));
+    const lampPane = screen.getByRole('region', { name: 'Lamp' });
+    expect(within(lampPane).getByText(/is also used by Main ABS/)).toBeInTheDocument();
+    expect(within(row('Main 1')).getByText('warning')).toBeInTheDocument();
+
+    await fireEvent.click(within(lampPane).getByRole('button', { name: /^#7 /, hidden: true }));
+
+    expect(within(lampPane).queryByText(/is also used by/)).toBeNull();
+    expect(within(row('Main 1')).queryByText('warning')).toBeNull();
+  });
+
+  it('brings the pin-clash warning back when the block returns to the clashing pin', async () => {
+    mismatchesStore.replace({ mismatches: [], unchecked: [], pinClashes: [CLASH] }, 1);
+    await openSavedOnWiring();
+    await fireEvent.click(row('Main 1'));
+    const lampPane = screen.getByRole('region', { name: 'Lamp' });
+    await fireEvent.click(within(lampPane).getByRole('button', { name: /^#7 /, hidden: true }));
+    await fireEvent.click(within(lampPane).getByRole('button', { name: /^#8 /, hidden: true }));
+    expect(within(lampPane).getByText(/is also used by Main ABS/)).toBeInTheDocument();
   });
 });

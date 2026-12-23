@@ -242,3 +242,15 @@ The editors' board facts are built from the same lenient claimant scan. Only a s
 ## 2026-12-20 note: the editor check is the Done check (Spec 022 S8c)
 
 Both editors run the same dry-run compose that Done runs, through one sequence (`facilityOrchestrator.runFacilityCheck`: sync drafts, compose, generation guard). The Panel editor now runs it on the wiring step and after each change, so a lamp blocked by a pin clash shows as blocked when the step opens, and Done stays unavailable while any lamp is blocked. The lamp's own contested pin reads "This block · also used by …" from the same claimant facts. There is no separate issues-only command and no frontend copy of `check_lamp`.
+
+## 2026-12-21 extension: signal lamp pins belong to the board (Spec 022 S8e)
+
+The 2026-11-25 principle now covers ABS signal lamps too. A lamp is a place in the mast's rules, and its pin is whatever the board's rules say. This amends the 2026-11-08 and 2026-11-22 binding payload. `signalLccRgOutputs` keeps only `nodeKey`; it no longer stores `redOutput` and `greenOutput`. Old files that still carry those fields load, and the fields are ignored. It also amends S8 D4's ABS clause: a pin changed on the board is taken in, and Done no longer puts the saved pin back.
+
+- One core reader (`signaling::outputs::mast_lamp_board_pins`) works out each lamp's pins per aspect, using the same recipe table (`MAST_RECIPE`) that the emit stage writes. It returns one of three shapes: one pin (settled), several pins (mixed), or none (unset). The saved compile, the editor seed, the pin-claimant lamp colour and the "pin as of the last Save" note all read through it. For that note, the reader runs over the saved-layer tree.
+- The lamp Lamp Selection leaves are node-read, so they are never facility expectations (ADR-0004 2026-12-21).
+- The core editor check (`project_signal_binding`) reports a mixed lamp, or a lamp whose pin another claimant also holds, as a blocking issue. Done is therefore gated by the same compose (S8c). An outside claimant counts as a conflict for ABS, as it already does for Panel (S8b).
+
+Rejected:
+- Keeping the stored pins and copying the board's pin into them. That leaves two copies of one fact, the copy step would stage a draft from a read path, and a stored pair cannot hold a mixed lamp.
+- Deciding mixed or conflict in the frontend. That would be a second Done gate.

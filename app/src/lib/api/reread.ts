@@ -140,6 +140,7 @@ export interface UncheckedFacilityDto {
   reason:
     | 'recordInconsistent'
     | 'signalWiringMissing'
+    | 'signalLampMixed'
     | 'logicGroupMissing'
     | 'blockChannelMissing'
     | 'occupancyEventsMissing'
@@ -148,6 +149,10 @@ export interface UncheckedFacilityDto {
     | 'nodeTreeMissing'
     | 'unsupportedScope';
   detail: string;
+  /** The signal (facility part id) the reason is about, when known. */
+  partId?: string;
+  /** The lamp the reason is about, when known. */
+  lamp?: 'red' | 'green';
 }
 
 /** A panel lamp whose pin another owner also selects (informational). */
@@ -165,6 +170,14 @@ export interface LayoutCheckDto {
   mismatches: MismatchDto[];
   unchecked: UncheckedFacilityDto[];
   pinClashes: PinClashDto[];
+  /** Each ABS signal channel's lamp pins on its board, keyed by channel id; a lamp not settled on one pin is absent. */
+  signalBoardPins?: Record<string, SignalBoardPins>;
+}
+
+/** The pins an ABS signal's lamps use on its board. */
+export interface SignalBoardPins {
+  red?: number;
+  green?: number;
 }
 
 /** The layout check for the open layout; all lists empty when none is open. */

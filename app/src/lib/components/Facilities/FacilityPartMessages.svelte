@@ -18,9 +18,11 @@
   import type { ComposedEdit } from '$lib/api/signaling';
   import type { FacilityWarning } from '$lib/layout';
   import { toCanonicalNodeKey } from '$lib/utils/nodeKey';
+  import type { PartHolds } from '$lib/utils/facilityWarningParts';
+  import AttentionMark from '$lib/components/Attention/AttentionMark.svelte';
   import FacilityEditorWarnings from './FacilityEditorWarnings.svelte';
 
-  let { facilityId, edits, partId, messages = [], select }: {
+  let { facilityId, edits, partId, messages = [], select, holds }: {
     facilityId: string;
     edits: ComposedEdit[];
     /** The selected part whose facility warnings to show. */
@@ -28,6 +30,8 @@
     messages?: PartMessage[];
     /** Narrow the part's facility warnings (for example to the selected lamp). */
     select?: (warning: FacilityWarning) => boolean;
+    /** Where the editor holds each part's output; see FacilityEditorWarnings. */
+    holds?: PartHolds;
   } = $props();
 
   const blocking = $derived(messages.filter((message) => message.severity === 'blocking'));
@@ -45,13 +49,14 @@
   <div class="part-message blocking" role="alert">{message.text}</div>
 {/each}
 {#each warnings as message (message.text)}
-  <div class="part-message warning"><span aria-hidden="true">⚠ </span>{message.text}</div>
+  <div class="part-message warning">{message.text}<AttentionMark /></div>
 {/each}
 <FacilityEditorWarnings
   {facilityId}
   {edits}
   show="part"
   {partId}
+  {holds}
   select={(warning) => !repeatsBlockingClash(warning) && (select?.(warning) ?? true)}
 />
 

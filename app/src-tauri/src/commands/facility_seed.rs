@@ -6,7 +6,7 @@ use bowties_core::facility_check::{lamp_selection, saved_block_signals_input, sa
 use bowties_core::layout::facilities::LitWhen;
 use bowties_core::layout::state::LayoutState;
 use bowties_core::node_key::NodeKey;
-use bowties_core::signaling::compiler::SignalWiring;
+use bowties_core::facility_check::SavedSignalWiring;
 use bowties_core::signaling::BlockSignalsRequest;
 use serde::Serialize;
 
@@ -38,7 +38,7 @@ pub struct SeedPanelEntry {
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum FacilityEditSeed {
-    BlockSignals { line: BlockSignalsRequest, wiring: Vec<SignalWiring> },
+    BlockSignals { line: BlockSignalsRequest, wiring: Vec<SavedSignalWiring> },
     Panel { entries: Vec<SeedPanelEntry> },
 }
 
@@ -131,6 +131,15 @@ mod tests {
                 }
             }
         }
+        let mut tree = build_node_config_tree("05.01.01.01.07.00", &lcc_rs::cdi::parser::parse_cdi(CDI).unwrap());
+        for seg in &mut tree.segments {
+            zero(&mut seg.children);
+        }
+        set_pin(&mut tree, &format!("Direct Lamp Control/Lamp[{row}]/Lamp Selection"), pin);
+        tree
+    }
+
+    fn set_pin(tree: &mut NodeConfigTree, path: &str, pin: i64) {
         fn set(nodes: &mut [ConfigNode], at: (u8, u32), value: i64) {
             for n in nodes {
                 match n {
@@ -140,18 +149,10 @@ mod tests {
                 }
             }
         }
-        let mut tree = build_node_config_tree("05.01.01.01.07.00", &lcc_rs::cdi::parser::parse_cdi(CDI).unwrap());
-        for seg in &mut tree.segments {
-            zero(&mut seg.children);
-        }
-        let at = LeafPathIndex::new(&tree)
-            .leaf(&format!("Direct Lamp Control/Lamp[{row}]/Lamp Selection"))
-            .map(|l| (l.space, l.address))
-            .unwrap();
+        let at = LeafPathIndex::new(tree).leaf(path).map(|l| (l.space, l.address)).unwrap();
         for seg in &mut tree.segments {
             set(&mut seg.children, at, pin);
         }
-        tree
     }
 
     fn layout(facilities: Vec<Facility>, channels: Vec<InformationChannel>) -> LayoutState {
@@ -179,7 +180,12 @@ mod tests {
             HashMap::new(),
             HashMap::new(),
         );
-        layout.set_config_tree(NodeKey::parse(BOARD).unwrap(), board_with_pin(5, 9));
+        let mut board = board_with_pin(5, 9);
+        // The board's rules moved mast 1's red to #10 (the channel binding no longer names pins).
+        for (rule, slot, pin) in [(1, 1, 10), (2, 1, 10), (2, 2, 1), (3, 1, 1)] {
+            set_pin(&mut board, &format!("Rule to Aspect/Mast[1]/Rule[{rule}]/Appearance[{slot}]/Lamp Selection"), pin);
+        }
+        layout.set_config_tree(NodeKey::parse(BOARD).unwrap(), board);
         layout
     }
 
@@ -243,8 +249,6 @@ mod tests {
             block("blk-2", 2),
             channel("ch-sig-a", ChannelRole::SignalIndication, ChannelBinding::SignalLccRgOutputs {
                 node_key: BOARD.into(),
-                green_output: 1,
-                red_output: 3,
             }),
             channel("lamp-5", ChannelRole::LampIndicator, ChannelBinding::LampRow { node_key: BOARD.into(), row_ordinal: 5 }),
             channel("lamp-7", ChannelRole::LampIndicator, ChannelBinding::LampRow { node_key: BOARD.into(), row_ordinal: 7 }),
@@ -263,7 +267,7 @@ mod tests {
         assert_eq!(v["line"]["blocks"][0]["blockId"], "blk-1");
         assert_eq!(
             v["wiring"],
-            serde_json::json!([{ "signalId": "sig-a", "nodeKey": BOARD, "redOutput": 3, "greenOutput": 1 }])
+            serde_json::json!([{ "signalId": "sig-a", "nodeKey": BOARD, "redOutput": 10, "greenOutput": 1 }])
         );
     }
 

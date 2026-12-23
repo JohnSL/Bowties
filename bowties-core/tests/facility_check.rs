@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
 use bowties_core::facility_check::{
-    compile_saved_facility, saved_block_signals_input, saved_panel_input, CannotCheckReason, SavedFacilityCompile,
-    SavedPanelEntry, SavedPanelLamp,
+    compile_saved_facility, saved_block_signals_input, saved_panel_input, saved_signal_boards_from_layout, signal_board_pins_by_channel, CannotCheckReason, SavedFacilityCompile,
+    SavedPanelEntry, SavedPanelLamp, SavedSignalWiring,
 };
 use bowties_core::layout::channels::{
     ChannelBinding, ChannelOwnership, ChannelRole, ChannelsDocument, InformationChannel,
@@ -101,7 +101,7 @@ fn set_event(tree: &mut NodeConfigTree, path: &str, bytes: [u8; 8]) {
 
 /// A Signal-LCC with every mast unused, set-aspect events on masts 1 and 2 and a
 /// Link Address on each of them.
-fn board_tree() -> NodeConfigTree {
+fn bare_board_tree() -> NodeConfigTree {
     let mut tree = build_node_config_tree("05.01.01.01.07.00", &parse_cdi(CDI).expect("CDI parses"));
     for seg in &mut tree.segments {
         zero_ints(&mut seg.children);
@@ -117,6 +117,25 @@ fn board_tree() -> NodeConfigTree {
         set_event(&mut tree, &mast_link_address_path(u32::from(mast)), [3, 0, 0, 0, 0, 0, mast, 0]);
     }
     tree
+}
+
+/// The bare board with the lamps as Bowties wrote them: mast 1 red #3 / green #1,
+/// mast 2 red #4 / green #2.
+fn board_tree() -> NodeConfigTree {
+    let mut tree = bare_board_tree();
+    set_mast_lamps(&mut tree, 1, 3, 1);
+    set_mast_lamps(&mut tree, 2, 4, 2);
+    tree
+}
+
+/// The lamp slots the recipe writes on `mast`, with red on `red` and green on `green`
+/// (Stop: red; Approach: red, green; Clear: green).
+fn set_mast_lamps(tree: &mut NodeConfigTree, mast: u32, red: i64, green: i64) {
+    let slot = |rule: u32, slot: u32| format!("Rule to Aspect/Mast[{mast}]/Rule[{rule}]/Appearance[{slot}]/Lamp Selection");
+    set_int(tree, &slot(1, 1), red);
+    set_int(tree, &slot(2, 1), red);
+    set_int(tree, &slot(2, 2), green);
+    set_int(tree, &slot(3, 1), green);
 }
 
 fn event_leaf(name: &str, path: Vec<String>, hex: &str) -> ConfigNode {
@@ -224,14 +243,14 @@ fn block_channel(id: &str, input: u32) -> InformationChannel {
     }
 }
 
-fn signal_channel(id: &str, green: u32, red: u32) -> InformationChannel {
+fn signal_channel(id: &str) -> InformationChannel {
     InformationChannel {
         id: id.to_string(),
         name: id.to_string(),
         role: ChannelRole::SignalIndication,
         style: "two-driver-rg-signal".to_string(),
         ownership: ChannelOwnership::UserOwned,
-        binding: ChannelBinding::SignalLccRgOutputs { node_key: BOARD.to_string(), green_output: green, red_output: red },
+        binding: ChannelBinding::SignalLccRgOutputs { node_key: BOARD.to_string() },
     }
 }
 
@@ -326,8 +345,8 @@ fn channels() -> Vec<InformationChannel> {
     vec![
         block_channel("blk-1", 1),
         block_channel("blk-2", 2),
-        signal_channel("ch-sig-a", 1, 3),
-        signal_channel("ch-sig-b", 2, 4),
+        signal_channel("ch-sig-a"),
+        signal_channel("ch-sig-b"),
     ]
 }
 
@@ -354,7 +373,15 @@ fn proposal_compile(layout: &LayoutState) -> bowties_core::signaling::compiler::
     let profiles = HashMap::from([(make_profile_key("RR-CirKits, Inc.", "Signal-LCC"), Some(profile))]);
     compile_block_signals(&CompileInput {
         line,
-        wiring,
+        wiring: wiring
+            .iter()
+            .map(|w| SignalWiring {
+                signal_id: w.signal_id.clone(),
+                node_key: w.node_key.clone(),
+                red_output: w.red_output.expect("fixture red pin"),
+                green_output: w.green_output.expect("fixture green pin"),
+            })
+            .collect(),
         hardware: signal_hardware_facts(&trees, &profiles),
         nodes: vec![node_slot_facts(BOARD, &trees[&NodeKey::parse(BOARD).unwrap()], &[])],
         occupancy: vec![
@@ -383,7 +410,8 @@ fn a_saved_two_signal_facility_produces_the_proposal_compiles_edits() {
         SavedFacilityCompile::Produced { facility_id, name, node_read, .. } => {
             assert_eq!(facility_id, FACILITY);
             assert_eq!(name, "Main ABS");
-            assert!(node_read.is_empty(), "an ABS facility reads nothing it also writes");
+            assert_eq!(node_read.len(), 8, "each mast's four lamp slots are read from the board");
+            assert!(node_read.contains(&(BOARD.to_string(), "Rule to Aspect/Mast[2]/Rule[2]/Appearance[2]/Lamp Selection".to_string())));
         }
         other => panic!("expected a produced compile, got {other:?}"),
     }
@@ -395,7 +423,7 @@ fn drift_on_the_facilitys_own_mast_leaves_the_produced_edits_unchanged() {
     let original = produced_edits(compile_saved_facility(&saved_layout(), FACILITY));
     let mut drifted = board_tree();
     set_int(&mut drifted, &mast_processing_path(1), 1);
-    set_int(&mut drifted, "Rule to Aspect/Mast[1]/Rule[1]/Appearance[1]/Lamp Selection", 7);
+    set_int(&mut drifted, "Rule to Aspect/Mast[1]/Rule[1]/Track Speed", 7);
 
     let after = produced_edits(compile_saved_facility(&layout_with(channels(), drifted), FACILITY));
 
@@ -426,12 +454,109 @@ fn a_signal_without_its_wiring_binding_cannot_be_checked() {
     let result = compile_saved_facility(&layout_with(all, board_tree()), FACILITY);
 
     match result {
-        SavedFacilityCompile::CannotCheck { facility_id, name, node_keys, reason, detail } => {
+        SavedFacilityCompile::CannotCheck { facility_id, name, node_keys, reason, detail, .. } => {
             assert_eq!(facility_id, FACILITY);
             assert_eq!(name, "Main ABS");
             assert_eq!(node_keys, vec![BOARD.to_string()]);
             assert_eq!(reason, CannotCheckReason::SignalWiringMissing);
             assert!(detail.contains("Main 2 West"), "detail names the signal: {detail}");
+        }
+        other => panic!("expected CannotCheck, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_signals_pins_are_read_from_the_board_not_the_binding() {
+    // The binding still says red #3; the board's rules moved mast 1's red to #8.
+    let mut board = board_tree();
+    set_mast_lamps(&mut board, 1, 8, 1);
+
+    let (_, wiring) = saved_block_signals_input(&layout_with(channels(), board), FACILITY).expect("saved input maps");
+
+    let a = wiring.iter().find(|w| w.signal_id == "sig-a").expect("sig-a is wired");
+    assert_eq!((a.red_output, a.green_output), (Some(8), Some(1)));
+}
+
+#[test]
+fn a_signal_channels_board_pins_follow_the_board_and_are_never_saved() {
+    // The board's rules moved mast 1's red to #8; the binding stores no pins.
+    let mut board = board_tree();
+    set_mast_lamps(&mut board, 1, 8, 1);
+    let layout = layout_with(channels(), board);
+
+    let by_channel = signal_board_pins_by_channel(&layout);
+
+    let a = by_channel.get("ch-sig-a").expect("a signal channel has pins");
+    assert_eq!((a.red, a.green), (Some(8), Some(1)));
+    let yaml = serde_yaml_ng::to_string(layout.effective_channels()).unwrap();
+    assert!(!yaml.contains("boardPins") && !yaml.contains("redOutput") && !yaml.contains("red:"), "{yaml}");
+}
+
+#[test]
+fn the_layout_check_carries_each_signal_channels_board_pins() {
+    let mut board = board_tree();
+    set_mast_lamps(&mut board, 1, 8, 1);
+    let layout = layout_with(channels(), board);
+
+    let check = derive_layout_mismatches(&layout);
+
+    let a = check.signal_board_pins.get("ch-sig-a").expect("a signal channel has pins in the check");
+    assert_eq!((a.red, a.green), (Some(8), Some(1)));
+    assert_eq!(check.signal_board_pins, signal_board_pins_by_channel(&layout));
+}
+
+#[test]
+fn a_lamp_on_different_pins_or_no_pin_gives_no_pin_and_cannot_be_checked() {
+    // Mast 1's red is on #8 in Stop but #3 in Approach; mast 2's green is unset everywhere.
+    let mut board = board_tree();
+    set_int(&mut board, "Rule to Aspect/Mast[1]/Rule[1]/Appearance[1]/Lamp Selection", 8);
+    set_mast_lamps(&mut board, 2, 4, 0);
+    let layout = layout_with(channels(), board);
+
+    let (_, wiring) = saved_block_signals_input(&layout, FACILITY).expect("saved input maps");
+
+    let pins = |id: &str| {
+        let w = wiring.iter().find(|w| w.signal_id == id).expect("wired");
+        (w.red_output, w.green_output)
+    };
+    assert_eq!(pins("sig-a"), (None, Some(1)));
+    assert_eq!(pins("sig-b"), (Some(4), None));
+    match compile_saved_facility(&layout, FACILITY) {
+        SavedFacilityCompile::CannotCheck { reason, detail, .. } => {
+            assert_eq!(reason, CannotCheckReason::SignalLampMixed);
+            assert!(detail.contains("Main 1 West"), "detail names the signal: {detail}");
+        }
+        other => panic!("expected CannotCheck, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_lamp_set_to_different_pins_is_reported_as_mixed_not_as_missing_wiring() {
+    // Mast 1's red is on #8 in Stop but #3 in Approach; every other lamp is settled.
+    let mut board = board_tree();
+    set_int(&mut board, "Rule to Aspect/Mast[1]/Rule[1]/Appearance[1]/Lamp Selection", 8);
+    let layout = layout_with(channels(), board);
+
+    match compile_saved_facility(&layout, FACILITY) {
+        SavedFacilityCompile::CannotCheck { reason, detail, .. } => {
+            assert_eq!(reason, CannotCheckReason::SignalLampMixed);
+            assert!(detail.contains("Main 1 West"), "detail names the signal: {detail}");
+        }
+        other => panic!("expected CannotCheck, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_mixed_lamp_names_its_signal_and_lamp_in_the_cannot_check() {
+    let mut board = board_tree();
+    set_int(&mut board, "Rule to Aspect/Mast[1]/Rule[1]/Appearance[1]/Lamp Selection", 8);
+    let layout = layout_with(channels(), board);
+
+    match compile_saved_facility(&layout, FACILITY) {
+        SavedFacilityCompile::CannotCheck { part, .. } => {
+            let part = part.expect("a mixed lamp names its part");
+            assert_eq!(part.part_id, "sig-a");
+            assert_eq!(part.lamp, SignalLamp::Red);
         }
         other => panic!("expected CannotCheck, got {other:?}"),
     }
@@ -463,13 +588,14 @@ fn the_saved_mapping_is_the_line_and_wiring_the_editor_builds() {
         release: vec![],
         bindings: vec![],
         saved_signals: vec![],
+        signal_boards: vec![],
     };
     assert_eq!(serde_json::to_value(&line).unwrap(), serde_json::to_value(&expected_line).unwrap());
     assert_eq!(
         wiring,
         vec![
-            SignalWiring { signal_id: "sig-a".into(), node_key: BOARD.into(), red_output: 3, green_output: 1 },
-            SignalWiring { signal_id: "sig-b".into(), node_key: BOARD.into(), red_output: 4, green_output: 2 },
+            SavedSignalWiring { signal_id: "sig-a".into(), node_key: BOARD.into(), red_output: Some(3), green_output: Some(1) },
+            SavedSignalWiring { signal_id: "sig-b".into(), node_key: BOARD.into(), red_output: Some(4), green_output: Some(2) },
         ]
     );
 }
@@ -534,7 +660,7 @@ fn panel_facility(record: PanelRecord) -> Facility {
 
 /// The board as a panel leaves it: lamp rows 5 and 7 select pins 9 and 3.
 fn panel_board() -> NodeConfigTree {
-    let mut tree = board_tree();
+    let mut tree = bare_board_tree();
     set_int(&mut tree, "Direct Lamp Control/Lamp[5]/Lamp Selection", 9);
     set_int(&mut tree, "Direct Lamp Control/Lamp[7]/Lamp Selection", 3);
     tree
@@ -670,7 +796,7 @@ fn check_panel(channels: Vec<InformationChannel>, record: PanelRecord) -> SavedF
 #[test]
 fn a_lamp_channel_not_bound_to_a_lamp_row_cannot_be_checked() {
     let mut all = panel_channels();
-    all[3].binding = ChannelBinding::SignalLccRgOutputs { node_key: BOARD.to_string(), green_output: 1, red_output: 2 };
+    all[3].binding = ChannelBinding::SignalLccRgOutputs { node_key: BOARD.to_string() };
 
     let (node_keys, reason) = cannot_check(check_panel(all, panel_record()));
 
@@ -860,24 +986,46 @@ fn a_drifted_abs_mast_mismatch_names_the_signal_that_produced_it() {
 }
 
 #[test]
-fn a_drifted_abs_lamp_mismatch_names_the_lamp_and_aspect_that_produced_it() {
-    let layout = saved_layout();
-    let tree = layout.effective_config_tree(&NodeKey::parse(BOARD).unwrap()).unwrap().into_owned();
+fn a_drifted_unused_abs_lamp_slot_names_the_lamp_and_aspect_that_produced_it() {
+    // Stop lights only red, so its second appearance slot is expected unused (0).
+    let mut board = board_tree();
+    set_int(&mut board, "Rule to Aspect/Mast[1]/Rule[1]/Appearance[2]/Lamp Selection", 6);
+    let layout = layout_with(channels(), board.clone());
+
     let found = derive_layout_mismatches(&layout).mismatches;
-    let role_at = |rule: u32| {
-        let path = format!("Rule to Aspect/Mast[1]/Rule[{rule}]/Appearance[1]/Lamp Selection");
-        let at = location(&tree, &path);
-        found
-            .iter()
-            .find(|m| (m.expectation.space, m.expectation.offset) == at)
-            .unwrap_or_else(|| panic!("rule {rule} lamp drifted"))
-            .expectation
-            .role
-            .clone()
+
+    let at = location(&board, "Rule to Aspect/Mast[1]/Rule[1]/Appearance[2]/Lamp Selection");
+    let slot = found
+        .iter()
+        .find(|m| (m.expectation.space, m.expectation.offset) == at)
+        .expect("the unused slot drifted");
+    assert_eq!(
+        slot.expectation.role,
+        Some(FieldRole::SignalLamp { lamp: SignalLamp::Unused, lamp_index: 2, aspect: SignalAspect::Stop })
+    );
+}
+
+#[test]
+fn a_lamp_moved_on_the_board_is_accepted_and_the_facility_keeps_the_boards_pin() {
+    // Mast 1's red moved from #3 to #8 in every rule it appears in.
+    let mut board = board_tree();
+    set_mast_lamps(&mut board, 1, 8, 1);
+    let layout = layout_with(channels(), board);
+
+    let lamp_mismatches: Vec<_> = derive_layout_mismatches(&layout)
+        .mismatches
+        .into_iter()
+        .filter(|m| matches!(m.expectation.role, Some(FieldRole::SignalLamp { lamp, .. }) if lamp != SignalLamp::Unused))
+        .collect();
+    assert!(lamp_mismatches.is_empty(), "a moved lamp is not a mismatch: {lamp_mismatches:?}");
+
+    let edits = produced_edits(compile_saved_facility(&layout, FACILITY));
+    let written = |path: &str| {
+        edits.iter().find(|e| e.path == path).map(|e| e.value.clone()).unwrap_or_else(|| panic!("{path} is written"))
     };
-    // sig-a: red output 3, green output 1.
-    assert_eq!(role_at(1), Some(FieldRole::SignalLamp { lamp: SignalLamp::Red, lamp_index: 1, aspect: SignalAspect::Stop }));
-    assert_eq!(role_at(3), Some(FieldRole::SignalLamp { lamp: SignalLamp::Green, lamp_index: 1, aspect: SignalAspect::Clear }));
+    assert_eq!(written("Rule to Aspect/Mast[1]/Rule[1]/Appearance[1]/Lamp Selection"), EditValue::Int { value: 8 });
+    assert_eq!(written("Rule to Aspect/Mast[1]/Rule[2]/Appearance[1]/Lamp Selection"), EditValue::Int { value: 8 });
+    assert_eq!(written("Rule to Aspect/Mast[1]/Rule[3]/Appearance[1]/Lamp Selection"), EditValue::Int { value: 1 });
 }
 
 #[test]
@@ -1090,7 +1238,7 @@ fn a_panel_lamp_pin_that_a_mast_also_drives_is_a_clash_naming_the_mast() {
             entry_id: "e1".into(),
             node_key: BOARD.into(),
             pin: 9,
-            claimant: PinClaimant::Mast { mast: 1, facility: None, part_id: None, lamp: None },
+            claimant: PinClaimant::Mast { mast: 1, facility: None, part_id: None, lamp: Some(SignalLamp::Red) },
         }]
     );
 }
@@ -1212,4 +1360,39 @@ fn the_layout_check_carries_the_pin_clashes_with_the_mismatches_and_unchecked() 
 
     assert_eq!(check.pin_clashes, panel_pin_clashes(&layout));
     assert_eq!(check.pin_clashes.len(), 1);
+}
+
+#[test]
+fn a_signals_board_record_has_the_board_pins_and_the_pin_as_of_the_last_save() {
+    use bowties_core::layout::node_snapshot::{CaptureStatus, CdiReference, NodeSnapshot, NodeSnapshotLifecycle, SnipSnapshot};
+    use bowties_core::signaling::compiler::{SignalAspect, SignalLamp};
+    use bowties_core::signaling::outputs::LampPin;
+
+    // The saved layer has mast 1's red on #3; the board (captured) moved it to #8.
+    let mut layout = layout_with(channels(), board_tree());
+    let key = NodeKey::parse(BOARD).unwrap();
+    layout.commit_saved_nodes(&[NodeSnapshot {
+        node_key: BOARD.to_string(),
+        node_id: None,
+        profile_stem: None,
+        lifecycle: NodeSnapshotLifecycle::Persisted,
+        captured_at: "2026-12-20T00:00:00Z".to_string(),
+        capture_status: CaptureStatus::Complete,
+        missing: Vec::new(),
+        snip: SnipSnapshot::default(),
+        cdi_ref: CdiReference { cache_key: "c".into(), version: "v".into(), fingerprint: "f".into() },
+        config: BTreeMap::new(),
+        producer_identified_events: Vec::new(),
+    }]);
+    let mut moved = board_tree();
+    set_mast_lamps(&mut moved, 1, 8, 1);
+    layout.set_config_tree(key, moved);
+
+    let boards = saved_signal_boards_from_layout(&layout, FACILITY);
+
+    let a = boards.iter().find(|b| b.signal_id == "sig-a").expect("sig-a has a board record");
+    assert_eq!((a.node_key.as_str(), a.mast), (BOARD, 1));
+    let red = a.lamps.iter().find(|l| l.lamp == SignalLamp::Red).expect("red");
+    assert_eq!(red.pins, vec![LampPin { pin: 8, aspects: vec![SignalAspect::Stop, SignalAspect::Approach] }]);
+    assert_eq!(red.saved_pin, Some(3));
 }

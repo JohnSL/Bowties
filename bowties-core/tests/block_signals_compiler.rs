@@ -1728,3 +1728,19 @@ fn emit_stage_writes_the_edits_of_a_resolved_two_signal_line_without_any_board_f
     };
     assert_eq!(emit_block_signals(&emit), compiled.edits);
 }
+
+#[test]
+fn a_picked_lamp_pin_is_written_to_every_rule_that_lights_the_lamp() {
+    // The board showed red mixed; the user picked pin 10 for red.
+    let result = compile_block_signals(&input());
+    assert_eq!(result.issues, vec![]);
+    let lamp_edits = |slot: &str| -> Vec<(String, EditValue)> {
+        pairs(&result).into_iter().filter(|(path, _)| path.ends_with(slot)).collect()
+    };
+    let rule = |r: u32, a: u32| format!("Rule to Aspect/Mast[1]/Rule[{r}]/Appearance[{a}]/Lamp Selection");
+    let value_at = |path: String| lamp_edits(&path).into_iter().next().map(|(_, v)| v);
+    assert_eq!(value_at(rule(1, 1)), Some(int(10)), "Stop lights red");
+    assert_eq!(value_at(rule(2, 1)), Some(int(10)), "Approach lights red");
+    assert_eq!(value_at(rule(2, 2)), Some(int(9)), "Approach lights green");
+    assert_eq!(value_at(rule(3, 1)), Some(int(9)), "Clear lights green");
+}

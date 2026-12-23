@@ -330,6 +330,20 @@ describe('panelEditorOrchestrator edit', () => {
     expect(store.lampFor('e2')).toBeNull();
   });
 
+  it('Edit runs the Done check on open, so the Wiring step shows a clash before it is opened (S8e F14)', async () => {
+    panelWiringFactsMock.mockResolvedValue(facts());
+    const issue = { code: 'pinOwnedElsewhere' as const, entryId: 'e1', nodeKey: NODE, output: 9, detail: 'Pin 9 is used by Main ABS.' };
+    composePanelMock.mockReset();
+    composePanelMock.mockResolvedValue({ edits: [], assignments: [], issues: [issue] });
+    await panelEditorOrchestratorStartEdit(SAVED);
+    expect(store.step).toBe('blocks');
+    expect(composePanelMock).toHaveBeenCalledTimes(1);
+    expect(store.issues).toEqual([issue]);
+    expect(store.stepBar.blocked).toBe(1);
+    await actions.goTo('wiring');
+    expect(panelWiringFactsMock).toHaveBeenCalledTimes(1);
+  });
+
   it('follows saved entries to their boards before and after wiring facts arrive without staging changes', async () => {
     const otherNode = '050101010102';
     getFacilityEditSeedMock.mockResolvedValue({
@@ -341,11 +355,12 @@ describe('panelEditorOrchestrator edit', () => {
     });
     let resolveFacts!: (value: PanelWiringFacts) => void;
     panelWiringFactsMock.mockReturnValue(new Promise((resolve) => { resolveFacts = resolve; }));
-    await actions.startPanelEdit(SAVED);
+    // Facts load when the editor opens (S8e F14); Next: Wiring waits on that same load.
+    const opening = actions.startPanelEdit(SAVED);
+    await vi.waitFor(() => expect(panelWiringFactsMock).toHaveBeenCalledTimes(1));
     const entries = JSON.parse(JSON.stringify(store.entries));
     const deltas = JSON.parse(JSON.stringify(facilitiesStore.collectDeltas()));
     const loading = actions.goTo('wiring');
-    await vi.waitFor(() => expect(panelWiringFactsMock).toHaveBeenCalledTimes(1));
 
     actions.selectEntry('e2');
     expect(store.boardNodeKey).toBe(otherNode);
@@ -354,6 +369,7 @@ describe('panelEditorOrchestrator edit', () => {
       ...facts(),
       boards: [...facts().boards, { ...facts().boards[0], nodeKey: otherNode }],
     });
+    await opening;
     await loading;
     expect(store.boardNodeKey).toBe(otherNode);
     actions.selectEntry('e1');

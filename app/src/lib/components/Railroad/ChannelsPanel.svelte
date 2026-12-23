@@ -132,6 +132,7 @@ import { eventStateStore } from '$lib/stores/eventState.svelte';
                 channelState={channelStates.get(channel.id) ?? { kind: 'unknown' }}
                 usedBy={usedBy?.(channel.id)}
                 mismatches={effectiveLayoutStore.mismatchesForChannel(channel.id)}
+                boardPins={effectiveLayoutStore.signalBoardPins(channel.id)}
                 onRename={handleRename}
                 {nodeTree}
               />

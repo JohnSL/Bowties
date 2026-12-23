@@ -205,7 +205,7 @@ export function buildTrackModel(input: TrackInput): TrackModel {
       sy: (signal.governs === 'eastward' ? 1 : -1) as 1 | -1,
       selected: !summaryMode && signal.signalId === input.selectedSignalId,
       issueCount: summaryMode ? 0 : input.issueCounts?.[signal.signalId] ?? 0,
-      warned: !summaryMode && (input.warnedSignalIds?.includes(signal.signalId) ?? false),
+      warned: input.warnedSignalIds?.includes(signal.signalId) ?? false,
       protects: signal.protectedBlockIds.map((id) => nameOf.get(id) ?? id).join(', '),
     }];
   });

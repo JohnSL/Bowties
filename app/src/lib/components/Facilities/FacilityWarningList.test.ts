@@ -34,7 +34,7 @@ describe('FacilityWarningList', () => {
   it('has no Done list when Done changes nothing back', () => {
     render(FacilityWarningList, { warnings: [clash, unchecked], editor: true });
     expect(screen.queryByRole('list', { name: 'Done changes these board values back' })).toBeNull();
-    expect(screen.getByText(/Done may change values set outside Bowties/)).toBeInTheDocument();
+    expect(screen.getByText(/Done writes the facility's settings to the board/)).toBeInTheDocument();
   });
 
   it('says what Done changes the board value to when it is not the saved setting', () => {

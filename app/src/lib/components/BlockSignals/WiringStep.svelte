@@ -24,8 +24,9 @@
   import { trackInputFor } from './trackInput';
   import { attentionText, issueText, lampOfWarning } from './wiringText';
   import FacilityPartMessages, { type PartMessage } from '$lib/components/Facilities/FacilityPartMessages.svelte';
-  import { warnedPartIds, warningsForPart } from '$lib/utils/facilityWarningParts';
-  import type { IssueNaming } from '$lib/utils/wiringIssueText';
+  import { warnedPartIds, warningsForPart, withoutResolvedByEdit, type LampHolds } from '$lib/utils/facilityWarningParts';
+  import AttentionMark from '$lib/components/Attention/AttentionMark.svelte';
+  import { aspectDisplayNames, lampPinConflictText, savedPinNoteText, type IssueNaming } from '$lib/utils/wiringIssueText';
   import { pinLegend, pinView, type PinHold, type PinViewContext } from '$lib/utils/pinView';
 
   type Lamp = 'red' | 'green';
@@ -64,30 +65,70 @@
 
   const attention = $derived(signal ? view.wiringAttentionFor(signal.signalId) : []);
   const nextUnwiredId = $derived(signal ? view.nextAttentionSignalId(signal.signalId) : null);
+  /** The lamp's mixed board reading, while it has no pick. */
+  const mixedOf = (lamp: Lamp) => {
+    const item = attention.find((candidate) => candidate.kind === 'mixed' && candidate.issue.lamp === lamp);
+    return item?.kind === 'mixed' ? item.issue : null;
+  };
+  /** The selected mixed lamp's board pins that another user holds: with no picked pin, nothing else names them. */
+  const mixedPinConflicts = $derived<PartMessage[]>(
+    (mixedOf(selectedLamp)?.pins ?? []).flatMap((reading) => {
+      const output = host?.outputs.find((candidate) => candidate.ordinal === reading.pin);
+      const text = output ? lampPinConflictText(output.label, output.claimants ?? [], naming) : null;
+      return text ? [{ severity: 'blocking', text } as PartMessage] : [];
+    }),
+  );
+  /** The selected lamp's note when the board has moved its pin off the saved one (the board's pin is kept). */
+  const savedPinNotes = $derived<PartMessage[]>(
+    (['red', 'green'] as const).flatMap((lamp) => {
+      const pin = pinOf(lamp);
+      const saved = signal?.lamps?.find((entry) => entry.lamp === lamp)?.savedPin;
+      return lamp === selectedLamp && pin !== null && saved !== undefined && saved !== pin
+        ? [{ severity: 'warning', text: savedPinNoteText(lamp, pin, saved, host?.outputs ?? []) } as PartMessage]
+        : [];
+    }),
+  );
   /** The signal's blocking messages; an in-use pin carries its pin so the clash warning is not repeated. */
   const partMessages = $derived<PartMessage[]>([
-    ...attention.map((item): PartMessage => ({
-      severity: 'blocking',
-      text: attentionText(item, host?.outputs ?? [], naming),
-      clashPin:
-        item.kind === 'issue' && item.issue.bindingIssue?.kind === 'signalOutputConflict' && wiring
-          ? { nodeKey: wiring.nodeKey, output: item.issue.bindingIssue.output }
-          : undefined,
-    })),
+    ...attention
+      .filter((item) => item.kind !== 'mixed' || item.issue.lamp === selectedLamp)
+      .map((item): PartMessage => ({
+        severity: 'blocking',
+        text: attentionText(item, host?.outputs ?? [], naming),
+        clashPin:
+          item.kind === 'issue' && item.issue.bindingIssue?.kind === 'signalOutputConflict' && wiring
+            ? { nodeKey: wiring.nodeKey, output: item.issue.bindingIssue.output }
+            : undefined,
+      })),
     ...view.facilityWiringIssues.map((issue): PartMessage => ({ severity: 'blocking', text: issueText(issue, host?.outputs ?? [], naming) })),
+    ...mixedPinConflicts,
+    ...savedPinNotes,
   ]);
 
-  /** The facility's warnings about the selected signal (a saved facility only); each lamp and the lamp pane read them. */
-  const signalWarnings = $derived(
-    signal && view.mode === 'edit' ? warningsForPart(effectiveLayoutStore.facilityWarnings(view.facilityId), signal.signalId) : [],
+  /** The pins the edit holds for each signal's lamps: a warning about a lamp the edit has picked a pin for is resolved. */
+  const lampHolds = $derived<LampHolds>(
+    new Map(signals.map((s) => {
+      const choice = view.wiringFor(s.signalId);
+      return [s.signalId, { red: choice?.redOutput ?? null, green: choice?.greenOutput ?? null }] as const;
+    })),
   );
+  /** The facility's warnings the edit has not yet resolved (a saved facility only); the marks and the lamp pane read them. */
+  const facilityWarnings = $derived(
+    view.mode === 'edit' ? withoutResolvedByEdit(effectiveLayoutStore.facilityWarnings(view.facilityId), undefined, lampHolds) : [],
+  );
+  /** The facility's warnings about the selected signal. */
+  const signalWarnings = $derived(signal ? warningsForPart(facilityWarnings, signal.signalId) : []);
   /** Signals of the facility with any warning, for the diagram's marker. */
-  const warnedSignalIds = $derived(
-    view.mode === 'edit'
-      ? warnedPartIds(effectiveLayoutStore.facilityWarnings(view.facilityId), signals.map((s) => s.signalId))
-      : [],
-  );
+  const warnedSignalIds = $derived(warnedPartIds(facilityWarnings, signals.map((s) => s.signalId)));
   const lampWarned = (lamp: Lamp) => signalWarnings.some((warning) => lampOfWarning(warning) === lamp);
+  /** A lamp whose pin another user also holds (a facility or something outside Bowties). */
+  const lampInConflict = (lamp: Lamp) => {
+    const ordinal = pinOf(lamp);
+    const output = ordinal === null ? undefined : host?.outputs.find((candidate) => candidate.ordinal === ordinal);
+    return !!output?.claimants?.some((claimant) => claimant.facility?.facilityId !== view.facilityId);
+  };
+  /** A lamp the editor cannot save as it is: mixed on the board, or in conflict. */
+  const lampNeedsAttention = (lamp: Lamp) => mixedOf(lamp) !== null || lampInConflict(lamp);
 
   type PinOutput = SignalOutputHost['outputs'][number];
 
@@ -111,6 +152,10 @@
   function heldBy(ordinal: number): PinHold | null {
     const output = host?.outputs.find((candidate) => candidate.ordinal === ordinal);
     if (!output) return null;
+    for (const [lamp, title] of LAMPS) {
+      const reading = mixedOf(lamp)?.pins.find((candidate) => candidate.pin === ordinal);
+      if (reading) return { kind: 'onBoard', who: title, aspects: aspectDisplayNames(reading.aspects), selectedLamp: lamp === selectedLamp };
+    }
     if (ordinal === pinOf(selectedLamp)) return { kind: 'selected', who: lampName(output) };
     if (ordinal === wiring?.redOutput || ordinal === wiring?.greenOutput) return { kind: 'ownOther', who: lampName(output) };
     const holder = siblingOf(output);
@@ -119,24 +164,17 @@
 
   const pinContext = $derived<PinViewContext>({ ...naming, partNoun: 'signal', held: heldBy });
 
-  /** The pin's claimants as the pin map sees them: an outside holder of a chosen lamp's pin alone is released, not a conflict. */
-  const viewClaimants = (output: PinOutput) => (heldOutside(output) && output.claimants!.length === 1 ? [] : (output.claimants ?? []));
-
   const PIN_LEGEND = pinLegend('signal', true);
 
   /** What the shared pin grid shows for one pin of the chosen node. */
   function pinViewOf(ordinal: number): PinGridPinView {
     const output = host?.outputs.find((candidate) => candidate.ordinal === ordinal);
     if (!output) return { state: 'free', who: '', ariaLabel: `#${ordinal}`, disabled: true };
-    const result = pinView({ output: ordinal, label: output.label, claimants: viewClaimants(output) }, pinContext);
-    const outside = heldOutside(output) && result.state !== 'conflict';
+    const result = pinView({ output: ordinal, label: output.label, claimants: output.claimants }, pinContext);
     const owned = result.state === 'outside' || heldOutside(output);
     return {
       ...result,
-      ariaLabel: outside
-        ? `${output.label}: ${lampName(output)}, held by ${output.owner} outside Bowties. Show details`
-        : result.state === 'outside' ? `${result.ariaLabel}. Show details` : result.ariaLabel,
-      mark: outside,
+      ariaLabel: owned ? `${result.ariaLabel}. Show details` : result.ariaLabel,
       inspected: owned && output.owner === inspected?.owner,
       dataOwner: owned ? (output.owner ?? undefined) : undefined,
     };
@@ -241,7 +279,7 @@
     />
     {#if signal}
       <div class="wiring-title">
-        <h3 class="selected-heading">{signal.name}{#if signalWarnings.length > 0} <span class="lamp-warn" aria-hidden="true">⚠</span><span class="visually-hidden">, has a warning</span>{/if}</h3>
+        <h3 class="selected-heading">{signal.name}{#if signalWarnings.length > 0}<AttentionMark label=", has a warning" />{/if}</h3>
         <span class="wiring-progress">{view.wiredCount} of {view.signalCount} signals wired</span>
         <button type="button" class="btn" disabled={nextUnwiredId === null} onclick={() => { if (nextUnwiredId !== null) selectedSignalId = nextUnwiredId; }}>Next unwired signal ▶</button>
       </div>
@@ -271,11 +309,11 @@
                 type="button"
                 class="lamp-pick"
                 aria-pressed={selectedLamp === lamp}
-                aria-label={`${title} lamp: ${pinText}${lampWarned(lamp) ? ', has a warning' : ''}`}
+                aria-label={`${title} lamp: ${pinText}${lampNeedsAttention(lamp) ? ', needs attention' : lampWarned(lamp) ? ', has a warning' : ''}`}
                 disabled={!host}
                 onclick={() => (pickedLamp = lamp)}
               >
-                <span>{title}{#if lampWarned(lamp)} <span class="lamp-warn" aria-hidden="true">⚠</span>{/if}</span>
+                <span>{title}{#if lampNeedsAttention(lamp) || lampWarned(lamp)}<AttentionMark />{/if}</span>
                 <span class="lamp-pin" class:none={pin === null}>{pinText}</span>
               </button>
             </div>
@@ -367,7 +405,6 @@
   .lamp-pick:hover:not(:disabled) { border-color: var(--abs-brand); }
   .lamp-pick:disabled { cursor: default; }
   .lamp-row.active .lamp-pick { border: 2px solid var(--abs-brand); padding: 4px 7px; background: var(--abs-selected); font-weight: 650; }
-  .lamp-warn { color: var(--fluent-warningGlyph, #bc4b09); font-weight: 700; }
   .part-messages { margin: 10px 0; }
   .lamp-pin { color: var(--abs-muted); font-weight: 400; }
   .lamp-pin.none { font-style: italic; }

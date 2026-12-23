@@ -343,7 +343,8 @@ mod tests {
             claimants(7),
             vec![PinClaimant::DirectLamp { row: 4, facility: None, part_id: None, description: Some("Depot lamp".into()) }]
         );
-        assert_eq!(claimants(12), vec![PinClaimant::Mast { mast: 2, facility: None, part_id: None, lamp: None }]);
+        // The board puts mast 2's red lamp on #12 (Rule[1]/Appearance[1]), so the claimant names Red.
+        assert_eq!(claimants(12), vec![PinClaimant::Mast { mast: 2, facility: None, part_id: None, lamp: Some(bowties_core::signaling::compiler::SignalLamp::Red) }]);
         let json = serde_json::to_value(&out).unwrap();
         assert_eq!(json["boards"][0]["pins"][2]["claimants"][0]["kind"], "directLamp");
         assert_eq!(json["boards"][0]["pins"][2]["claimants"][0]["facility"]["facilityId"], "pnl-1");

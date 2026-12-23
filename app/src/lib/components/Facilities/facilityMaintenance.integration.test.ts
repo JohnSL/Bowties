@@ -115,7 +115,7 @@ beforeEach(async () => {
     {
       id: 'ch-sig-1', name: 'Cedar East', role: 'signal-indication', style: 'two-driver-rg-signal',
       ownership: 'user-owned',
-      binding: { kind: 'signalLccRgOutputs', nodeKey: HOST, redOutput: 1, greenOutput: 2 },
+      binding: { kind: 'signalLccRgOutputs', nodeKey: HOST },
     },
     {
       id: 'ch-bod-1', name: 'BOD Cedar', role: 'block-occupancy', style: 'bod-block-detector-input',

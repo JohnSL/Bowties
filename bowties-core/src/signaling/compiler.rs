@@ -916,11 +916,9 @@ fn check_binding(
         signal_id: signal.signal_id.clone(),
         role: ChannelRole::SignalIndication,
         style: TWO_DRIVER_RG_STYLE.to_string(),
-        binding: ChannelBinding::SignalLccRgOutputs {
-            node_key: wiring.node_key.clone(),
-            green_output: wiring.green_output,
-            red_output: wiring.red_output,
-        },
+        binding: ChannelBinding::SignalLccRgOutputs { node_key: wiring.node_key.clone() },
+        green_output: Some(wiring.green_output),
+        red_output: Some(wiring.red_output),
     };
     let mut issues = Vec::new();
     project_signal_binding(signal, &selection, hardware, own_masts, &mut issues);
@@ -984,8 +982,26 @@ pub(crate) fn track_circuit_link_path(circuit: u32) -> String {
     format!("{}/Link Address", track_circuit_path(circuit))
 }
 
+/// One rule the recipe writes on a mast: its aspect, Rule Name, Track Speed and
+/// the lamps lit, in appearance-slot order.
+pub(super) struct RecipeRule {
+    pub aspect: SignalAspect,
+    rule_name: i64,
+    speed: i64,
+    pub lamps: &'static [SignalLamp],
+}
+
+/// The mast recipe's rules, in rule order (Stop, Approach, Clear): the single
+/// owner of which lamp sits in which appearance slot, read by the emit stage
+/// and by the board-pin reader.
+pub(super) const MAST_RECIPE: [RecipeRule; 3] = [
+    RecipeRule { aspect: SignalAspect::Stop, rule_name: 0, speed: 0, lamps: &[SignalLamp::Red] },
+    RecipeRule { aspect: SignalAspect::Approach, rule_name: 21, speed: 5, lamps: &[SignalLamp::Red, SignalLamp::Green] },
+    RecipeRule { aspect: SignalAspect::Clear, rule_name: 29, speed: 7, lamps: &[SignalLamp::Green] },
+];
+
 /// Rules the recipe writes on a mast (Stop, Approach, Clear).
-const RECIPE_RULES: u32 = 3;
+const RECIPE_RULES: u32 = MAST_RECIPE.len() as u32;
 /// Appearances per rule, each with one `Lamp Selection`.
 const RECIPE_APPEARANCES: u32 = 4;
 
@@ -993,15 +1009,26 @@ fn rule_path(mast: u32, rule: u32) -> String {
     format!("{}/Rule[{rule}]", mast_path(mast))
 }
 
-fn appearance_lamp_path(mast: u32, rule: u32, appearance: u32) -> String {
+pub(super) fn appearance_lamp_path(mast: u32, rule: u32, appearance: u32) -> String {
     format!("{}/Appearance[{appearance}]/Lamp Selection", rule_path(mast, rule))
+}
+
+/// The `Lamp Selection` paths of `mast` the recipe writes a lamp into: the slots
+/// the board owns, so the saved check reads them instead of expecting them.
+pub fn mast_lamp_selection_paths(mast: u32) -> Vec<String> {
+    let mut paths = Vec::new();
+    for (index, recipe) in MAST_RECIPE.iter().enumerate() {
+        for slot in 0..recipe.lamps.len() as u32 {
+            paths.push(appearance_lamp_path(mast, index as u32 + 1, slot + 1));
+        }
+    }
+    paths
 }
 
 /// The role of a mast `Lamp Selection` the recipe writes: the colour of the output
 /// written there (or unused), the slot number and the aspect of its rule. `None`
 /// for any other path.
 pub(super) fn appearance_lamp_role(mast: u32, path: &str, value: &EditValue, wiring: &SignalWiring) -> Option<FieldRole> {
-    const ASPECTS: [SignalAspect; RECIPE_RULES as usize] = [SignalAspect::Stop, SignalAspect::Approach, SignalAspect::Clear];
     for rule in 1..=RECIPE_RULES {
         for appearance in 1..=RECIPE_APPEARANCES {
             if path != appearance_lamp_path(mast, rule, appearance) {
@@ -1015,7 +1042,7 @@ pub(super) fn appearance_lamp_role(mast: u32, path: &str, value: &EditValue, wir
             } else {
                 SignalLamp::Unused
             };
-            return Some(FieldRole::SignalLamp { lamp, lamp_index: appearance, aspect: ASPECTS[rule as usize - 1] });
+            return Some(FieldRole::SignalLamp { lamp, lamp_index: appearance, aspect: MAST_RECIPE[rule as usize - 1].aspect });
         }
     }
     None
@@ -1365,19 +1392,18 @@ pub(super) fn mast_edits(name: &str, mast: u32, wiring: &SignalWiring) -> Writes
     edits.push((format!("{m}/Lamp Fade"), int(0)));
     let (red, green) = (i64::from(wiring.red_output), i64::from(wiring.green_output));
     // Rule name, Track Speed and lit lamps for Stop, Approach and Clear.
-    let rules: [(i64, i64, &[i64]); 3] =
-        [(0, 0, &[red]), (21, 5, &[red, green]), (29, 7, &[green])];
-    debug_assert_eq!(rules.len() as u32, RECIPE_RULES);
-    for (index, (rule_name, speed, lamps)) in rules.iter().enumerate() {
+    for (index, recipe) in MAST_RECIPE.iter().enumerate() {
         let rule = index as u32 + 1;
         let r = rule_path(mast, rule);
-        edits.push((format!("{r}/Rule Name"), int(*rule_name)));
-        edits.push((format!("{r}/Track Speed"), int(*speed)));
+        edits.push((format!("{r}/Rule Name"), int(recipe.rule_name)));
+        edits.push((format!("{r}/Track Speed"), int(recipe.speed)));
         for slot in 0..RECIPE_APPEARANCES {
-            edits.push((
-                appearance_lamp_path(mast, rule, slot + 1),
-                int(lamps.get(slot as usize).copied().unwrap_or(0)),
-            ));
+            let output = match recipe.lamps.get(slot as usize) {
+                Some(SignalLamp::Red) => red,
+                Some(SignalLamp::Green) => green,
+                Some(SignalLamp::Unused) | None => 0,
+            };
+            edits.push((appearance_lamp_path(mast, rule, slot + 1), int(output)));
             edits.push((format!("{r}/Appearance[{}]/Lamp Phase (A-B) - Flash Rate", slot + 1), int(0)));
         }
         edits.push((format!("{r}/Appearance Effects"), int(0)));

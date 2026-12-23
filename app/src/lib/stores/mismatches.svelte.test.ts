@@ -39,6 +39,18 @@ describe('mismatchesStore', () => {
     expect(mismatchesStore.pinClashes).toEqual([]);
   });
 
+  it('holds each signal channel\'s board pins, replaced on every check and cleared by reset', () => {
+    mismatchesStore.replace({ ...emptyCheck, signalBoardPins: { 'ch-a': { red: 8, green: 1 } } }, 1);
+    expect(mismatchesStore.signalBoardPins).toEqual({ 'ch-a': { red: 8, green: 1 } });
+
+    mismatchesStore.replace(emptyCheck, 2);
+    expect(mismatchesStore.signalBoardPins).toEqual({});
+
+    mismatchesStore.replace({ ...emptyCheck, signalBoardPins: { 'ch-a': { red: 3 } } }, 3);
+    mismatchesStore.reset();
+    expect(mismatchesStore.signalBoardPins).toEqual({});
+  });
+
   it('ignores a stale revision (latest wins)', () => {
     mismatchesStore.replace(withList([m('A')]), 5);
     expect(mismatchesStore.replace(emptyCheck, 4)).toBe(false);

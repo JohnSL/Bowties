@@ -101,15 +101,16 @@ beforeEach(() => {
 });
 
 describe('the cards show the facility warnings', () => {
-  it('the FacilityCard shows the mismatch in the card wording', () => {
+  it('the FacilityCard summarises the mismatch and leaves the wording to the editor', () => {
     render(FacilityCard, { props: { facility: ABS } });
-    expect(screen.getByText(MISMATCH_TEXT)).toBeInTheDocument();
+    expect(screen.getByTestId('attention-summary')).toHaveTextContent('1 needs attention · Open Edit to review');
+    expect(screen.queryByText(MISMATCH_TEXT)).toBeNull();
     expect(screen.queryByText(/Done puts back/)).toBeNull();
   });
 
-  it('the PanelCard shows the pin clash through the same list', () => {
+  it('the PanelCard marks the clashing tile and keeps the sentence in the mark title', () => {
     render(PanelCard, { props: { facility: PANEL } });
-    expect(screen.getByText(CLASH_TEXT)).toBeInTheDocument();
+    expect(within(screen.getByTestId('panel-tile')).getByTestId('attention-mark').closest('[title]')?.getAttribute('title')).toMatch(CLASH_TEXT);
   });
 });
 

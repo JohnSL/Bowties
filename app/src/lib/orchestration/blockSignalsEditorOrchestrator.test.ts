@@ -566,7 +566,7 @@ describe('blockSignalsEditor edit mode (E2a B5b)', () => {
       role: 'signal-indication',
       style: 'two-driver-rg-signal',
       ownership: 'user-owned',
-      binding: { kind: 'signalLccRgOutputs', nodeKey: HOST.nodeKey, redOutput: 1, greenOutput: 3 },
+      binding: { kind: 'signalLccRgOutputs', nodeKey: HOST.nodeKey },
     } as never]);
     facilitiesStore.hydrateBaseline([SAVED as never]);
     getFacilityEditSeedMock.mockReset();
@@ -592,6 +592,23 @@ describe('blockSignalsEditor edit mode (E2a B5b)', () => {
     expect(syncLayoutDrafts).toHaveBeenCalled();
     expect(getFacilityEditSeedMock).toHaveBeenCalledWith('abs-1');
     expect(store.wiringFor('s1')).toEqual({ nodeKey: HOST.nodeKey, redOutput: 7, greenOutput: 8 });
+  });
+
+  it('seeds a lamp the board does not show on one pin as unpicked and sends no pin for it', async () => {
+    getFacilityEditSeedMock.mockResolvedValue(savedSeed([{ signalId: 's1', nodeKey: HOST.nodeKey, greenOutput: 3 }]));
+
+    await startEditBlockSignalsEditor('abs-1');
+
+    expect(store.wiringFor('s1')).toEqual({ nodeKey: HOST.nodeKey, redOutput: null, greenOutput: 3 });
+    const request = previewBlockSignalsMock.mock.calls.at(-1)![0];
+    expect(request.bindings).toEqual([{
+      signalId: 's1',
+      role: 'signal-indication',
+      style: 'two-driver-rg-signal',
+      binding: { kind: 'signalLccRgOutputs', nodeKey: HOST.nodeKey },
+      greenOutput: 3,
+    }]);
+    expect(request.bindings![0]).not.toHaveProperty('redOutput');
   });
 
   it('opens nothing when cancelled while the seed is in flight', async () => {
@@ -642,7 +659,7 @@ describe('blockSignalsEditor edit mode (E2a B5b)', () => {
     expect(facilitiesStore.facilities).toHaveLength(1);
     expect(facilitiesStore.facilities[0].name).toBe('Renamed line');
     expect(channelsStore.channels).toHaveLength(1);
-    expect(channelsStore.channels[0].binding).toMatchObject({ redOutput: 1, greenOutput: 2 });
+    expect(channelsStore.channels[0].binding).toEqual({ kind: 'signalLccRgOutputs', nodeKey: HOST.nodeKey });
     expect(facilitiesStore.facilities[0].blockSignals?.signals[0].channelId).toBe('ch-sig-1');
     expect(effectiveNodeStore.isDirty).toBe(true);
   });

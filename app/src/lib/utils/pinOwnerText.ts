@@ -40,6 +40,15 @@ export function claimantText(claimant: PinClaimant, partName: string | null): st
   return `Outside Bowties · Mast ${claimant.mast}`;
 }
 
+/**
+ * This facility's own claim on a pin that its open edit no longer holds for that part: the board
+ * rule still points there until Done rewrites it. "B3 East · Red, until Done".
+ */
+export function staleOwnClaimText(partName: string, claimant: PinClaimant): string {
+  const lamp = claimant.kind === 'mast' && claimant.lamp ? ` · ${LAMP_WORD[claimant.lamp]}` : '';
+  return `${partName}${lamp}, until Done`;
+}
+
 /** How an editor names the claimants of a pin: the part behind a claim, and its own words for its own claims. */
 export interface ClaimantNaming {
   /** The facility part a claimant belongs to, by name (the layout facade's claimantPartName). */

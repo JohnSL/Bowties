@@ -7,6 +7,7 @@
    * The shared look of the steps (panels, outlined choices, section labels,
    * two-choice selectors, tables) lives here, scoped under `.abs-editor`.
    */
+  import AttentionMark from '$lib/components/Attention/AttentionMark.svelte';
   import type { SelectedDetectedBlock } from '$lib/api/signaling';
   import type { NodeConfigTree } from '$lib/types/nodeTree';
   import type { BlockSignalsEditorView, BlockSignalsStep } from '$lib/stores/blockSignalsEditor.svelte';
@@ -89,7 +90,7 @@
             <span class="step-n">{index + 1}</span>{item.title}{#if item.status === 'complete'}
               <span class="step-mark" aria-hidden="true">✓</span><span class="visually-hidden">, complete</span>
             {:else if item.status === 'needsWork'}
-              <span class="step-mark warn" aria-hidden="true">!</span><span class="visually-hidden">, needs attention</span>
+              <AttentionMark label=", needs attention" />
             {:else if item.status === 'unavailable' && item.unavailableReason}
               <span class="visually-hidden">, {item.unavailableReason.toLowerCase()}</span>
             {/if}
@@ -175,7 +176,6 @@
   .step.complete { background: #eefaf4; }
   .step.complete button { color: #166534; }
   .step-mark { margin-left: 6px; font-weight: 700; }
-  .step-mark.warn { display: inline-block; width: 14px; height: 14px; border-radius: 50%; background: #d97706; color: #fff; font-size: 10px; line-height: 14px; text-align: center; }
   .step.active { border-color: var(--abs-brand); background: var(--abs-selected); }
   .step.active + .step { border-left-color: var(--abs-brand); }
   .step.active button { color: var(--abs-text); font-weight: 650; }

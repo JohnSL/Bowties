@@ -96,7 +96,7 @@ describe('trackGeometry', () => {
     const model = buildTrackModel(input({ mode: 'signals', signals, warnedSignalIds: ['s2'] }));
     expect(model.signals.map((s) => s.warned)).toEqual([false, true]);
     const summary = buildTrackModel(input({ mode: 'summary', signals, warnedSignalIds: ['s2'] }));
-    expect(summary.signals.map((s) => s.warned)).toEqual([false, false]);
+    expect(summary.signals.map((s) => s.warned)).toEqual([false, true]);
   });
 
   it('keeps turnouts clear of the block centre', () => {

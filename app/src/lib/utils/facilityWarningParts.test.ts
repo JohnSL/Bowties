@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { FacilityWarning } from '$lib/utils/facilityWarningText';
-import { splitWarningsByPart, warnedPartIds, warningPartId, warningsForPart } from './facilityWarningParts';
+import { withoutResolvedByEdit, splitWarningsByPart, warnedPartIds, warningPartId, warningsForPart } from './facilityWarningParts';
 
 const mismatch = (partId: string | null): FacilityWarning => ({
   kind: 'mismatch', nodeKey: '050101010101', space: 253, address: 16, label: 'Red lamp · Stop',
@@ -15,6 +15,7 @@ describe('facility warnings grouped by part', () => {
     expect(warningPartId(mismatch(null))).toBeNull();
     expect(warningPartId(clash)).toBe('e1');
     expect(warningPartId(unchecked)).toBeNull();
+    expect(warningPartId({ ...unchecked, partId: 'sig-a' })).toBe('sig-a');
   });
 
   it('keeps warnings about no part, or about a part the editor does not show, in the general list', () => {
@@ -37,5 +38,28 @@ describe('one part, or which parts have warnings', () => {
 
   it('lists the parts, of those shown, that have a warning', () => {
     expect(warnedPartIds([mismatch('sig-a'), clash, mismatch('sig-gone'), unchecked], ['sig-a', 'e1', 'sig-b'])).toEqual(['sig-a', 'e1']);
+  });
+});
+
+describe('warnings the edit already resolves', () => {
+  it("drops a clash whose part the editor holds on another pin, keeps one it still holds or does not hold", () => {
+    const off = new Map([['e1', { nodeKey: '05.01.01.01.01.01', output: 7 }]]);
+    const on = new Map([['e1', { nodeKey: '050101010101', output: 8 }]]);
+    expect(withoutResolvedByEdit([clash, unchecked], off)).toEqual([unchecked]);
+    expect(withoutResolvedByEdit([clash], on)).toEqual([clash]);
+    expect(withoutResolvedByEdit([clash], new Map())).toEqual([clash]);
+    expect(withoutResolvedByEdit([clash], undefined)).toEqual([clash]);
+  });
+});
+
+describe('a mixed-lamp can\'t-check the edit picks a pin for', () => {
+  const mixed: FacilityWarning = { kind: 'unchecked', reason: 'signalLampMixed', detail: 'mixed', partId: 'sig-a', lamp: 'red' };
+
+  it('drops it once the edit holds a pin for that signal lamp, keeps it for another lamp, signal or no pick', () => {
+    expect(withoutResolvedByEdit([mixed, unchecked], undefined, new Map([['sig-a', { red: 10 }]]))).toEqual([unchecked]);
+    expect(withoutResolvedByEdit([mixed], undefined, new Map([['sig-a', { green: 10 }]]))).toEqual([mixed]);
+    expect(withoutResolvedByEdit([mixed], undefined, new Map([['sig-b', { red: 10 }]]))).toEqual([mixed]);
+    expect(withoutResolvedByEdit([mixed], undefined, new Map([['sig-a', { red: null }]]))).toEqual([mixed]);
+    expect(withoutResolvedByEdit([mixed], undefined, undefined)).toEqual([mixed]);
   });
 });

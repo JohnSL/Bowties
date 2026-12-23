@@ -7,6 +7,7 @@
    * which also lists the board values Done changes. Display-only.
    */
   import type { BoardOutcome, FacilityWarning } from '$lib/layout';
+  import AttentionMark from '$lib/components/Attention/AttentionMark.svelte';
   import { boardChangeText, facilityWarningText } from '$lib/utils/facilityWarningText';
 
   let { warnings, outcomes, editor = false, compact = false, section = 'both' }: {
@@ -29,7 +30,7 @@
 {#if warnings.length > 0 && section !== 'doneChanges'}
   <ul class="facility-warnings" class:compact data-testid="facility-warnings">
     {#each warnings as warning, index (index)}
-      <li>{#if editor}<span class="warn-mark" aria-hidden="true">⚠ </span>{/if}{textOf(warning)}</li>
+      <li>{textOf(warning)}{#if editor}<AttentionMark />{/if}</li>
     {/each}
   </ul>
 {/if}
@@ -53,7 +54,6 @@
     font-size: var(--fluent-fontSizeBase200, 0.75rem);
     color: var(--fluent-warningGlyph, #bc4b09);
   }
-  .warn-mark { font-weight: 700; }
   .facility-warnings.compact {
     font-size: var(--fluent-fontSizeBase100, 0.6875rem);
   }

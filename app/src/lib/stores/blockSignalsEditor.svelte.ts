@@ -8,8 +8,10 @@ import type {
   ComposeIssue,
   ListedBlock,
   Movements,
+  ProposalIssue,
   ReleasedOwner,
   SelectedDetectedBlock,
+  SignalBindingSelection,
   SignalOutputHost,
   SignalSettings,
   SignalWiring,
@@ -53,6 +55,7 @@ export interface PinHolder {
 /** One thing on the Wiring page that needs the user: a missing choice or a check issue. */
 export type WiringAttentionItem =
   | { kind: 'missing'; what: 'signalLcc' | 'redPin' | 'greenPin' }
+  | { kind: 'mixed'; issue: Extract<ProposalIssue, { kind: 'signalLampMixed' }> }
   | { kind: 'issue'; issue: ComposeIssue };
 
 /** Settings this release cannot compile; Done is refused while any is set. */
@@ -230,8 +233,15 @@ class BlockSignalsEditorStore implements BlockSignalsEditorView {
     const items: WiringAttentionItem[] = [];
     if (!choice) items.push({ kind: 'missing', what: 'signalLcc' });
     else {
-      if (choice.redOutput === null) items.push({ kind: 'missing', what: 'redPin' });
-      if (choice.greenOutput === null) items.push({ kind: 'missing', what: 'greenPin' });
+      // A lamp the board shows on several pins is a blocking issue in its own words, in place of "choose a pin".
+      const mixed = (lamp: 'red' | 'green') =>
+        this._preview?.issues.find((issue) => issue.kind === 'signalLampMixed' && issue.signalId === signalId && issue.lamp === lamp);
+      const redMixed = choice.redOutput === null ? mixed('red') : undefined;
+      const greenMixed = choice.greenOutput === null ? mixed('green') : undefined;
+      if (redMixed?.kind === 'signalLampMixed') items.push({ kind: 'mixed', issue: redMixed });
+      else if (choice.redOutput === null) items.push({ kind: 'missing', what: 'redPin' });
+      if (greenMixed?.kind === 'signalLampMixed') items.push({ kind: 'mixed', issue: greenMixed });
+      else if (choice.greenOutput === null) items.push({ kind: 'missing', what: 'greenPin' });
     }
     const node = choice ? canonicalizeNodeId(choice.nodeKey) : null;
     for (const issue of this._issues) {
@@ -520,7 +530,20 @@ class BlockSignalsEditorStore implements BlockSignalsEditorView {
       signalOverrides: Object.entries(this._signalOverrides).map(([signalId, settings]) => ({ signalId, ...settings })),
       signalNames: this._signalNames,
       release: this._released,
+      bindings: this.bindingSelections(),
     };
+  }
+
+  /** The picks made so far; a lamp with no pick sends no pin. */
+  private bindingSelections(): SignalBindingSelection[] {
+    return Object.entries(this._wiring).map(([signalId, choice]) => ({
+      signalId,
+      role: 'signal-indication',
+      style: 'two-driver-rg-signal',
+      binding: { kind: 'signalLccRgOutputs', nodeKey: choice.nodeKey },
+      ...(choice.greenOutput !== null ? { greenOutput: choice.greenOutput } : {}),
+      ...(choice.redOutput !== null ? { redOutput: choice.redOutput } : {}),
+    }));
   }
 
   acceptPreview(preview: BlockSignalsPreview): void {

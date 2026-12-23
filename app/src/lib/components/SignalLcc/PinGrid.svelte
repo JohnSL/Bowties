@@ -1,5 +1,6 @@
 <script lang="ts" module>
-  export type PinGridState = 'selected' | 'conflict' | 'mine' | 'sibling' | 'facility' | 'outside' | 'free';
+  export type PinGridState =
+    | 'selected' | 'conflict' | 'mine' | 'mineConflict' | 'onBoardSelected' | 'onBoard' | 'sibling' | 'facility' | 'outside' | 'free';
 
   export interface PinGridPinView {
     state: PinGridState;
@@ -7,9 +8,7 @@
     who: string;
     ariaLabel: string;
     disabled?: boolean;
-    /** A warning mark after the who line (a pin held outside Bowties). */
-    mark?: boolean;
-    /** `conflict` only: a visible line naming the other user(s) of the pin. */
+    /** A conflicting pin only: a visible line naming the other user(s) of the pin. */
     subLabel?: string;
     inspected?: boolean;
     /** Exposed as `data-owner` so a caller can return focus to a pin. */
@@ -24,6 +23,7 @@
    * swatch legend. Purely presentational: the editor decides what each pin
    * means (`pinView`) and what a click does (`onPinClick`).
    */
+  import AttentionMark from '$lib/components/Attention/AttentionMark.svelte';
   import { signalOutputRows } from '$lib/utils/signalOutputLabels';
 
   let {
@@ -55,15 +55,16 @@
         type="button"
         class={`pin ${view.state}`}
         class:inspected={view.inspected}
+        class:has-conflict={!!view.subLabel}
         disabled={view.disabled}
         aria-label={view.ariaLabel}
         data-owner={view.dataOwner}
         onclick={() => onPinClick(output.ordinal)}
       >
         <span class="pin-label">{output.label}</span>
-        <span class="pin-who">{view.who}{#if view.mark} <span class="held-mark" aria-hidden="true">⚠</span>{/if}</span>
-        {#if view.state === 'conflict'}
-          <span class="pin-conflict"><span class="conflict-mark" aria-hidden="true">⚠</span> {view.subLabel}</span>
+        <span class="pin-who">{view.who}</span>
+        {#if view.subLabel}
+          <span class="pin-conflict">{view.subLabel}<AttentionMark size={12} /></span>
         {/if}
       </button>
     {/each}
@@ -86,18 +87,21 @@
   .pin .pin-label { font-weight: 650; white-space: nowrap; }
   .pin .pin-who { max-width: 100%; overflow: hidden; color: var(--abs-muted, var(--pe-muted, #616161)); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
   .pin.free:hover { border-color: var(--abs-brand, var(--pe-brand, #0f6cbd)); }
-  .pin.mine { border-color: var(--abs-brand, var(--pe-brand, #0f6cbd)); background: var(--abs-selected, var(--pe-selected, #ebf3fc)); }
-  .pin.mine .pin-who { color: var(--abs-brand-hover, var(--pe-brand-hover, #115ea3)); font-weight: 650; }
+  .pin.mine, .pin.mineConflict { border-color: var(--abs-brand, var(--pe-brand, #0f6cbd)); background: var(--abs-selected, var(--pe-selected, #ebf3fc)); }
+  .pin.mineConflict { border: 2px solid var(--fluent-warningGlyph, #bc4b09); }
+  .pin.onBoard { border-style: dashed; border-color: var(--abs-brand, var(--pe-brand, #0f6cbd)); background: #fff; }
+  .pin.onBoardSelected { border-style: dashed; border-width: 2px; padding: 3px 1px; border-color: var(--abs-brand, var(--pe-brand, #0f6cbd)); background: var(--abs-selected, var(--pe-selected, #ebf3fc)); }
+  .pin.onBoardSelected .pin-who { color: var(--abs-brand-hover, var(--pe-brand-hover, #115ea3)); font-weight: 650; }
+  .pin.onBoard.has-conflict, .pin.onBoardSelected.has-conflict { border: 2px dashed var(--fluent-warningGlyph, #bc4b09); }
+  .pin.onBoard .pin-who { color: var(--abs-brand-hover, var(--pe-brand-hover, #115ea3)); }
+  .pin.mine .pin-who, .pin.mineConflict .pin-who { color: var(--abs-brand-hover, var(--pe-brand-hover, #115ea3)); font-weight: 650; }
   .pin.selected { border-color: var(--abs-brand, var(--pe-brand, #0f6cbd)); background: var(--abs-brand, var(--pe-brand, #0f6cbd)); color: #fff; box-shadow: 0 0 0 2px var(--abs-selected, var(--pe-selected, #ebf3fc)); }
   .pin.selected .pin-who, .pin.conflict .pin-who { color: #fff; }
   .pin.conflict { border: 2px solid var(--fluent-warningGlyph, #bc4b09); background: var(--abs-brand, var(--pe-brand, #0f6cbd)); color: #fff; box-shadow: 0 0 0 2px var(--abs-selected, var(--pe-selected, #ebf3fc)); }
   .pin .pin-conflict { max-width: 100%; padding: 0 3px; border-radius: 2px; background: #fff; color: #242424; font-size: 10px; font-weight: 650; white-space: normal; text-align: center; }
-  .pin .conflict-mark { color: var(--fluent-warningGlyph, #bc4b09); font-weight: 700; }
   .pin.facility, .pin.sibling { background: #eef1f5; color: var(--abs-muted, var(--pe-muted, #616161)); }
   .pin.outside { border-style: dashed; border-color: #b07a00; background: #fff8e6; color: var(--abs-text-secondary, var(--pe-text, #424242)); }
   .pin.outside:hover, .pin.outside.inspected { border-style: solid; box-shadow: 0 0 0 2px #f3dca0; }
-  .pin .held-mark { color: #b07a00; font-weight: 700; }
-  .pin.selected .held-mark { color: #fff; }
   .pin:disabled { cursor: not-allowed; }
   .pin-key { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 8px; font-size: 11px; color: var(--abs-muted, var(--pe-muted, #616161)); }
   .pin-key span { display: inline-flex; align-items: center; gap: 4px; }
@@ -105,6 +109,9 @@
   .pin-key i.selected { border-color: var(--abs-brand, var(--pe-brand, #0f6cbd)); background: var(--abs-brand, var(--pe-brand, #0f6cbd)); }
   .pin-key i.conflict { border: 2px solid var(--fluent-warningGlyph, #bc4b09); background: var(--abs-brand, var(--pe-brand, #0f6cbd)); }
   .pin-key i.mine { border-color: var(--abs-brand, var(--pe-brand, #0f6cbd)); background: var(--abs-selected, var(--pe-selected, #ebf3fc)); }
+  .pin-key i.mineConflict { border: 2px solid var(--fluent-warningGlyph, #bc4b09); background: var(--abs-selected, var(--pe-selected, #ebf3fc)); }
+  .pin-key i.onBoardSelected { border-style: dashed; border-color: var(--abs-brand, var(--pe-brand, #0f6cbd)); background: var(--abs-selected, var(--pe-selected, #ebf3fc)); }
+  .pin-key i.onBoard { border-style: dashed; border-color: var(--abs-brand, var(--pe-brand, #0f6cbd)); background: #fff; }
   .pin-key i.facility, .pin-key i.sibling { background: #eef1f5; }
   .pin-key i.outside { border-style: dashed; border-color: #b07a00; background: #fff8e6; }
 </style>

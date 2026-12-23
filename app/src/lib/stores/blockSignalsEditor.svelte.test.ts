@@ -226,6 +226,15 @@ describe('blockSignalsEditorStore wiring attention', () => {
 
   beforeEach(() => store.reset());
 
+  it('names a lamp the board shows on several pins as mixed, in place of "choose a pin", until it is picked', () => {
+    store.startEdit({ ...seed(), wiring: { 'sig-1': { nodeKey: 'node-a', redOutput: null, greenOutput: 2 } } });
+    const mixed = { kind: 'signalLampMixed' as const, signalId: 'sig-1', lamp: 'red' as const, pins: [{ pin: 1, aspects: ['stop' as const] }, { pin: 3, aspects: ['clear' as const] }] };
+    store.acceptPreview({ ...previewWith(), issues: [mixed] });
+    expect(store.wiringAttentionFor('sig-1')).toEqual([{ kind: 'mixed', issue: mixed }]);
+    store.seatLamp('sig-1', 'red', 3);
+    expect(store.wiringAttentionFor('sig-1')).toEqual([]);
+  });
+
   it('flags an unwired signal: Wiring needs attention and the signal names what is missing', () => {
     store.startEdit({ ...seed(), wiring: { 'sig-1': { nodeKey: 'node-a', redOutput: 1, greenOutput: 2 } } });
     store.acceptPreview(twoSignals());

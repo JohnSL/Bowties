@@ -11,6 +11,7 @@
   import DialogActions from '$lib/components/Dialog/DialogActions.svelte';
   import Button from '$lib/components/Dialog/Button.svelte';
   import FacilityEditorWarnings from '$lib/components/Facilities/FacilityEditorWarnings.svelte';
+  import AttentionMark from '$lib/components/Attention/AttentionMark.svelte';
   import BlocksStep from './BlocksStep.svelte';
   import WiringStep from './WiringStep.svelte';
 
@@ -31,10 +32,11 @@
     bar.blocksCount === 0 ? 'no blocks yet' : `${bar.blocksCount} block${bar.blocksCount === 1 ? '' : 's'}`,
   );
   const wiringState = $derived.by(() => {
-    if (bar.wiring === 'none') return { text: '—', tone: '' };
-    if (bar.wiring === 'allWired') return { text: 'all wired', tone: 'ok' };
+    if (bar.blocked > 0) return { text: `${bar.blocked} blocked`, tone: 'attn', attention: true };
+    if (bar.wiring === 'none') return { text: '—', tone: '', attention: false };
+    if (bar.wiring === 'allWired') return { text: 'all wired', tone: 'ok', attention: false };
     const need = bar.wiring.needLamp;
-    return { text: `${need} need${need === 1 ? 's' : ''} a lamp`, tone: 'attn' };
+    return { text: `${need} need${need === 1 ? 's' : ''} a lamp`, tone: 'attn', attention: false };
   });
   const entryIds = $derived(view.entries.map((entry) => entry.entryId));
   const needLamp = $derived(typeof bar.wiring === 'object' ? bar.wiring.needLamp : 0);
@@ -59,7 +61,7 @@
       </li>
       <li class="step" class:current={view.step === 'wiring'}>
         <button type="button" aria-current={view.step === 'wiring' ? 'step' : undefined} onclick={() => intents.goTo('wiring')}>
-          <span class="step-num">2</span>Wiring <span class="step-state {wiringState.tone}">{wiringState.text}</span>
+          <span class="step-num">2</span>Wiring <span class="step-state {wiringState.tone}">{wiringState.text}</span>{#if wiringState.attention}<AttentionMark label=", needs attention" />{/if}
         </button>
       </li>
     </ol>

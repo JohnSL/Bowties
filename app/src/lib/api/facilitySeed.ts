@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { LitWhen } from '$lib/api/facilities';
-import type { BlockSignalsPreviewRequest, SignalWiring } from '$lib/api/signaling';
+import type { BlockSignalsPreviewRequest } from '$lib/api/signaling';
 
 /** One panel entry as the Panel editor holds it (bowties-core `facility_check`, via `get_facility_edit_seed`). */
 export interface SeedPanelEntry {
@@ -13,9 +13,17 @@ export interface SeedPanelEntry {
   lamp?: { nodeKey: string; output: number };
 }
 
+/** A saved signal's wiring as the board shows it; a pin is omitted when the board does not show that lamp on a single pin. */
+export interface SavedSignalWiring {
+  signalId: string;
+  nodeKey: string;
+  redOutput?: number;
+  greenOutput?: number;
+}
+
 /** What an editor opens on for a saved facility. */
 export type FacilityEditSeed =
-  | { kind: 'blockSignals'; line: BlockSignalsPreviewRequest; wiring: SignalWiring[] }
+  | { kind: 'blockSignals'; line: BlockSignalsPreviewRequest; wiring: SavedSignalWiring[] }
   | { kind: 'panel'; entries: SeedPanelEntry[] };
 
 /**

@@ -122,14 +122,28 @@ describe('panelEditorStore blocks step', () => {
 
   it('step bar reports block count and wiring need', () => {
     store.start('P');
-    expect(store.stepBar).toEqual({ blocksCount: 0, wiring: 'none' });
+    expect(store.stepBar).toEqual({ blocksCount: 0, wiring: 'none', blocked: 0 });
     store.addBlock(A);
     store.addBlock(B);
-    expect(store.stepBar).toEqual({ blocksCount: 2, wiring: { needLamp: 2 } });
+    expect(store.stepBar).toEqual({ blocksCount: 2, wiring: { needLamp: 2 }, blocked: 0 });
     store.seatLamp(store.entries[0].entryId, 'node1', 3);
     expect(store.stepBar.wiring).toEqual({ needLamp: 1 });
     store.seatLamp(store.entries[1].entryId, 'node1', 4);
     expect(store.stepBar.wiring).toBe('allWired');
+  });
+
+  it('step bar counts each block the live check blocks once', () => {
+    store.start('P');
+    store.addBlock(A);
+    store.addBlock(B);
+    const [a, b] = store.entries;
+    const issue = (entryId: string) => ({ code: 'duplicatePin' as const, entryId, nodeKey: 'node1', output: 3, detail: 'x' });
+    store.acceptCheck([issue(a.entryId), issue(a.entryId)], []);
+    expect(store.stepBar.blocked).toBe(1);
+    store.acceptCheck([issue(a.entryId), issue(b.entryId)], []);
+    expect(store.stepBar.blocked).toBe(2);
+    store.clearCheck();
+    expect(store.stepBar.blocked).toBe(0);
   });
 
   it('goTo switches steps, including Wiring with no blocks', () => {

@@ -46,9 +46,19 @@ describe('FacilityEditorWarnings', () => {
       unchecked: [{ facilityId: 'f-1', name: 'Main ABS', nodeKeys: [NODE], reason: 'signalWiringMissing', detail: 'no wiring saved' }],
     }, 2);
     render(FacilityEditorWarnings, { facilityId: 'f-1', edits: PUTS_BACK, partIds: ['sig-a'] });
-    expect(screen.getByText(/Bowties can't compare this facility/)).toBeInTheDocument();
+    expect(screen.getByText(/Bowties couldn't check this facility/)).toBeInTheDocument();
     expect(screen.queryByText(/the saved setting is 10/)).toBeNull();
     expect(screen.queryByRole('list', LIST)).toBeNull();
+  });
+
+  it('drops the top-block "can\'t check" when the cause is a mixed lamp, which the lamp pane already explains', () => {
+    mismatchesStore.replace({
+      mismatches: [], pinClashes: [],
+      unchecked: [{ facilityId: 'f-1', name: 'Main ABS', nodeKeys: [NODE], reason: 'signalLampMixed', detail: 'mixed' }],
+    }, 2);
+    render(FacilityEditorWarnings, { facilityId: 'f-1', edits: [], partIds: ['sig-a'] });
+    expect(screen.queryByText(/couldn't check this facility/)).toBeNull();
+    expect(screen.queryByText(/can't compare/)).toBeNull();
   });
 
   it('keeps a warning about a part the editor does not show in the top block', () => {

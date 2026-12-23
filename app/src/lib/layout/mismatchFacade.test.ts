@@ -53,6 +53,13 @@ describe('effectiveLayoutStore mismatch reads (Spec 022 / S6)', () => {
     expect(effectiveLayoutStore.mismatchesForChannel('nope')).toEqual([]);
   });
 
+  it('exposes a signal channel\'s board pins by channel id', () => {
+    mismatchesStore.replace({ mismatches: [], unchecked: [], pinClashes: [], signalBoardPins: { 'ch-sig': { red: 8 } } }, 1);
+
+    expect(effectiveLayoutStore.signalBoardPins('ch-sig')).toEqual({ red: 8 });
+    expect(effectiveLayoutStore.signalBoardPins('ch-other')).toBeUndefined();
+  });
+
   it('reports a leaf status by space and address, with the expected value, explanations and owner', () => {
     mismatchesStore.replace({ mismatches: [mismatch()], unchecked: [], pinClashes: [] }, 1);
 

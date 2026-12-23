@@ -38,8 +38,6 @@ fn signal_channel() -> InformationChannel {
         ownership: ChannelOwnership::UserOwned,
         binding: ChannelBinding::SignalLccRgOutputs {
             node_key: NODE.into(),
-            green_output: 1,
-            red_output: 2,
         },
     }
 }
@@ -251,4 +249,17 @@ fn saving_an_untouched_v1_facilities_document_stamps_current_schema_version() {
     let dir = temp_dir("v1_untouched").join("layout");
     write_layout_capture(&dir, &data_with_facilities(v1_facilities_document())).unwrap();
     assert_eq!(read_layout_capture(&dir).unwrap().facilities.schema_version, "3.0");
+}
+
+#[test]
+fn a_signal_channel_stores_only_its_node_and_old_files_with_pins_still_load() {
+    let saved = serde_yaml_ng::to_string(&ChannelsDocument::new(vec![signal_channel()])).unwrap();
+    assert!(!saved.contains("greenOutput") && !saved.contains("redOutput"), "new saves omit the pins: {saved}");
+
+    let old = format!(
+        "schemaVersion: '2.0'\nchannels:\n- id: ch-sig-1\n  name: Signal 1\n  role: signal-indication\n  style: signal-lcc-rg\n  ownership: user-owned\n  binding:\n    kind: signalLccRgOutputs\n    nodeKey: '{NODE}'\n    greenOutput: 1\n    redOutput: 2\n"
+    );
+    let loaded: ChannelsDocument = serde_yaml_ng::from_str(&old).expect("an old channels file still loads");
+
+    assert_eq!(loaded.channels[0].binding, ChannelBinding::SignalLccRgOutputs { node_key: NODE.into() });
 }

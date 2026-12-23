@@ -196,12 +196,8 @@ async function stageBlockSignalsFacility(
         if (!wired) throw new Error(`No wiring for signal '${signal.signalId}'`);
         const resources = composed.signalResources.find((r) => r.signalId === signal.signalId)?.resources;
         if (!resources) throw new Error(`No board resources planned for signal '${signal.signalId}'`);
-        const binding = {
-          kind: 'signalLccRgOutputs' as const,
-          nodeKey: wired.nodeKey,
-          greenOutput: wired.greenOutput,
-          redOutput: wired.redOutput,
-        };
+        // The pins are written to the board by the compiled edits; the binding names only the board.
+        const binding = { kind: 'signalLccRgOutputs' as const, nodeKey: wired.nodeKey };
         const savedChannelId = savedChannelIds.get(signal.signalId);
         if (savedChannelId) {
           tx.renameChannel(savedChannelId, signal.name);

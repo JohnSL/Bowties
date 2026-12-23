@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/svelte';
+import { tick } from 'svelte';
 import type { PanelWiringFacts } from '$lib/api/panels';
 import { wiringFacts } from './panelEditorTestSupport';
 import { mismatchesStore } from '$lib/stores/mismatches.svelte';
@@ -7,10 +8,11 @@ import { mismatchesStore } from '$lib/stores/mismatches.svelte';
 const panelWiringFactsMock = vi.fn<(nodeKeys?: string[]) => Promise<PanelWiringFacts>>();
 vi.mock('$lib/api/panels', () => ({ panelWiringFacts: panelWiringFactsMock }));
 const createPanelFacilityMock = vi.fn();
+const runFacilityCheckMock = vi.fn(async () => ({ issues: [], edits: [] }));
 vi.mock('$lib/orchestration/facilityOrchestrator', () => ({
   createPanelFacility: createPanelFacilityMock,
   syncDraftsForComposition: vi.fn(async () => undefined),
-  runFacilityCheck: vi.fn(async () => ({ issues: [], edits: [] })),
+  runFacilityCheck: runFacilityCheckMock,
 }));
 
 const { default: PanelEditor } = await import('./PanelEditor.svelte');
@@ -72,13 +74,34 @@ describe('PanelEditor shell', () => {
     panelEditorActions.startPanelEditor('Fascia');
     panelEditorActions.addBlock(DETECTED[0]);
     render(PanelEditor, { props: { view: panelEditorStore, actions: panelEditorActions, detectedBlocks: DETECTED } });
+    runFacilityCheckMock.mockClear();
     await fireEvent.click(screen.getByRole('button', { name: 'Next: Wiring' }));
+    // Let the Wiring step's own check settle before injecting issues, so it cannot clear them.
+    await vi.waitFor(() => expect(runFacilityCheckMock).toHaveBeenCalled());
+    await runFacilityCheckMock.mock.results[0].value;
+    await tick();
     expect(screen.getByRole('button', { name: 'Done' })).toBeEnabled();
     const [entry] = panelEditorStore.entries;
     panelEditorStore.acceptCheck([{ code: 'duplicatePin', entryId: entry.entryId, nodeKey: '050101010101', output: 8, detail: 'x' }], []);
     await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Done' })).toBeDisabled());
     panelEditorStore.clearCheck();
     await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Done' })).toBeEnabled());
+  });
+
+  it('says "N blocked" with the attention mark on the Wiring step while a block is blocked, as the ABS stepper does', async () => {
+    panelEditorActions.startPanelEditor('Fascia');
+    panelEditorActions.addBlock(DETECTED[0]);
+    const [entry] = panelEditorStore.entries;
+    panelEditorStore.seatLamp(entry.entryId, '050101010101', 8);
+    render(PanelEditor, { props: { view: panelEditorStore, actions: panelEditorActions, detectedBlocks: DETECTED } });
+    const step = screen.getByRole('button', { name: /^2Wiring/ });
+    expect(step).toHaveTextContent('all wired');
+    expect(step.querySelector('[data-testid="attention-mark"]')).toBeNull();
+    panelEditorStore.acceptCheck([{ code: 'duplicatePin', entryId: entry.entryId, nodeKey: '050101010101', output: 8, detail: 'x' }], []);
+    await vi.waitFor(() => expect(step).toHaveTextContent('1 blocked'));
+    expect(step).not.toHaveTextContent('all wired');
+    expect(step).toHaveTextContent(', needs attention');
+    expect(step.querySelector('[data-testid="attention-mark"]')).not.toBeNull();
   });
 
   it('shows the facility\'s warnings only when editing a saved panel', async () => {
@@ -121,7 +144,7 @@ describe('PanelEditor shell', () => {
       panelEditorActions.startPanelEditor('Fascia');
       render(PanelEditor, { props: { view: panelEditorStore, actions: panelEditorActions, detectedBlocks: DETECTED } });
       startEdit();
-      expect(await screen.findByText(/Bowties can't compare this facility with the board/)).toBeInTheDocument();
+      expect(await screen.findByText(/Bowties couldn't check this facility against the board/)).toBeInTheDocument();
       expect(screen.queryByText(/the saved setting is/)).not.toBeInTheDocument();
       mismatchesStore.reset();
     });

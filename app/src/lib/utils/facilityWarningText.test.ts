@@ -39,8 +39,18 @@ describe('facilityWarningText', () => {
     const unchecked: FacilityWarning = { kind: 'unchecked', reason: 'signalWiringMissing', detail: 'Main 1 has no wiring.' };
     expect(facilityWarningText(unchecked)).toBe("Can't check: Main 1 has no wiring.");
     expect(facilityWarningText(unchecked, {})).toBe(
-      "Bowties can't compare this facility with the board, so Done may change values set outside Bowties.",
+      "Bowties couldn't check this facility against the board. Done writes the facility's settings to the board, replacing any changes made outside Bowties.",
     );
+  });
+
+  it('words a mixed lamp on the card by its signal and lamp, and sends the user to Edit', () => {
+    const mixed: FacilityWarning = {
+      kind: 'unchecked', reason: 'signalLampMixed', detail: 'The red lamp of B3 East is not on a single output pin of its board.',
+      partId: 'sig-a', partName: 'B3 East', lamp: 'red',
+    };
+    expect(facilityWarningText(mixed)).toBe("B3 East's red lamp is set to two different pins on the board. Open Edit to choose one.");
+    const unnamed: FacilityWarning = { ...mixed, partName: null };
+    expect(facilityWarningText(unnamed)).toBe("A signal's red lamp is set to two different pins on the board. Open Edit to choose one.");
   });
 });
 
