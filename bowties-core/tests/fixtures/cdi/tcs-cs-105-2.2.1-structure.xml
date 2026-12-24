@@ -1,0 +1,397 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Field structure of the board's CDI. Descriptions, value maps and hints are removed. -->
+<cdi xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://openlcb.org/schema/cdi/1/1/cdi.xsd">
+<identification>
+<manufacturer>Train Control Systems (TCS)</manufacturer>
+<model>CS-105</model>
+<hardwareVersion>Rev E</hardwareVersion>
+<softwareVersion>2.2.1</softwareVersion>
+</identification>
+<acdi />
+<segment space="251" origin="1">
+<name>User Info Settings</name>
+<string size="63">
+<name>User Name</name>
+</string>
+<string size="64">
+<name>User Description</name>
+</string>
+</segment>
+<segment space="253" origin="128">
+<name>System Settings</name>
+<group offset="4" />
+<group>
+<name>Track Output</name>
+<int size="2">
+<name>Booster Trip Current</name>
+<min>1000</min>
+<max>5250</max>
+<default>5250</default>
+</int>
+<int size="2">
+<name>Booster Trip Inrush Delay</name>
+<min>10</min>
+<max>320</max>
+<default>320</default>
+</int>
+<int size="2">
+<name>Booster Kill Current</name>
+<min>2000</min>
+<max>9000</max>
+<default>9000</default>
+</int>
+<int size="2">
+<name>Booster Kill Delay</name>
+<min>10</min>
+<max>125</max>
+<default>65</default>
+</int>
+<int size="1">
+<name>Upon Fault (Short): Send Shared Event</name>
+<min>0</min>
+<max>1</max>
+<default>1</default>
+</int>
+<group>
+<name>Send LCC Event For Track Power On/Off</name>
+<eventid>
+<name>Track Power On (P)</name>
+</eventid>
+<eventid>
+<name>Track Power Off (P)</name>
+</eventid>
+</group>
+<group offset="7" />
+</group>
+<group>
+<name>Fast Clock</name>
+<int size="1">
+<name>Operating Mode</name>
+<min>0</min>
+<max>1</max>
+<default>1</default>
+</int>
+<int size="1">
+<name>Clock ID</name>
+<min>0</min>
+<max>4</max>
+<default>0</default>
+</int>
+<eventid>
+<name>Custom Clock ID Event Base</name>
+</eventid>
+<group offset="26" />
+<group>
+<name>Start-up Time Settings</name>
+<int size="1">
+<name>Power-on Running State</name>
+<min>0</min>
+<max>1</max>
+<default>1</default>
+</int>
+<string size="6">
+<name>Time</name>
+</string>
+<string size="13">
+<name>Date</name>
+</string>
+<string size="8">
+<name>Rate</name>
+</string>
+</group>
+</group>
+<group>
+<name>Advanced Options</name>
+<int size="1">
+<name>RailCom Cutout</name>
+<min>0</min>
+<max>1</max>
+<default>1</default>
+</int>
+<int size="1">
+<name>Post RailCom Resynchronization</name>
+<min>0</min>
+<max>1</max>
+<default>1</default>
+</int>
+<int size="1">
+<name>Throttle Heartbeats</name>
+<min>0</min>
+<max>240</max>
+<default>10</default>
+</int>
+<group offset="1" />
+<int size="1">
+<name>Drive DCC Accessories</name>
+<min>0</min>
+<max>1</max>
+<default>1</default>
+</int>
+<int size="1">
+<name>Drive DCC Locomotives</name>
+<min>0</min>
+<max>1</max>
+<default>1</default>
+</int>
+<int size="1">
+<name>Programming Track Access</name>
+<min>0</min>
+<max>3</max>
+<default>1</default>
+</int>
+<int size="1">
+<name>Programming Track Current Limit</name>
+<min>0</min>
+<max>1</max>
+<default>0</default>
+</int>
+<group offset="2" />
+<int size="1">
+<name>Drive Boosters over LCC</name>
+<min>0</min>
+<max>2</max>
+<default>1</default>
+</int>
+<group offset="53" />
+</group>
+<group>
+<name>AUX Cabs</name>
+<int size="1">
+<name>Mode</name>
+<min>0</min>
+<max>3</max>
+<default>1</default>
+</int>
+<int size="1">
+<name>Cab Bus Clock Format</name>
+<min>0</min>
+<max>1</max>
+<default>0</default>
+</int>
+<group offset="30" />
+</group>
+<group offset="32" />
+<group offset="174" />
+<group offset="110" />
+</segment>
+<segment space="2">
+<name>WiFi Settings</name>
+<int size="1">
+<name>WiFi Mode</name>
+<default>2</default>
+</int>
+<group>
+<name>Access Point Config</name>
+<string size="33">
+<name>WiFi Name</name>
+</string>
+<int size="1">
+<name>Security</name>
+<min>0</min>
+<max>2</max>
+</int>
+<string size="64">
+<name>Password</name>
+</string>
+</group>
+<group>
+<name>Add Network</name>
+<string size="33">
+<name>WiFi Name</name>
+</string>
+<string size="64">
+<name>Password</name>
+</string>
+<int size="1">
+<name>Save?</name>
+<min>0</min>
+<max>1</max>
+</int>
+</group>
+<group replication="7">
+<name>Saved Networks</name>
+<repname>Profile</repname>
+<string size="33">
+<name>WiFi Name</name>
+</string>
+<int size="1">
+<name>Security</name>
+<min>0</min>
+<max>1</max>
+</int>
+<int size="1">
+<name>Remove?</name>
+<min>0</min>
+<max>1</max>
+<default>0</default>
+</int>
+</group>
+<group>
+<name>Uplink</name>
+<int size="1">
+<name>Enable Uplink</name>
+<min>0</min>
+<max>1</max>
+<default>0</default>
+</int>
+<group offset="7" />
+<group>
+<name>LCC Client</name>
+<int size="1">
+<name>Search Mode</name>
+<min>0</min>
+<max>3</max>
+<default>0</default>
+</int>
+<group>
+<name>Manual Address</name>
+<string size="32">
+<name>IP Address</name>
+</string>
+<int size="2">
+<name>Port Number</name>
+<min>1</min>
+<max>65535</max>
+<default>12021</default>
+</int>
+</group>
+<group>
+<name>Auto Address</name>
+<string size="48">
+<name>mDNS Service</name>
+</string>
+<string size="48">
+<name>Only Hostname</name>
+</string>
+</group>
+<int size="1">
+<name>Reconnect</name>
+<min>0</min>
+<max>1</max>
+<default>1</default>
+</int>
+<group offset="34" />
+</group>
+</group>
+</segment>
+<segment space="20">
+<name>Macros</name>
+<int size="2">
+<name>Startup Macro</name>
+<min>1</min>
+<max>10000</max>
+<default>10000</default>
+</int>
+<int size="2">
+<name>Load Macro to Editor</name>
+<min>1</min>
+<max>300</max>
+</int>
+<group>
+<name>Macro Editor</name>
+<string size="64">
+<name>Macro Name</name>
+</string>
+<int size="2">
+<name>Macro Number</name>
+</int>
+<eventid>
+<name>Standard Trigger</name>
+</eventid>
+<eventid>
+<name>Custom Trigger</name>
+</eventid>
+<int size="1">
+<name>Disable</name>
+<min>0</min>
+<max>1</max>
+<default>0</default>
+</int>
+<int size="1">
+<name>Trigger Now</name>
+</int>
+<group replication="10">
+<name>Steps</name>
+<repname>Step</repname>
+<int size="1">
+<name>Command</name>
+</int>
+<int size="4">
+<name>Number</name>
+</int>
+<eventid>
+<name>Event</name>
+</eventid>
+</group>
+</group>
+</segment>
+<segment space="1">
+<name>Status</name>
+<int size="4">
+<name>Track Voltage</name>
+</int>
+<int size="4">
+<name>Track Current</name>
+</int>
+<int size="1">
+<name>Track Status</name>
+</int>
+<string size="20">
+<name>Temperature</name>
+</string>
+<string size="32">
+<name>Locomotives</name>
+</string>
+<string size="64">
+<name>DCC B/W (10 sec)</name>
+</string>
+<string size="64">
+<name>DCC B/W (10 min)</name>
+</string>
+<int size="4">
+<name>RailCom Shorts</name>
+</int>
+<int size="1">
+<name>LCC Cable</name>
+</int>
+<string size="33">
+<name>WiFi Name</name>
+</string>
+<string size="20">
+<name>WiFi Signal Strength</name>
+</string>
+<int size="1">
+<name>WiFi AP: number of devices connected</name>
+</int>
+<int size="1">
+<name>WiFi LCC: number of clients connected</name>
+</int>
+<string size="20">
+<name>WiFi IP Address</name>
+</string>
+<string size="20">
+<name>WiFi MAC Address</name>
+</string>
+<string size="32">
+<name>WiFi Uplink Address</name>
+</string>
+<string size="10">
+<name>Free Memory</name>
+</string>
+<string size="10">
+<name>Free Storage</name>
+</string>
+<string size="16">
+<name>Mfg. Date</name>
+</string>
+<string size="22">
+<name>S/N</name>
+</string>
+<string size="21">
+<name>Software Version</name>
+</string>
+<string size="16">
+<name>WiFi Version</name>
+</string>
+</segment>
+</cdi>

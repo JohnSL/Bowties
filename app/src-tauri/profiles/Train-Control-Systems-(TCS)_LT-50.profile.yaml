@@ -1,0 +1,42 @@
+schemaVersion: "2.0"
+
+# Structure profile for the TCS LT-50.
+#
+# The board updates the Status fields itself, so they are read-only.
+# The field names come from firmware 2.4.
+# There is intentionally no bundled CDI, so the board is not offered in the
+# Add board picker.
+
+nodeType:
+  manufacturer: "Train Control Systems (TCS)"
+  model: "LT-50"
+
+fieldAccess:
+  - fieldPath: "Status/Track Voltage"
+    readOnly: true
+  - fieldPath: "Status/Track Current"
+    readOnly: true
+  - fieldPath: "Status/Track Status"
+    readOnly: true
+  - fieldPath: "Status/Temperature"
+    readOnly: true
+  - fieldPath: "Status/Locomotives"
+    readOnly: true
+  - fieldPath: "Status/DCC B/W (10 sec)"
+    readOnly: true
+  - fieldPath: "Status/DCC B/W (10 min)"
+    readOnly: true
+  - fieldPath: "Status/RailCom Shorts"
+    readOnly: true
+  - fieldPath: "Status/LCC Cable"
+    readOnly: true
+  - fieldPath: "Status/Free Memory"
+    readOnly: true
+  - fieldPath: "Status/Free Storage"
+    readOnly: true
+  - fieldPath: "Status/Mfg. Date"
+    readOnly: true
+  - fieldPath: "Status/S/N"
+    readOnly: true
+  - fieldPath: "Status/Software Version"
+    readOnly: true

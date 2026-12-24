@@ -2,7 +2,7 @@
 
 Branch: 023-write-layout-to-boards
 Generated: 2026-12-24
-Status: 1/4 slices complete
+Status: 2/4 slices complete
 
 Slice IDs match the Architecture Assessment in [plan.md](plan.md), except S4, which was split from the plan's S2 (finding F1) when the roadmap was reviewed. The roadmap lists the slices in build order: S1, S4, S2, S3. References to "slice 1", "slice 2" and "slice 3" in the other feature documents mean S1, S2 and S3; the TCS status field work they place in slice 2 is S4.
 
@@ -95,7 +95,7 @@ flowchart LR
 | # | Slice title | Label | Blocked by | Status |
 |---|---|---|---|---|
 | S1 | See which boards can be compared | HITL | None | done |
-| S4 | Protect the TCS live status fields | AFK | None | sketched |
+| S4 | Protect the TCS live status fields | AFK | None | done |
 | S2 | See what differs | AFK | S1 + S4 | sketched |
 | S3 | Overwrite the boards | HITL | S2 | sketched |
 
@@ -141,17 +141,34 @@ flowchart LR
 ### S4: Protect the TCS live status fields [AFK]
 
 **Intent**: Track Voltage, Temperature and the other Status fields on the TCS LT-50, CS-105 and B-106 become read-only in the editor.
-**Boundary**: Bundled profiles → Profile loader → existing editor and Add board picker
+**Boundary**: Bundled profiles → `bowties-core` profile path resolver → Profile loader → existing editor and Add board picker
 **Blocked by**: None
-**Status**: sketched
+**Status**: done
+**Complexity**: small
 **Plan findings**: F1
 
 This slice affects every user, not only those in advanced mode.
 
 **Acceptance criteria**:
-- [ ] Every Status field on the three boards is read-only, both on a live board and in a layout opened offline.
-- [ ] Their other fields can still be edited.
-- [ ] The three boards do not appear in the Add board picker, and every board offered today still does.
+- [x] Every Status field on the three boards is read-only, both on a live board and in a layout opened offline.
+- [x] Their other fields can still be edited.
+- [x] The three boards do not appear in the Add board picker, and every board offered today still does.
+- [x] A bundled profile that lacks a CDI by mistake fails a test.
+
+**Decision** *(confirmed by the product owner, 2026-12-24)*: Having a profile and offering a board as a placeholder are separate decisions. Bundling a CDI is what offers the board, so the picker lists only profiles that have one. This replaces the rejection of that filter in ADR-0009.
+
+**Limit**: Status fields are listed by name, from LT-50 2.4, CS-105 2.2.1 and B-106 1.0. A field that is new or renamed in other firmware stays editable until it is added to the profile.
+
+**Tasks**:
+- [x] S4-T1: Contract test: with each bundled TCS profile, every Status field in the board's tree is read-only and no other field is
+- [x] S4-T2: Resolver: a field whose name contains `/` ("S/N", "DCC B/W (10 sec)") can be named by a profile
+- [x] S4-T3: Profile loader: the picker lists only profiles with a bundled CDI, and the bundle test names the profiles that intentionally have none
+- [x] S4-T4: Bundled profiles for the LT-50, CS-105 and B-106
+- [x] S4-T5: Validate: Rust suites, ADR-0009 and `aiwiki/` updates
+
+**Result** (2026-12-24): 191 backend and 791 `bowties-core` tests pass. The profiles name all 14 LT-50, 22 CS-105 and 10 B-106 Status fields, checked against the boards' real CDIs. No frontend code changed, so its suite was not run.
+
+**Bench check**: on 2026-12-24 the user's LT-50 showed its Status fields as read-only, with their values, in the running app. Still to check: a layout opened offline, and the Add board picker.
 
 ### S2: See what differs [AFK]
 
@@ -193,4 +210,4 @@ This slice affects every user, not only those in advanced mode.
 
 **Architecture note** *(HITL, changed seam)*: Adds a second entry point to the single configuration writer, and changes `MemoryPort`, which Save and Sync to Bus also use, to return typed failures. Review the typed failure and the `prepare_write` change before the overwrite is built on them.
 
-<!-- Session: 2026-12-24 — Completed S1. Next: S4 (AFK). -->
+<!-- Session: 2026-12-24 — Completed S1, S4 (S4 bench check partly done). Next: S2 (AFK). -->

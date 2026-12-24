@@ -182,7 +182,7 @@ The assessment found one correctness problem (F1), one way in which the layout c
 - Affected: bundled profiles, `board_compare`, `profile/loader.rs`
 - Concern: the TCS LT-50, CS-105 and B-106 expose a "Status" segment in space 1 (Track Voltage, Track Current, Track Status, Temperature and more) as ordinary writable fields. Layouts store old values for them. Overwrite would send those values, and SC-002 could not hold. How the boards respond to such a write is unknown.
 - Decision: include. Bundle one small profile per board that marks every Status leaf read-only through the existing `fieldAccess`. The editor then shows those fields as read-only too.
-- Constraint: the Add board picker lists every bundled profile, and adding a placeholder needs a bundled CDI. The picker must list only profiles that have one, so that these three do not appear there.
+- Constraint: the Add board picker lists every bundled profile, and adding a placeholder needs a bundled CDI. The picker must list only profiles that have one, so that these three do not appear there. ADR-0009 had rejected this filter; the product owner confirmed it on 2026-12-24 and the ADR is extended to match. A test names the profiles that intentionally have no CDI, so a CDI left out by mistake still fails.
 - Rejected: asking the board whether the space is read-only (a new kind of bus message, and TCS support is unknown); writing the fields and accepting failures (unsafe until tested).
 
 **F2: Keeping the Sync Panel closed does not protect the layout**

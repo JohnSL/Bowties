@@ -303,6 +303,32 @@ Rejected: renaming the TurnoutBoss bundle to match the sanitizer (breaks persist
 `profileStem` values and would need a permanent legacy alias); changing the sanitizer
 (breaks the `RR-CirKits, Inc.` mapping); filtering the picker to profile+CDI pairs
 (turns a clear error into a silent omission; no supported workflow needs it yet).
+*The last rejection is superseded by the 2026-12-24 extension below.*
+
+## 2026-12-24 extension: a bundled CDI is what offers a board as a placeholder
+
+Spec 023 bundles profiles for the TCS LT-50, CS-105 and B-106 only to mark their live
+Status fields read-only. Bowties does not offer these boards as placeholders. That is the
+workflow the previous extension said did not exist yet.
+
+Decisions:
+
+- **Having a profile and offering a placeholder are separate decisions.** A profile
+  annotates a board wherever its CDI identity matches. Bundling `<stem>.cdi.xml` beside
+  the profile is the decision to offer the board in the Add board picker.
+- **The picker lists only profiles with a bundled CDI.** Identity lookup
+  (`find_profile_path_by_identity`) is not filtered, so profiles without one still
+  annotate real and saved boards.
+- **A forgotten CDI still fails, in the repo.** The bundle-integrity test names the
+  profiles that intentionally have no CDI. Any other profile without one fails the test,
+  which keeps the protection issue #30 called for.
+
+Accepted limit: in an installed copy, deleting a CDI file removes that board from the
+picker without a message.
+
+Rejected: a key in the profile that declares it is not a placeholder (a second statement
+of what the bundled files already say); bundling the TCS CDIs (offers placeholders nobody
+asked for, each tied to one firmware version).
 
 ## Invariants
 
@@ -314,4 +340,5 @@ OK / Drift / Unknown with file:line evidence.
 - `LiveNodeProxy` does NOT hold `cdi_data` or `cdi_parsed`. `LiveNodeProxy::snapshot()` emits `cdi: None`. `NodeProxyHandle::set_cdi_data` and `set_cdi_parsed` do not exist on the enum. CDI for live nodes lives in `LayoutState` (ADR-0015). Audit: grep `bowties-core/src/node_proxy.rs` for `cdi_data` outside the `SynthesizedNodeProxy` struct + the `Synthesized` arm of `NodeProxyHandle::get_cdi_data`; grep `app/src-tauri/` for `set_cdi_data` / `set_cdi_parsed` — must return zero matches.
 - `SynthesizedNodeProxy::cdi_data` and `cdi_parsed` ARE the source of truth for an unsaved placeholder's CDI. Placeholder reconstitution + the factory write these; readers route through `NodeProxyHandle::get_cdi_data` / `get_cdi_parsed`'s `Synthesized` arm. Audit: grep for `SynthesizedNodeProxy { ... cdi_data:` construction sites — only the factory (`placeholder.rs::synthesize` + `reconstitute`) is legitimate.
 - The placeholder factory (`app/src-tauri/src/placeholder.rs`) is the single owner of placeholder construction: UUID minting, bundled-CDI resolution, EventId-zero pre-population, profile overlay. No other module mints `placeholder:<uuid>` keys or builds a `SynthesizedNodeProxy`. Audit: grep for `placeholder:` literal prefix construction; grep for `SynthesizedNodeProxy {` — only `placeholder.rs` is legitimate.
+- The Add board picker lists a bundled profile if and only if `<stem>.cdi.xml` is bundled too, and only the profiles named in the bundle-integrity test may lack one. Identity lookup is never filtered by CDI presence. Audit: `list_bundled_profiles_in_dirs`, `find_profile_path_by_identity` and the bundle-integrity test in `app/src-tauri/src/profile/loader.rs`.
 - `NodeSnapshot.validate()` enforces the typed invariant `node_id: None ⇒ profile_stem: Some`; the layout layer does not sniff key prefixes. Audit: grep for `node_key.starts_with("placeholder:")` outside `node_key.rs` and the encoding / transport carve-outs documented in section 6.

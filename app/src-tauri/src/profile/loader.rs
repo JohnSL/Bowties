@@ -325,6 +325,11 @@ pub struct BundledProfileSummary {
 /// Pure helper: scan the given search directories for `*.profile.yaml` files,
 /// parse each one's `nodeType` block, and return picker-ready summaries.
 ///
+/// Only profiles with a bundled `<stem>.cdi.xml` in any search dir are listed
+/// (the same lookup as `bowties_core::placeholder::load_bundled_cdi_with_xml`):
+/// a placeholder cannot be built without a CDI. Profiles without one still
+/// annotate real boards through `find_profile_path_by_identity`.
+///
 /// Sorted by `(manufacturer, model)` for stable picker ordering. Files that
 /// fail to parse, files without a `nodeType` block, and the
 /// `RR-CirKits.shared-daughterboards.yaml` sidecar (which is not a profile)
@@ -351,6 +356,10 @@ pub fn list_bundled_profiles_in_dirs(
 
             if by_stem.contains_key(&stem) {
                 // First-dir-wins (debug-source over packaged-resource).
+                continue;
+            }
+
+            if find_existing_profile_path(search_dirs, &format!("{stem}.cdi.xml")).is_none() {
                 continue;
             }
 
@@ -404,7 +413,8 @@ fn parse_profile_summary(stem: &str, content: &str) -> Option<BundledProfileSumm
     })
 }
 
-/// Resolve search dirs for bundled profiles and return picker-ready summaries.
+/// Resolve search dirs for bundled profiles and return picker-ready summaries
+/// for the profiles that have a bundled CDI.
 ///
 /// IPC entrypoint for the placeholder "Add board" picker (Spec 014 / S8).
 pub fn list_bundled_profiles(app_handle: &tauri::AppHandle) -> Vec<BundledProfileSummary> {
@@ -692,6 +702,10 @@ notValid: [unclosed bracket
             "schemaVersion: \"2.0\"\nnodeType:\n  manufacturer: \"RR-CirKits\"\n  model: \"Tower-LCC\"\neventRoles: []\nrelevanceRules: []\n",
         ).expect("write tower-lcc");
 
+        for stem in ["Mustangpeak-Engineering_TurnoutBoss", "RR-CirKits_Tower-LCC"] {
+            std::fs::write(dir.join(format!("{stem}.cdi.xml")), "<cdi/>").expect("write cdi");
+        }
+
         // Shared daughterboard sidecar — must be skipped (not a `.profile.yaml`).
         std::fs::write(
             dir.join("RR-CirKits.shared-daughterboards.yaml"),
@@ -711,6 +725,23 @@ notValid: [unclosed bracket
         assert_eq!(summaries[1].stem, "RR-CirKits_Tower-LCC");
         assert_eq!(summaries[1].manufacturer, "RR-CirKits");
         assert_eq!(summaries[1].model, "Tower-LCC");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn list_bundled_profiles_lists_only_profiles_with_a_bundled_cdi() {
+        let dir = s8_make_temp_profiles_dir("cdi-required");
+
+        std::fs::write(dir.join("Acme_Widget.profile.yaml"), identity_yaml("Acme", "Widget"))
+            .expect("write widget");
+        std::fs::write(dir.join("Acme_Widget.cdi.xml"), "<cdi/>").expect("write widget cdi");
+        std::fs::write(dir.join("Acme_Gadget.profile.yaml"), identity_yaml("Acme", "Gadget"))
+            .expect("write gadget");
+
+        let summaries = list_bundled_profiles_in_dirs(&[dir.clone()]);
+        let stems: Vec<&str> = summaries.iter().map(|s| s.stem.as_str()).collect();
+        assert_eq!(stems, ["Acme_Widget"]);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -737,6 +768,11 @@ notValid: [unclosed bracket
             "schemaVersion: \"2.0\"\nnodeType:\n  manufacturer: \"Acme\"\n  model: \"Widget\"\neventRoles: []\nrelevanceRules: []\n",
         ).expect("write acme");
 
+        // Every profile gets a CDI so only the YAML defects cause the skips.
+        for stem in ["Bad_Yaml", "No_NodeType", "Acme_Widget"] {
+            std::fs::write(dir.join(format!("{stem}.cdi.xml")), "<cdi/>").expect("write cdi");
+        }
+
         let summaries = list_bundled_profiles_in_dirs(&[dir.clone()]);
         assert_eq!(summaries.len(), 1);
         assert_eq!(summaries[0].stem, "Acme_Widget");
@@ -759,6 +795,8 @@ notValid: [unclosed bracket
             "schemaVersion: \"2.0\"\nnodeType:\n  manufacturer: \"Acme (resource)\"\n  model: \"Widget\"\neventRoles: []\nrelevanceRules: []\n",
         ).expect("write resource");
 
+        std::fs::write(resource.join("Acme_Widget.cdi.xml"), "<cdi/>").expect("write cdi");
+
         let summaries = list_bundled_profiles_in_dirs(&[source.clone(), resource.clone()]);
         assert_eq!(summaries.len(), 1);
         assert_eq!(summaries[0].manufacturer, "Acme (source)");
@@ -766,6 +804,14 @@ notValid: [unclosed bracket
         let _ = std::fs::remove_dir_all(&source);
         let _ = std::fs::remove_dir_all(&resource);
     }
+
+    /// Bundled profiles that intentionally ship without a CDI. Adding a stem
+    /// here is a deliberate decision not to offer that board as a placeholder.
+    const PROFILES_WITHOUT_BUNDLED_CDI: [&str; 3] = [
+        "Train-Control-Systems-(TCS)_B-106",
+        "Train-Control-Systems-(TCS)_CS-105",
+        "Train-Control-Systems-(TCS)_LT-50",
+    ];
 
     #[test]
     fn bundled_profiles_each_have_loadable_cdi_whose_identity_round_trips() {
@@ -799,8 +845,47 @@ notValid: [unclosed bracket
             }
         }
 
+        // The listing above is filtered by CDI presence, so scan every profile
+        // to catch a CDI that was left out by mistake.
+        let all_profiles: Vec<BundledProfileSummary> = std::fs::read_dir(&dir)
+            .expect("bundled profiles dir must be readable")
+            .filter_map(|entry| {
+                let path = entry.expect("dir entry").path();
+                let stem = profile_yaml_stem(&path)?;
+                let content = std::fs::read_to_string(&path).expect("profile must be readable");
+                Some(
+                    parse_profile_summary(&stem, &content)
+                        .unwrap_or_else(|| panic!("{stem}: profile lacks a nodeType identity")),
+                )
+            })
+            .collect();
+
+        let (with_cdi, without_cdi): (
+            std::collections::BTreeSet<&str>,
+            std::collections::BTreeSet<&str>,
+        ) = all_profiles
+            .iter()
+            .map(|profile| profile.stem.as_str())
+            .partition(|stem| dir.join(format!("{stem}.cdi.xml")).exists());
+        assert_eq!(
+            without_cdi,
+            PROFILES_WITHOUT_BUNDLED_CDI.into_iter().collect(),
+            "profiles without a bundled CDI"
+        );
+        let listed: std::collections::BTreeSet<&str> =
+            summaries.iter().map(|summary| summary.stem.as_str()).collect();
+        assert_eq!(listed, with_cdi, "the picker lists exactly the profiles with a CDI");
+        for offered in [
+            "Mustangpeak-Engineering_TurnoutBoss",
+            "RR-CirKits_Inc._Signal-LCC",
+            "RR-CirKits_Inc._Tower-LCC+Q",
+            "RR-CirKits_Tower-LCC",
+        ] {
+            assert!(listed.contains(offered), "{offered} must stay in the picker");
+        }
+
         let mut seen: std::collections::HashMap<String, &str> = std::collections::HashMap::new();
-        for summary in &summaries {
+        for summary in &all_profiles {
             let key = make_profile_key(&summary.manufacturer, &summary.model);
             if let Some(previous) = seen.insert(key.clone(), summary.stem.as_str()) {
                 failures.push(format!(

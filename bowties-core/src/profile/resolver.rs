@@ -288,10 +288,6 @@ fn find_group_prefix<'a, 'e>(
 }
 
 fn find_leaf_step(remaining: &str, elements: &[DataElement]) -> Option<String> {
-    if remaining.contains('/') {
-        return None;
-    }
-
     for (i, elem) in elements.iter().enumerate() {
         if element_name(elem) == Some(remaining) {
             return Some(format!("elem:{}", i));
@@ -576,6 +572,27 @@ mod tests {
                 "elem:0".to_string(),
             ]
         );
+    }
+
+    #[test]
+    fn resolve_named_path_resolves_leaf_names_containing_a_slash() {
+        let cdi = lcc_rs::cdi::parser::parse_cdi(
+            r#"<cdi><segment space="1"><name>Status</name>
+                <string size="22"><name>S/N</name></string>
+                <string size="64"><name>DCC B/W (10 sec)</name></string>
+            </segment></cdi>"#,
+        )
+        .expect("test CDI must parse");
+
+        assert_eq!(
+            resolve_named_path("Status/S/N", &cdi),
+            Ok(vec!["seg:0".to_string(), "elem:0".to_string()])
+        );
+        assert_eq!(
+            resolve_named_path("Status/DCC B/W (10 sec)", &cdi),
+            Ok(vec!["seg:0".to_string(), "elem:1".to_string()])
+        );
+        assert!(resolve_named_path("Status/S/X", &cdi).is_err());
     }
 
     // ── parse_name_ordinal ────────────────────────────────────────────────────
