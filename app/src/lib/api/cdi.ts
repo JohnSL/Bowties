@@ -328,7 +328,7 @@ export async function readConfigValue(
  * @param nodeId - Node ID in dotted hex format (e.g., '01.02.03.04.05.06')
  * @param readId - Caller-generated id of this read; the only handle `cancelConfigReading` accepts
  * @param timeoutMs - Optional timeout per element in milliseconds (default: 2000)
- * @returns Map of configuration values with metadata and statistics
+ * @returns Read statistics; the values themselves reach the UI through the node config tree
  * @throws Error if batch read fails
  * 
  * @example
@@ -336,7 +336,6 @@ export async function readConfigValue(
  * try {
  *   const response = await readAllConfigValues('01.02.03.04.05.06', crypto.randomUUID());
  *   console.log(`Read ${response.successfulReads} of ${response.totalElements} values`);
- *   console.log('Values:', response.values);
  * } catch (error) {
  *   console.error('Batch read failed:', error);
  * }

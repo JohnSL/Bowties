@@ -18,7 +18,8 @@ pub(crate) fn state_with_unsaved_reread() -> (LayoutState, NodeKey) {
         r#"<cdi><segment space="253" origin="0"><name>C</name><int size="1"><name>Mode</name></int></segment></cdi>"#,
     )
     .unwrap();
-    let raw = HashMap::from([((253u8, 0u32), vec![9u8])]);
+    let mut raw = bowties_core::memory_image::MemoryImage::default();
+    raw.insert(253, 0, &[9]);
     let tree = bowties_core::node_tree::build_tree_from_values(NODE, &cdi, &raw);
     let key = NodeKey::parse(NODE).unwrap();
     let row = PendingChange {

@@ -75,7 +75,6 @@ function makeDeps(overrides: Partial<ConfigAcquisitionDeps> = {}): ConfigAcquisi
     downloadCdi: vi.fn(async () => ({ xmlContent: '<cdi/>', sizeBytes: 5, retrievedAt: null })),
     readAllConfigValues: vi.fn(async (nodeId: string) => ({
       nodeId,
-      values: {},
       totalElements: 1,
       successfulReads: 1,
       failedReads: 0,
@@ -278,7 +277,7 @@ describe('ConfigAcquisitionOrchestrator', () => {
     const deps = makeDeps({
       readAllConfigValues: vi.fn(async (nodeId: string) => {
         await gate;
-        return { nodeId, values: {}, totalElements: 1, successfulReads: 1, failedReads: 0, durationMs: 1 };
+        return { nodeId, totalElements: 1, successfulReads: 1, failedReads: 0, durationMs: 1 };
       }),
       ...overrides,
     });

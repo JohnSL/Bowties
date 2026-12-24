@@ -621,6 +621,22 @@ The focused regression surfaces are `lcc-rs/src/transport_actor.rs`, `app/src-ta
 
 S7 (2026-07-18) added, in `lcc-rs/tests/peer_session_cdi.rs`: `cdi_mid_download_lag_recovers_in_place_and_completes` (AC1+AC3 — mid-CDI lag resets the assembler, re-issues the same cursor, completes with correct bytes, zero `TerminateDueToError`) and `cdi_sustained_lag_storm_exhausts_recovery_then_cleans_up` (AC2 — the 4th lag with `max_retries=3` exhausts recovery → abort + exactly one `TerminateDueToError` to the correct dest alias). In `lcc-rs/tests/peer_session_registry.rs`: `construction_window_frame_before_route_is_dropped` (the DROP contract, proven via a registered sync peer establishing happens-before). In `lcc-rs/src/peer_session.rs` `classifier_tests`: `is_our_fault_live_wire` covers live-wire faults and excludes wire-dead / peer-initiated.
 
+## Raw Config Bytes Hand-off
+
+- **Governing ADR(s)**: ADR-0018 (2026-12-23 extension); ADR-0019 (JMRI `MemorySpaceCache` is the model)
+- **Owner**: `bowties_core::memory_image::MemoryImage` ([bowties-core/src/memory_image.rs](../bowties-core/src/memory_image.rs)). `read(space, address, len)` returns the whole range or `None`.
+- **Contributors** (insert bytes, in any chunk size):
+  - [app/src-tauri/src/commands/cdi.rs](../app/src-tauri/src/commands/cdi.rs) `read_config_stage`, shared by the first read and the re-read.
+  - [bowties-core/src/sync/writer.rs](../bowties-core/src/sync/writer.rs) `read_field`, for Sync Panel classification.
+- **Consumers** (ask for a field's full declared size):
+  - [bowties-core/src/node_tree.rs](../bowties-core/src/node_tree.rs) `merge_config_values_by_space`, through `build_tree_from_values`.
+  - [bowties-core/src/sync/writer.rs](../bowties-core/src/sync/writer.rs) `classify_session`.
+- **Per-slice plumbing rule**:
+  - A read's chunk boundaries never reach a consumer. Do not pass raw bytes on as a map keyed by read address: that is how strings over 64 bytes were once cut to their first chunk.
+  - The tree and the Sync Panel must see a field at the same length. If only one of them sees the full value, long-string rows are misclassified, and a wrong "already applied" drops an edit.
+- **Last-modified**: 2026-12-23
+- **Last-audited**: 2026-12-23
+
 ## Pending Changes
 
 - **Governing ADR(s)**: ADR-0001 (Save stages Pending Changes before bus writes; one writer), ADR-0015 (2026-11-23 E3b-0 extension: `LayoutState` single owner)

@@ -510,3 +510,15 @@ open ("Fix C" from the same architectural analysis). It is a separate
 `/bugfix` under ADR-0019 that will extend the same three OIR branches
 without unwinding this decision.
 
+## 2026-12-23 extension: Config bytes are handed on as a memory image
+
+**Problem.** Config reads are split into requests of at most 64 bytes. The read stage passed its result on as a map with one entry per request, and the tree builder took one entry as one field. Strings over 64 bytes, such as the 256-byte Tower LCC+Q Conditionals, were cut to their first 64 bytes in the tree and the saved layout, although the read was complete. The Sync Panel separately capped its read at 64 bytes. Because a write covers the whole field, editing the shortened text erased the rest on the node.
+
+**Decision.** `bowties_core::memory_image::MemoryImage` is the only form in which raw config bytes leave a reader. Readers insert bytes in any chunk size. Consumers ask for a range and get all of it or nothing. The first read, the re-read and Sync Panel classification all use it, and Spec 020 E4 readback should too. This mirrors OpenLCB_Java `MemorySpaceCache` (ADR-0019). On-wire requests stay at 64 bytes or less; Sync Panel classification now sends as many as the field needs and continues after short replies.
+
+**Rejected.**
+
+- Joining chunks inside the tree builder: leaves the Sync Panel comparing 64 bytes with a full baseline.
+- Keeping the map, with one whole-field entry per element by convention: an unstated convention is what failed.
+
+**Consequence.** Layouts saved by 0.4.2 or earlier keep the shortened text until the node is re-read and the layout saved. Bowties does not detect this; the user guide recommends re-reading every Tower LCC+Q after updating.

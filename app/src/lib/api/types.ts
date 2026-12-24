@@ -47,7 +47,6 @@ export interface ReadProgressState {
 // T018: ReadAllConfigValuesResponse interface
 export interface ReadAllConfigValuesResponse {
     nodeId: string;
-    values: Record<string, ConfigValueWithMetadata>;
     totalElements: number;
     successfulReads: number;
     failedReads: number;

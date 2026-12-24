@@ -305,7 +305,6 @@ describe('executeConfigReadCandidates', () => {
         nodeId,
         successfulReads: 2,
         totalElements: 2,
-        values: {},
       })),
       reloadTree,
       setNodeReadStates,
@@ -347,7 +346,6 @@ describe('executeConfigReadCandidates', () => {
             nodeId,
             successfulReads: 0,
             totalElements: 2,
-            values: {},
           };
         }
 
@@ -358,7 +356,6 @@ describe('executeConfigReadCandidates', () => {
           nodeId,
           successfulReads: 1,
           totalElements: 2,
-          values: {},
         };
       }),
       reloadTree,

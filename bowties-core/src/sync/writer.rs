@@ -12,6 +12,7 @@ use std::collections::{HashMap, HashSet};
 use lcc_rs::cdi::Cdi;
 
 use crate::layout::node_snapshot::NodeSnapshot;
+use crate::memory_image::MemoryImage;
 use crate::layout::pending_changes::{PendingChange, PendingChangeKind, PendingChangeStatus};
 use crate::node_tree::ConfigValue;
 
@@ -24,12 +25,10 @@ use super::field_meta::{
     parse_offset, raw_bytes_to_value_string, resolve_snapshot_node_name, serialize_config_value,
     string_to_config_value,
 };
+use super::read_plan::{plan_reads, ReadItem};
 
 /// Timeout for each targeted read and each write in the Sync Panel.
 pub const SYNC_MEMORY_TIMEOUT_MS: u64 = 3000;
-
-/// Largest single read issued for one row.
-pub const MAX_ROW_READ_BYTES: u32 = 64;
 
 /// Why a node key could not be resolved to a node on the bus.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -110,6 +109,38 @@ fn sync_row(
         bus_value,
         error,
     )
+}
+
+/// Read one whole field from the bus, continuing after short replies. Fails
+/// rather than return part of the field.
+async fn read_field<P: MemoryPort>(
+    port: &P,
+    node_key: &str,
+    space: u8,
+    address: u32,
+    length: u32,
+) -> Result<Vec<u8>, String> {
+    let mut image = MemoryImage::default();
+    for read in plan_reads(&[ReadItem { space, address, length, key: () }]) {
+        let mut done = 0;
+        while done < read.length {
+            let at = read.address + done;
+            let wanted = read.length - done;
+            // `plan_reads` caps every read at 64 bytes, so this fits in a u8.
+            let data = port
+                .read_memory(node_key, space, at, wanted as u8, SYNC_MEMORY_TIMEOUT_MS)
+                .await?;
+            if data.is_empty() {
+                return Err(format!("empty reply at address {:#010x}", at));
+            }
+            let taken = data.len().min(wanted as usize);
+            image.insert(space, at, &data[..taken]);
+            done += taken as u32;
+        }
+    }
+    image
+        .read(space, address, length)
+        .ok_or_else(|| format!("incomplete read at address {:#010x}", address))
 }
 
 /// Read each pending row's field from the bus and classify it.
@@ -215,11 +246,7 @@ pub async fn classify_session<P: MemoryPort>(
         };
 
         // Targeted read: fetch only this field from the live bus.
-        let read_size = meta.size.min(MAX_ROW_READ_BYTES) as u8;
-        let raw = match port
-            .read_memory(&node_key, space, address, read_size, SYNC_MEMORY_TIMEOUT_MS)
-            .await
-        {
+        let raw = match read_field(port, &node_key, space, address, meta.size).await {
             Ok(data) => data,
             Err(e) => {
                 node_missing_rows.push(sync_row(
@@ -711,6 +738,9 @@ mod tests {
         reads: HashMap<(u8, u32), Result<Vec<u8>, String>>,
         write_results: HashMap<(u8, u32), Result<(), String>>,
         cdi: Option<Cdi>,
+        /// Contiguous node memory served by address: start, bytes, and the
+        /// most bytes one reply carries.
+        memory: Option<(u32, Vec<u8>, usize)>,
         read_calls: RefCell<Vec<(u8, u32, u8, u64)>>,
         write_calls: RefCell<Vec<(u8, u32, Vec<u8>, u64)>>,
     }
@@ -746,6 +776,11 @@ mod tests {
             timeout_ms: u64,
         ) -> Result<Vec<u8>, String> {
             self.read_calls.borrow_mut().push((space, address, size, timeout_ms));
+            if let Some((start, bytes, max_reply)) = &self.memory {
+                let from = ((address - start) as usize).min(bytes.len());
+                let to = (from + (size as usize).min(*max_reply)).min(bytes.len());
+                return Ok(bytes[from..to].to_vec());
+            }
             self.reads.get(&(space, address)).cloned().unwrap_or_else(|| Err("no read scripted".to_string()))
         }
 
@@ -877,13 +912,71 @@ mod tests {
         assert_eq!(out.session.conflict_rows.len(), 2);
     }
 
+    /// The 128-byte "Name" field at 0x20 holding `value`, served in replies of
+    /// at most `max_reply` bytes.
+    fn port_with_name(value: &str, max_reply: usize) -> FakePort {
+        let mut p = FakePort::on_bus();
+        let mut bytes = value.as_bytes().to_vec();
+        bytes.resize(128, 0);
+        p.memory = Some((0x20, bytes, max_reply));
+        p
+    }
+
     #[tokio::test]
-    async fn reads_are_capped_at_64_bytes_with_a_3_second_timeout() {
-        let mut port = FakePort::on_bus();
-        port.reads.insert((253, 0x20), Ok(vec![0; 64]));
+    async fn long_strings_are_classified_on_their_full_value() {
+        let full = "a".repeat(100);
+        let edited = format!("{}b{}", "a".repeat(80), "a".repeat(19));
+        let first_64 = "a".repeat(64);
+        // (bus value, baseline, planned, clean rows, conflict rows)
+        let cases = [
+            (&full, &full, &edited, 1, 0),
+            (&edited, &full, &first_64, 0, 1),
+            (&full, &full, &first_64, 1, 0),
+        ];
+        for max_reply in [64, 40] {
+            for (bus, baseline, planned, clean, conflict) in cases {
+                let port = port_with_name(bus, max_reply);
+                let out =
+                    classify_session(&port, &[change("r1", "0x00000020", baseline, planned)]).await;
+
+                assert_eq!(out.session.clean_rows.len(), clean, "planned {planned}");
+                assert_eq!(out.session.conflict_rows.len(), conflict, "planned {planned}");
+                assert_eq!(out.session.already_applied_count, 0, "planned {planned}");
+                let row = out.session.clean_rows.iter().chain(&out.session.conflict_rows).next();
+                assert_eq!(row.and_then(|r| r.bus_value.as_ref()), Some(bus));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn each_read_asks_at_most_64_bytes_with_a_3_second_timeout_until_the_field_is_read() {
+        let port = port_with_name("x", 40);
         let _ = classify_session(&port, &[change("r1", "0x00000020", "", "x")]).await;
 
-        assert_eq!(port.read_calls.borrow().as_slice(), &[(253, 0x20, 64, 3000)]);
+        assert_eq!(
+            port.read_calls.borrow().as_slice(),
+            &[
+                (253, 0x20, 64, 3000),
+                (253, 0x48, 24, 3000),
+                (253, 0x60, 64, 3000),
+                (253, 0x88, 24, 3000),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_reply_without_bytes_is_a_read_failure_and_partial_bytes_are_not_classified() {
+        let mut port = port_with_name("x", 64);
+        // The node stops answering with data after the first 64 bytes.
+        port.memory = Some((0x20, vec![b'a'; 64], 64));
+        let out = classify_session(&port, &[change("r1", "0x00000020", "", "x")]).await;
+
+        assert_eq!(out.session.node_missing_rows.len(), 1);
+        let row = &out.session.node_missing_rows[0];
+        assert_eq!(row.error.as_deref(), Some("Read failed: empty reply at address 0x00000060"));
+        assert_eq!(row.bus_value, None);
+        assert!(out.session.clean_rows.is_empty());
+        assert!(out.session.conflict_rows.is_empty());
     }
 
     #[tokio::test]

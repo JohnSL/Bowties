@@ -17,6 +17,7 @@
 //! 4. Is cheaply serializable to the frontend in one call
 
 use serde::{Deserialize, Serialize};
+use crate::memory_image::MemoryImage;
 use std::collections::{BTreeMap, HashMap};
 
 use lcc_rs::cdi::{
@@ -768,30 +769,29 @@ pub fn merge_config_values(tree: &mut NodeConfigTree, values: &HashMap<u32, Vec<
     }
 }
 
-/// Build a node's configuration tree from CDI plus raw `(space, address)`
-/// values: build, then merge values. Profile annotation is a separate step
+/// Build a node's configuration tree from CDI plus the node's memory image:
+/// build, then merge values. Profile annotation is a separate step
 /// owned by the app (`apply_profile_metadata_to_tree`).
 pub fn build_tree_from_values(
     node_id: &str,
     cdi: &Cdi,
-    values: &HashMap<(u8, u32), Vec<u8>>,
+    memory: &MemoryImage,
 ) -> NodeConfigTree {
     let mut tree = build_node_config_tree(node_id, cdi);
-    merge_config_values_by_space(&mut tree, values);
+    merge_config_values_by_space(&mut tree, memory);
     tree
 }
 
-/// Merge configuration values into a tree using `(space, address)` keys.
+/// Merge configuration values from a memory image into a tree, by
+/// `(space, address)`. A leaf gets a value only when all of its bytes are
+/// present, however they were chunked when inserted.
 ///
 /// This avoids collisions when different CDI segments share the same absolute
 /// offset in different memory spaces (e.g. LT-50 status space 1 vs macros
 /// space 20 both using address 0x00000000).
-pub fn merge_config_values_by_space(
-    tree: &mut NodeConfigTree,
-    values: &HashMap<(u8, u32), Vec<u8>>,
-) {
+pub fn merge_config_values_by_space(tree: &mut NodeConfigTree, memory: &MemoryImage) {
     for segment in &mut tree.segments {
-        merge_children_values_by_space(&mut segment.children, values);
+        merge_children_values_by_space(&mut segment.children, memory);
     }
 }
 
@@ -810,15 +810,15 @@ fn merge_children_values(children: &mut [ConfigNode], values: &HashMap<u32, Vec<
     }
 }
 
-fn merge_children_values_by_space(children: &mut [ConfigNode], values: &HashMap<(u8, u32), Vec<u8>>) {
+fn merge_children_values_by_space(children: &mut [ConfigNode], memory: &MemoryImage) {
     for child in children.iter_mut() {
         match child {
             ConfigNode::Group(g) => {
-                merge_children_values_by_space(&mut g.children, values);
+                merge_children_values_by_space(&mut g.children, memory);
             }
             ConfigNode::Leaf(leaf) => {
-                if let Some(raw) = values.get(&(leaf.space, leaf.address)) {
-                    leaf.value = parse_leaf_value(leaf.element_type, leaf.size, raw);
+                if let Some(raw) = memory.read(leaf.space, leaf.address, leaf.size) {
+                    leaf.value = parse_leaf_value(leaf.element_type, leaf.size, &raw);
                 }
             }
         }
@@ -2474,11 +2474,11 @@ mod tests {
         // LT-50 status bytes from trace (space=1) are non-zero.
         // Space=20 has zeros at the same offsets in this capture.
         // By-space merge must keep each segment's value isolated.
-        let mut values = HashMap::new();
-        values.insert((1u8, 0u32), vec![0x00, 0x00, 0x3B, 0xEF]); // Track Voltage = 15343
-        values.insert((1u8, 4u32), vec![0x00, 0x00, 0x00, 0x12]); // Track Current = 18
-        values.insert((20u8, 0u32), vec![0x00, 0x00, 0x00, 0x00]);
-        values.insert((20u8, 4u32), vec![0x00, 0x00, 0x00, 0x00]);
+        let mut values = MemoryImage::default();
+        values.insert(1, 0, &[0x00, 0x00, 0x3B, 0xEF]); // Track Voltage = 15343
+        values.insert(1, 4, &[0x00, 0x00, 0x00, 0x12]); // Track Current = 18
+        values.insert(20, 0, &[0x00, 0x00, 0x00, 0x00]);
+        values.insert(20, 4, &[0x00, 0x00, 0x00, 0x00]);
 
         merge_config_values_by_space(&mut tree, &values);
 
@@ -3383,10 +3383,10 @@ mod tests {
         </segment>
     </cdi>"#;
 
-    fn annotated_values() -> HashMap<(u8, u32), Vec<u8>> {
-        let mut v = HashMap::new();
-        v.insert((253u8, 0u32), vec![1, 2, 3, 4, 5, 6, 7, 8]);
-        v.insert((253u8, 8u32), vec![7u8]);
+    fn annotated_values() -> MemoryImage {
+        let mut v = MemoryImage::default();
+        v.insert(253, 0, &[1, 2, 3, 4, 5, 6, 7, 8]);
+        v.insert(253, 8, &[7]);
         v
     }
 
@@ -3398,6 +3398,45 @@ mod tests {
             },
             _ => panic!("expected group"),
         }
+    }
+
+    #[test]
+    fn a_leaf_gets_its_full_value_from_chunked_memory_or_none_at_all() {
+        let cdi = parse_cdi(
+            r#"<cdi><segment space="253" origin="0"><name>C</name>
+                <string size="256"><name>Conditionals</name></string>
+                <int size="1"><name>Mode</name></int>
+            </segment></cdi>"#,
+        )
+        .unwrap();
+        let text = "0123456789".repeat(15);
+        let mut field = text.clone().into_bytes();
+        field.resize(256, 0);
+        let leaf_values = |skipped_chunk: Option<usize>| {
+            let mut memory = MemoryImage::default();
+            for (i, chunk) in field.chunks(64).enumerate() {
+                if Some(i) != skipped_chunk {
+                    memory.insert(253, i as u32 * 64, chunk);
+                }
+            }
+            memory.insert(253, 256, &[7]);
+            let tree = build_tree_from_values("05.02.01.02.03.00", &cdi, &memory);
+            tree.segments[0]
+                .children
+                .iter()
+                .map(|child| match child {
+                    ConfigNode::Leaf(l) => l.value.clone(),
+                    _ => panic!("expected leaf"),
+                })
+                .collect::<Vec<_>>()
+        };
+        let mode = Some(ConfigValue::Int { value: 7 });
+
+        assert_eq!(
+            leaf_values(None),
+            vec![Some(ConfigValue::String { value: text.clone() }), mode.clone()]
+        );
+        assert_eq!(leaf_values(Some(1)), vec![None, mode]);
     }
 
     #[test]

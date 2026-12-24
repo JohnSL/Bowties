@@ -1621,8 +1621,10 @@ mod tests {
         NodeKey::parse(CFG_NODE).unwrap()
     }
 
-    fn read_values(value: u8) -> HashMap<(u8, u32), Vec<u8>> {
-        HashMap::from([((CFG_SPACE, CFG_ADDR), vec![value])])
+    fn read_values(value: u8) -> crate::memory_image::MemoryImage {
+        let mut image = crate::memory_image::MemoryImage::default();
+        image.insert(CFG_SPACE, CFG_ADDR, &[value]);
+        image
     }
 
     fn read_tree(value: u8) -> NodeConfigTree {

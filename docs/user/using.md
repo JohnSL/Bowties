@@ -179,6 +179,22 @@ Select a board's row in the **Config** sidebar without selecting a segment. The 
 
 > **Known limitation:** re-reading a board after a firmware update is not supported yet. A re-read assumes the board's configuration layout has not changed since it was captured, so after a firmware update that moves settings, the list of changes and mismatches may be wrong.
 
+### Re-read every Tower LCC+Q after updating from 0.4.2 or earlier
+
+> **Highly recommended:** if your layout has any Tower LCC+Q boards, re-read all of them before you edit their Conditionals text.
+
+Bowties 0.4.2 and earlier kept only the first 64 characters of longer text fields, such as the Conditionals text on a Tower LCC+Q. The board still holds the full text, but layouts saved with those versions hold the shortened copy. Updating Bowties does not repair a saved layout by itself.
+
+For each Tower LCC+Q:
+
+1. Update Bowties first. Re-reading with 0.4.2 or earlier shortens the text again.
+2. Click **Re-read Configuration** on the board overview.
+3. Check that the Conditionals text is complete, then click **Save**.
+
+**Do not edit a shortened text before the re-read.** Saving it replaces the whole field on the board, so the rest of the text is erased. If that has already happened, a re-read cannot bring the text back. Restore it from a backup, such as a configuration saved by LCCPro or JMRI.
+
+Any other board with text fields longer than 64 characters needs the same re-read.
+
 ### Resolve a mismatch
 
 A mismatch shows in four places: on the overview, as a ⚠ marker on the board's sidebar row, as **Doesn't match the board** on the channel or facility card in **Railroad**, and on the field itself in Config. You can resolve it in one of three ways:

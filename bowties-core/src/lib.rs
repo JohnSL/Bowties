@@ -12,6 +12,7 @@ pub mod node_key;
 pub mod panel;
 pub mod layout;
 pub mod managed_fields;
+pub mod memory_image;
 pub mod node_tree;
 pub mod node_proxy;
 pub mod node_registry;

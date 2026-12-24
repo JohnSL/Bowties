@@ -597,7 +597,6 @@ pub async fn run_reread(
         &session,
         &token,
         &node_name,
-        node_id,
         &all_elements,
         plan,
         timeout,
@@ -645,6 +644,7 @@ mod tests {
     use super::*;
     use std::collections::{BTreeMap, HashMap};
     use std::path::{Path, PathBuf};
+    use bowties_core::memory_image::MemoryImage;
     use bowties_core::signaling::compiler::{SignalAspect, SignalLamp};
 
     use bowties_core::layout::io::LayoutDirectoryReadData;
@@ -678,14 +678,16 @@ mod tests {
         NodeKey::parse(NODE).unwrap()
     }
 
-    fn raw(mode: u8) -> HashMap<(u8, u32), Vec<u8>> {
-        HashMap::from([((253u8, 0u32), vec![1, 2, 3, 4, 5, 6, 7, 8]), ((253u8, 8u32), vec![mode])])
+    fn raw(mode: u8) -> MemoryImage {
+        let mut image = MemoryImage::default();
+        image.insert(253, 0, &[1, 2, 3, 4, 5, 6, 7, 8]);
+        image.insert(253, 8, &[mode]);
+        image
     }
 
     fn buffer(outcome: ReadOutcome, mode: u8) -> ReadBuffer {
         ReadBuffer {
             raw: raw(mode),
-            values: HashMap::new(),
             total_elements: 2,
             successful_elements: 2,
             failed_elements: 0,
@@ -695,10 +697,13 @@ mod tests {
     }
 
     fn snapshot(node: &str, mode: u8) -> NodeSnapshot {
+        snapshot_of(node, &bowties_core::node_tree::build_tree_from_values(node, &cdi(), &raw(mode)))
+    }
+
+    fn snapshot_of(node: &str, tree: &bowties_core::node_tree::NodeConfigTree) -> NodeSnapshot {
         let nid = lcc_rs::NodeID::from_hex_string(node).unwrap();
-        let tree = bowties_core::node_tree::build_tree_from_values(node, &cdi(), &raw(mode));
         let mut config: BTreeMap<String, SnapshotValueNode> = BTreeMap::new();
-        for entry in flatten_tree_leaves(&tree) {
+        for entry in flatten_tree_leaves(tree) {
             insert_config_leaf(&mut config, &entry.path, entry.leaf);
         }
         NodeSnapshot {
@@ -984,6 +989,152 @@ mod tests {
         let err = check_eligibility(Some(&ls), NODE).unwrap_err();
         assert!(matches!(err, RereadResult::Failed { reason: RereadFailure::NotEligible, .. }));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A node on a mock bus that serves `memory` (space 0xFD, from address 0)
+    /// in replies of at most `max_reply` bytes, read through the real read
+    /// stage.
+    async fn read_from_fake_node(cdi: &Cdi, memory: Vec<u8>, max_reply: usize) -> ReadBuffer {
+        use lcc_rs::protocol::{AddressSpace, GridConnectFrame, MemoryConfigCmd, MTI};
+        use lcc_rs::transport::mock::MockTransport;
+        const OUR_ALIAS: u16 = 0x825;
+        const NODE_ALIAS: u16 = 0x3AE;
+
+        let transport = MockTransport::new();
+        let mut bus = transport.clone();
+        let responder = tokio::spawn(async move {
+            let mut seen = 0;
+            loop {
+                let sent = bus.get_sent_frames();
+                for text in &sent[seen..] {
+                    let frame = GridConnectFrame::parse(text).unwrap();
+                    let is_request = matches!(
+                        MTI::from_datagram_header(frame.header),
+                        Ok((MTI::DatagramOnly, _, _))
+                    ) && frame.data.starts_with(&[0x20, 0x41]);
+                    if is_request {
+                        let address = u32::from_be_bytes(frame.data[2..6].try_into().unwrap());
+                        let from = address as usize;
+                        let to = from + usize::from(frame.data[6]).min(max_reply);
+                        let reply = MemoryConfigCmd::build_read_reply_success(
+                            AddressSpace::Configuration,
+                            address,
+                            &memory[from..to.min(memory.len())],
+                        );
+                        for f in GridConnectFrame::create_datagram_frames(NODE_ALIAS, OUR_ALIAS, reply)
+                            .unwrap()
+                        {
+                            bus.add_receive_frame(f.to_string());
+                        }
+                    }
+                }
+                seen = sent.len();
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        });
+
+        let mut actor = lcc_rs::TransportActor::new(Box::new(transport));
+        let session = lcc_rs::PeerSession::spawn(
+            lcc_rs::NodeID::from_hex_string(NODE).unwrap(),
+            NODE_ALIAS,
+            OUR_ALIAS,
+            actor.handle(),
+        );
+        let elements = crate::commands::cdi::extract_all_elements_with_addresses(cdi);
+        let token = crate::config_read_guard::ConfigReadGuard::new()
+            .try_acquire("test".to_string())
+            .unwrap();
+        let buffer = crate::commands::cdi::read_config_stage(
+            &crate::state::AppState::new(),
+            &session,
+            &token,
+            "Fake",
+            &elements,
+            crate::commands::cdi::build_read_plan(&elements),
+            2000,
+            |_, _, _, _| {},
+        )
+        .await;
+        responder.abort();
+        actor.shutdown().await;
+        buffer
+    }
+
+    #[tokio::test]
+    async fn a_string_longer_than_one_reply_is_complete_after_first_read_and_reread() {
+        let cdi = lcc_rs::cdi::parser::parse_cdi(
+            r#"<cdi><segment space="253" origin="0"><name>C</name>
+                <string size="256"><name>Conditionals</name></string>
+                <int size="1"><name>Mode</name></int>
+            </segment></cdi>"#,
+        )
+        .unwrap();
+        let full = "0123456789".repeat(15);
+        let mut memory = full.clone().into_bytes();
+        memory.resize(256, 0);
+        memory.push(7);
+
+        // The fake node also answers short of the 64 bytes asked for.
+        for max_reply in [64, 40] {
+            let buffer = read_from_fake_node(&cdi, memory.clone(), max_reply).await;
+            assert_eq!(buffer.outcome, ReadOutcome::Complete);
+
+            let mut first = LayoutState::from_loaded(
+                std::env::temp_dir().join("bowties_long_string_first"),
+                LayoutDirectoryReadData {
+                    manifest: LayoutManifest::new("id".into(), "t".into(), "t".into()),
+                    node_snapshots: vec![],
+                    bowties: Default::default(),
+                    pending_changes: vec![],
+                    recovery_occurred: false,
+                    channels: Default::default(),
+                    facilities: Default::default(),
+                    load_warnings: vec![],
+                    panel_migration: None,
+                },
+                HashMap::new(),
+                HashMap::new(),
+            );
+            assert!(crate::config_read::commit_first_read(
+                &mut first, &key(), NODE, &cdi, &buffer, None, NOW
+            ));
+            assert_eq!(leaf_value(&first, &key(), 0).as_ref(), Some(&full));
+            assert_eq!(leaf_value(&first, &key(), 256).as_deref(), Some("7"));
+
+            // A layout saved with only the first 64 characters is repaired.
+            let mut saved_memory = MemoryImage::default();
+            saved_memory.insert(253, 0, full[..64].as_bytes());
+            saved_memory.insert(253, 64, &[0; 192]);
+            saved_memory.insert(253, 256, &[7]);
+            let saved_tree =
+                bowties_core::node_tree::build_tree_from_values(NODE, &cdi, &saved_memory);
+            let mut ls = LayoutState::from_loaded(
+                std::env::temp_dir().join("bowties_long_string_reread"),
+                LayoutDirectoryReadData {
+                    manifest: LayoutManifest::new("id".into(), "t".into(), "t".into()),
+                    node_snapshots: vec![snapshot_of(NODE, &saved_tree)],
+                    bowties: Default::default(),
+                    pending_changes: vec![],
+                    recovery_occurred: false,
+                    channels: Default::default(),
+                    facilities: Default::default(),
+                    load_warnings: vec![],
+                    panel_migration: None,
+                },
+                HashMap::new(),
+                HashMap::from([(key(), saved_tree)]),
+            );
+
+            let result = apply_reread_read(&mut ls, &key(), NODE, &cdi, &buffer, None, NOW);
+
+            let RereadResult::Complete { outcome, staged: true, .. } = result else {
+                panic!("expected a staged re-read, got {result:?}")
+            };
+            assert_eq!(outcome.changes.len(), 1);
+            assert_eq!(outcome.changes[0].old_value.as_deref(), Some(&full[..64]));
+            assert_eq!(outcome.changes[0].new_value.as_ref(), Some(&full));
+            assert_eq!(leaf_value(&ls, &key(), 0).as_ref(), Some(&full));
+        }
     }
 
     #[test]

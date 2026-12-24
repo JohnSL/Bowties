@@ -5,13 +5,13 @@
 //! module classifies the result and, for a complete first read, installs the
 //! annotated tree into the layout's captured layer.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
+use bowties_core::memory_image::MemoryImage;
 use bowties_core::layout::state::LayoutState;
 use bowties_core::node_key::NodeKey;
 use lcc_rs::cdi::Cdi;
 
-use crate::commands::cdi::ConfigValueWithMetadata;
 use crate::diagnostics::BatchReadStat;
 use crate::profile::{SharedDaughterboardLibrary, StructureProfile};
 
@@ -43,10 +43,8 @@ pub enum ReadOutcome {
 /// whether to commit it.
 #[derive(Debug)]
 pub struct ReadBuffer {
-    /// Raw bytes keyed by `(space, absolute address)`.
-    pub raw: HashMap<(u8, u32), Vec<u8>>,
-    /// Typed values for the legacy per-element response.
-    pub values: HashMap<String, ConfigValueWithMetadata>,
+    /// Raw bytes read from the node, by `(space, absolute address)`.
+    pub raw: MemoryImage,
     pub total_elements: usize,
     pub successful_elements: usize,
     pub failed_elements: usize,
@@ -114,7 +112,7 @@ pub fn classify_outcome(flags: &ReadFlags) -> ReadOutcome {
 pub fn build_annotated_tree(
     node_id: &str,
     cdi: &Cdi,
-    raw: &std::collections::HashMap<(u8, u32), Vec<u8>>,
+    raw: &MemoryImage,
     profile_ctx: Option<ProfileContext<'_>>,
 ) -> bowties_core::node_tree::NodeConfigTree {
     let mut tree = bowties_core::node_tree::build_tree_from_values(node_id, cdi, raw);
@@ -151,6 +149,7 @@ pub fn commit_first_read(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
     use bowties_core::layout::io::LayoutDirectoryReadData;
     use bowties_core::layout::manifest::LayoutManifest;
     use bowties_core::layout::node_snapshot::{
@@ -179,14 +178,16 @@ mod tests {
         NodeKey::parse(NODE).unwrap()
     }
 
-    fn raw(mode: u8) -> HashMap<(u8, u32), Vec<u8>> {
-        HashMap::from([((253u8, 0u32), vec![1, 2, 3, 4, 5, 6, 7, 8]), ((253u8, 8u32), vec![mode])])
+    fn raw(mode: u8) -> MemoryImage {
+        let mut image = MemoryImage::default();
+        image.insert(253, 0, &[1, 2, 3, 4, 5, 6, 7, 8]);
+        image.insert(253, 8, &[mode]);
+        image
     }
 
     fn buffer(outcome: ReadOutcome, mode: u8) -> ReadBuffer {
         ReadBuffer {
             raw: raw(mode),
-            values: HashMap::new(),
             total_elements: 2,
             successful_elements: 2,
             failed_elements: 0,

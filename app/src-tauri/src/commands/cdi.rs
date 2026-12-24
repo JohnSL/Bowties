@@ -1386,7 +1386,6 @@ pub struct ReadProgressUpdate {
 #[serde(rename_all = "camelCase")]
 pub struct ReadAllConfigValuesResponse {
     pub node_id: String,
-    pub values: HashMap<String, ConfigValueWithMetadata>,
     pub total_elements: usize,
     pub successful_reads: usize,
     pub failed_reads: usize,
@@ -2229,7 +2228,8 @@ async fn read_memory_with_retry(
 }
 
 /// READ STAGE of a configuration read: issues the planned batch reads and
-/// collects raw bytes and typed values. Writes no layout state and emits no
+/// collects raw bytes. Elements are parsed only to count
+/// successes and failures. Writes no layout state and emits no
 /// tree events; progress goes through `on_progress(read, failed, percentage,
 /// status)` so the first read and a re-read can emit different events.
 ///
@@ -2242,7 +2242,6 @@ pub(crate) async fn read_config_stage(
     session_handle: &lcc_rs::PeerSessionHandle,
     token: &crate::config_read_guard::ConfigReadToken,
     node_name: &str,
-    node_id: &str,
     all_elements: &[ElementWithAddress<'_>],
     plan: ReadPlan,
     timeout: u64,
@@ -2250,15 +2249,14 @@ pub(crate) async fn read_config_stage(
 ) -> crate::config_read::ReadBuffer {
     use std::time::Instant;
     let total_count = all_elements.len();
-    let mut values = HashMap::new();
     let mut success_count = 0;
     let mut error_count = 0;
     let mut flags = crate::config_read::ReadFlags::default();
     let mut incomplete_orig_indices: std::collections::HashSet<usize> = Default::default();
 
-    // Spec 007: collect raw bytes keyed by (space, absolute address) for tree building.
+    // Spec 007: collect raw bytes by (space, absolute address) for tree building.
     // Address-only keys can collide across spaces (e.g. LT-50 status vs macro offsets).
-    let mut raw_data_by_space_address: HashMap<(u8, u32), Vec<u8>> = HashMap::new();
+    let mut memory = bowties_core::memory_image::MemoryImage::default();
 
     // --- Group elements into batches (large ones split) ---
     let sized_items = plan.items;
@@ -2475,37 +2473,25 @@ pub(crate) async fn read_config_stage(
             let item_data = &response_data[offset_in_batch..end];
 
             // Spec 007: record raw bytes for tree merging (also used by assembly pass).
-            raw_data_by_space_address.insert((item.space, item.absolute_address), item_data.to_vec());
+            memory.insert(item.space, item.absolute_address, item_data);
 
             // Multi-chunk elements are assembled and parsed in the pass below;
             // only parse immediately for elements that fit in a single read.
             if item.element_total_size <= 64 {
-                let typed_value = match parse_config_value(ewa.element, item_data) {
-                    Ok(v) => v,
+                match parse_config_value(ewa.element, item_data) {
+                    Ok(_) => success_count += 1,
                     Err(e) => {
                         error_count += 1;
                         eprintln!("Failed to parse element {}: {}", ewa.name, e);
-                        continue;
                     }
-                };
-
-                let cache_key = format!("{}:{}", node_id, ewa.path.join("/"));
-                values.insert(cache_key, ConfigValueWithMetadata {
-                    value: typed_value,
-                    memory_address: item.absolute_address,
-                    address_space: item.space,
-                    element_path: ewa.path.clone(),
-                    timestamp: chrono::Utc::now().to_rfc3339(),
-                });
-                success_count += 1;
+                }
             }
         }
     }
 
     // --- Assemble and parse multi-chunk elements ---
     // Each large element was split into 64-byte chunks above.  Now that all
-    // chunks have been read into raw_data_by_space_address, concatenate them and
-    // parse the complete value.
+    // chunks are in the memory image, parse the complete value.
     for orig_idx in &multi_chunk_elements {
         if flags.cancelled {
             break;
@@ -2521,48 +2507,24 @@ pub(crate) async fn read_config_stage(
             Ok(s) => s,
             Err(_) => { error_count += 1; continue; }
         };
-        let mut assembled: Vec<u8> = Vec::with_capacity(total_size as usize);
-        let mut ok = true;
-        let mut offset = 0u32;
-        while offset < total_size {
-            let chunk_size = std::cmp::min(64, total_size - offset);
-            let chunk_addr = base_addr + offset;
-            if let Some(chunk_bytes) = raw_data_by_space_address.get(&(ewa.space, chunk_addr)) {
-                assembled.extend_from_slice(chunk_bytes);
-            } else {
-                eprintln!("Missing chunk @{:#010x} for element {}", chunk_addr, ewa.name);
-                ok = false;
+        let Some(assembled) = memory.read(ewa.space, base_addr, total_size) else {
+            eprintln!("Missing bytes @{:#010x}+{} for element {}", base_addr, total_size, ewa.name);
+            error_count += 1;
+            incomplete_orig_indices.insert(*orig_idx);
+            continue;
+        };
+        match parse_config_value(ewa.element, &assembled) {
+            Ok(_) => success_count += 1,
+            Err(e) => {
                 error_count += 1;
-                incomplete_orig_indices.insert(*orig_idx);
-                break;
-            }
-            offset += chunk_size;
-        }
-        if ok {
-            match parse_config_value(ewa.element, &assembled) {
-                Ok(typed_value) => {
-                    let cache_key = format!("{}:{}", node_id, ewa.path.join("/"));
-                    values.insert(cache_key, ConfigValueWithMetadata {
-                        value: typed_value,
-                        memory_address: base_addr,
-                        address_space: ewa.space,
-                        element_path: ewa.path.clone(),
-                        timestamp: chrono::Utc::now().to_rfc3339(),
-                    });
-                    success_count += 1;
-                }
-                Err(e) => {
-                    error_count += 1;
-                    eprintln!("Failed to parse multi-chunk element {}: {}", ewa.name, e);
-                }
+                eprintln!("Failed to parse multi-chunk element {}: {}", ewa.name, e);
             }
         }
     }
 
     flags.incomplete_elements = incomplete_orig_indices.len();
     crate::config_read::ReadBuffer {
-        raw: raw_data_by_space_address,
-        values,
+        raw: memory,
         total_elements: total_count,
         successful_elements: success_count,
         failed_elements: error_count,
@@ -2618,7 +2580,6 @@ pub async fn read_all_config_values(
     if total_count == 0 {
         return Ok(ReadAllConfigValuesResponse {
             node_id: node_id.clone(),
-            values: HashMap::new(),
             total_elements: 0,
             successful_reads: 0,
             failed_reads: 0,
@@ -2651,7 +2612,6 @@ pub async fn read_all_config_values(
         &session_handle,
         &read_guard,
         &node_name,
-        &node_id,
         &all_elements,
         plan,
         timeout,
@@ -2677,7 +2637,6 @@ pub async fn read_all_config_values(
     let success_count = buffer.successful_elements;
     let error_count = buffer.failed_elements;
     let batch_stats = std::mem::take(&mut buffer.batch_stats);
-    let values = std::mem::take(&mut buffer.values);
     let abort_error = match &buffer.outcome {
         crate::config_read::ReadOutcome::Failed { message, .. } => Some(message.clone()),
         _ => None,
@@ -2726,7 +2685,7 @@ pub async fn read_all_config_values(
                 if let Some(tree) = ls.config_tree(&node_key_parsed) {
                     let leaf_count = crate::node_tree::count_leaves(tree);
                     eprintln!("[node_tree] node {} — tree installed from {} values ({} leaves total)",
-                        node_id, buffer.raw.len(), leaf_count);
+                        node_id, success_count, leaf_count);
 
                     // Emit node-tree-updated event so the frontend can refresh.
                     emit_node_tree_updated(&app_handle, &node_id, leaf_count);
@@ -2986,7 +2945,6 @@ pub async fn read_all_config_values(
 
     Ok(ReadAllConfigValuesResponse {
         node_id: node_id.clone(),
-        values,
         total_elements: total_count,
         successful_reads: success_count,
         failed_reads: error_count,
