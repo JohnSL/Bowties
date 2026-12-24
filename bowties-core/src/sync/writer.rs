@@ -658,7 +658,7 @@ pub async fn write_recorded_changes<P: MemoryPort>(
 mod tests {
     use super::*;
     use crate::layout::node_snapshot::{CaptureStatus, CdiReference, SnipSnapshot};
-    use lcc_rs::cdi::{DataElement, FloatElement, IntElement, Segment, StringElement};
+    use lcc_rs::cdi::{ActionElement, DataElement, FloatElement, IntElement, Segment, StringElement};
     use std::cell::RefCell;
 
     const NODE: &str = "050201020300";
@@ -1074,6 +1074,40 @@ mod tests {
             }]
         );
         assert_eq!(out.nodes_written, HashSet::from([NODE.to_string()]));
+    }
+
+    #[tokio::test]
+    async fn a_write_after_a_multi_byte_action_sends_the_fields_own_address_and_length() {
+        // Segment "Config" plus a 4-byte action at 0xA0 and a float16 "Gain" at 0xA4.
+        let mut with_action = cdi();
+        with_action.segments[0].elements.extend([
+            DataElement::Action(ActionElement {
+                name: Some("Reset".to_string()),
+                description: None,
+                size: 4,
+                value: 1,
+                button_text: None,
+                dialog_text: None,
+                offset: 0,
+            }),
+            DataElement::Float(FloatElement {
+                name: Some("Gain".to_string()),
+                description: None,
+                size: 2,
+                min: None,
+                max: None,
+                default: None,
+                offset: 0,
+            }),
+        ]);
+        let mut port = FakePort::on_bus();
+        port.cdi = Some(with_action);
+
+        let rows = [change("r1", "0x000000A4", "1", "1.5")];
+        let out = apply_changes(&port, &rows, &apply_ids(&["r1"]), &[]).await;
+
+        assert!(out.result.failed.is_empty());
+        assert_eq!(port.write_calls.borrow().as_slice(), &[(253, 0xA4, vec![0x3E, 0x00], 3000)]);
     }
 
     #[tokio::test]

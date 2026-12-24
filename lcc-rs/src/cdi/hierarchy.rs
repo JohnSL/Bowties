@@ -32,13 +32,13 @@ impl Group {
     /// # Returns
     /// Vector of expanded group instances
     pub fn expand_replications(&self, base_address: i32) -> Vec<ExpandedGroup> {
-        let size_per_instance = self.calculate_size();
+        let stride = self.calculate_size();
         
         (0..self.replication)
             .map(|i| ExpandedGroup {
                 index: i,
                 name: self.compute_repname(i),
-                address: base_address + (i as i32 * size_per_instance),
+                address: instance_address(base_address, stride, i),
                 elements: self.elements.clone(),
             })
             .collect()
@@ -108,8 +108,35 @@ impl Group {
     /// the *parent* applies before reaching this group, not part of the group's
     /// internal size.
     pub fn calculate_size(&self) -> i32 {
-        self.elements.iter().map(calculate_element_size).sum()
+        self.elements
+            .iter()
+            .map(|e| element_offset(e) + element_size(e))
+            .sum()
     }
+
+    /// Number of instances that exist in memory: the replication count, except
+    /// that replicated copies of a zero-stride group would all coincide, so it
+    /// has one. Number instances only when this is greater than 1.
+    pub fn instance_count(&self) -> u32 {
+        if self.replication > 1 && self.calculate_size() == 0 {
+            1
+        } else {
+            self.replication
+        }
+    }
+
+    /// Base address of each instance, in order. Pass the group's own address
+    /// (from [`place_elements`]) and place the children from each result.
+    /// Callers must not compute CDI addresses themselves.
+    pub fn instance_addresses(&self, group_address: i32) -> impl Iterator<Item = i32> {
+        let stride = self.calculate_size();
+        (0..self.instance_count()).map(move |i| instance_address(group_address, stride, i))
+    }
+}
+
+/// Instances are packed back to back at `stride` bytes.
+fn instance_address(group_address: i32, stride: i32, index: u32) -> i32 {
+    group_address + index as i32 * stride
 }
 
 /// Returns the byte-index of the first digit in the trailing digit sequence.
@@ -119,24 +146,65 @@ fn first_trailing_digit_index(s: &str) -> usize {
     s.len() - trailing_count
 }
 
-/// Calculate size of a data element in bytes, including its offset skip.
+/// One element of a level, with the address it occupies.
+#[derive(Debug, Clone, Copy)]
+pub struct PlacedElement<'a> {
+    /// Position in the slice that was placed (hidden siblings count too).
+    pub index: usize,
+    /// The CDI element.
+    pub element: &'a DataElement,
+    /// Where the element starts.
+    pub address: i32,
+    /// Bytes it covers from `address`.
+    pub size: u32,
+}
+
+/// Place one level of CDI elements, in order.
 ///
-/// Per the CDI spec the `offset` attribute is a relative skip applied *before*
-/// the element's bytes, so the total memory footprint of an element is
-/// `element.offset + element_size`.  When `offset == 0` (the default) the
-/// result is identical to just the element size.
-fn calculate_element_size(element: &DataElement) -> i32 {
+/// `base_address` is a segment's origin or a group instance's base address. Each
+/// element starts at the end of its previous sibling plus its own offset, which
+/// may be negative. Every element is yielded, including spacer groups; hiding
+/// them is up to the caller. To descend into a group use
+/// [`Group::instance_addresses`].
+///
+/// This is the only place CDI addresses are derived: callers must not compute
+/// them themselves.
+pub fn place_elements(
+    elements: &[DataElement],
+    base_address: i32,
+) -> impl Iterator<Item = PlacedElement<'_>> {
+    let mut end = base_address;
+    elements.iter().enumerate().map(move |(index, element)| {
+        let address = end + element_offset(element);
+        let size = element_size(element);
+        end = address + size;
+        PlacedElement { index, element, address, size: size.max(0) as u32 }
+    })
+}
+
+/// The skip applied before an element, relative to the end of its previous sibling.
+fn element_offset(element: &DataElement) -> i32 {
     match element {
-        DataElement::Group(g) => {
-            // The group's own offset skip + all instances packed sequentially.
-            g.offset + g.calculate_size() * g.replication as i32
-        }
-        DataElement::Int(i) => i.offset + i.size as i32,
-        DataElement::String(s) => s.offset + s.size as i32,
-        DataElement::EventId(e) => e.offset + 8, // Event IDs are always 8 bytes
-        DataElement::Float(e) => e.offset + e.size as i32,
-        DataElement::Action(e) => e.offset + e.size as i32,
-        DataElement::Blob(b) => b.offset + b.size as i32,
+        DataElement::Group(g) => g.offset,
+        DataElement::Int(e) => e.offset,
+        DataElement::String(e) => e.offset,
+        DataElement::EventId(e) => e.offset,
+        DataElement::Float(e) => e.offset,
+        DataElement::Action(e) => e.offset,
+        DataElement::Blob(e) => e.offset,
+    }
+}
+
+/// Bytes an element covers, excluding its offset. A group covers all its instances.
+fn element_size(element: &DataElement) -> i32 {
+    match element {
+        DataElement::Group(g) => g.calculate_size() * g.replication as i32,
+        DataElement::Int(e) => e.size as i32,
+        DataElement::String(e) => e.size as i32,
+        DataElement::EventId(_) => 8, // Event IDs are always 8 bytes
+        DataElement::Float(e) => e.size as i32,
+        DataElement::Action(e) => e.size as i32,
+        DataElement::Blob(e) => e.size as i32,
     }
 }
 
@@ -303,14 +371,7 @@ where
                     .unwrap_or("");
                 ancestor_names.push(g_name);
 
-                let stride = g.calculate_size();
-                let effective_replication = if stride == 0 && g.replication > 1 {
-                    1u32
-                } else {
-                    g.replication
-                };
-
-                for inst in 0..effective_replication {
+                for inst in 0..g.instance_count() {
                     if g.replication > 1 {
                         path.push(format!("elem:{}#{}", i, inst + 1));
                     } else {
@@ -372,6 +433,137 @@ fn find_element_by_id<'a>(elements: &'a [DataElement], element_id: &str) -> Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Element builders for placement tests.
+    fn int(offset: i32, size: u8) -> DataElement {
+        DataElement::Int(IntElement {
+            name: None, description: None, size, offset,
+            min: None, max: None, default: None, map: None, hints: None,
+        })
+    }
+    fn string(offset: i32, size: usize) -> DataElement {
+        DataElement::String(StringElement { name: None, description: None, size, offset })
+    }
+    fn eventid(offset: i32) -> DataElement {
+        DataElement::EventId(EventIdElement { name: None, description: None, offset })
+    }
+    fn float(offset: i32, size: u8) -> DataElement {
+        DataElement::Float(FloatElement {
+            name: None, description: None, size, min: None, max: None, default: None, offset,
+        })
+    }
+    fn action(offset: i32, size: u8) -> DataElement {
+        DataElement::Action(ActionElement {
+            name: None, description: None, size, value: 1,
+            button_text: None, dialog_text: None, offset,
+        })
+    }
+    fn blob(offset: i32, size: usize) -> DataElement {
+        DataElement::Blob(BlobElement { name: None, description: None, size, offset })
+    }
+
+    /// (index, address, size) of each placed element.
+    fn placed(elements: &[DataElement], base: i32) -> Vec<(usize, i32, u32)> {
+        place_elements(elements, base).map(|p| (p.index, p.address, p.size)).collect()
+    }
+
+    #[test]
+    fn test_place_elements_leaf_sizes_and_offsets() {
+        // (element, base, expected address, expected size); a trailing int follows each.
+        let cases = [
+            (float(0, 2), 0, 0, 2),
+            (float(0, 4), 0, 0, 4),
+            (float(0, 8), 0, 0, 8),
+            (action(0, 1), 0, 0, 1),
+            (action(0, 2), 0, 0, 2),
+            (action(0, 4), 0, 0, 4),
+            (action(0, 8), 0, 0, 8),
+            (int(0, 2), 0, 0, 2),
+            (string(0, 32), 0, 0, 32),
+            (eventid(0), 0, 0, 8),
+            (blob(0, 10), 0, 0, 10),
+            (int(3, 1), 100, 103, 1),
+            (eventid(-4), 100, 96, 8),
+            (float(2, 8), -16, -14, 8),
+            (action(-2, 4), 0, -2, 4),
+        ];
+        for (n, (element, base, address, size)) in cases.into_iter().enumerate() {
+            let elements = [element, int(0, 1)];
+            assert_eq!(
+                placed(&elements, base),
+                vec![(0, address, size), (1, address + size as i32, 1)],
+                "case {}: {:?}", n, elements[0]
+            );
+        }
+    }
+
+    fn group(offset: i32, replication: u32, elements: Vec<DataElement>) -> DataElement {
+        DataElement::Group(Group {
+            name: None, description: None, offset, replication,
+            repname: vec![], elements, hints: None,
+        })
+    }
+    fn as_group(element: &DataElement) -> &Group {
+        match element {
+            DataElement::Group(g) => g,
+            other => panic!("not a group: {:?}", other),
+        }
+    }
+    fn instances(element: &DataElement, address: i32) -> Vec<i32> {
+        as_group(element).instance_addresses(address).collect()
+    }
+
+    #[test]
+    fn test_group_placement_and_instance_addresses() {
+        // Stride 8: inner offset 2 + int 2, then offset -1 + int 5.
+        let elements = [
+            int(0, 1),
+            group(3, 4, vec![int(2, 2), int(-1, 5)]),
+            int(0, 1),
+        ];
+        assert_eq!(placed(&elements, 10), vec![(0, 10, 1), (1, 14, 32), (2, 46, 1)]);
+        assert_eq!(as_group(&elements[1]).instance_count(), 4);
+        assert_eq!(instances(&elements[1], 14), vec![14, 22, 30, 38]);
+
+        // Nested replication: inner stride 2 x 3 = 6, outer stride 6 + 1 = 7.
+        let nested = [group(0, 2, vec![group(0, 3, vec![int(0, 2)]), int(0, 1)])];
+        assert_eq!(placed(&nested, 0), vec![(0, 0, 14)]);
+        let outer = instances(&nested[0], 0);
+        assert_eq!(outer, vec![0, 7]);
+        let inner = &as_group(&nested[0]).elements;
+        assert_eq!(placed(inner, outer[1]), vec![(0, 7, 6), (1, 13, 1)]);
+        assert_eq!(instances(&inner[0], outer[1]), vec![7, 9, 11]);
+
+        // A spacer group is yielded and moves the field after it.
+        let spaced = [group(5, 1, vec![]), int(0, 2)];
+        assert_eq!(placed(&spaced, 0), vec![(0, 5, 0), (1, 5, 2)]);
+
+        // A replicated group with zero stride has one instance.
+        let empty = [group(4, 8, vec![]), int(0, 1)];
+        assert_eq!(placed(&empty, 0), vec![(0, 4, 0), (1, 4, 1)]);
+        assert_eq!(as_group(&empty[0]).instance_count(), 1);
+        assert_eq!(instances(&empty[0], 4), vec![4]);
+    }
+
+    #[test]
+    fn test_placement_span_equals_calculate_size() {
+        let elements = vec![
+            float(2, 8),
+            group(
+                -1,
+                3,
+                vec![action(0, 4), group(2, 2, vec![eventid(0), blob(-3, 5)]), group(6, 1, vec![])],
+            ),
+            string(4, 16),
+            group(1, 5, vec![]),
+        ];
+        let base = -32;
+        let last = place_elements(&elements, base).last().unwrap();
+        let end = last.address + last.size as i32;
+
+        let whole = group(0, 1, elements);
+        assert_eq!(end - base, as_group(&whole).calculate_size());
+    }
 
     #[test]
     fn test_expand_replications_single() {

@@ -82,15 +82,8 @@ fn f16_bits_to_f64(bits: u16) -> f64 {
     let exp = ((bits >> 10) & 0x1F) as u32;
     let mantissa = (bits & 0x3FF) as u32;
     let f32_bits: u32 = if exp == 0 {
-        if mantissa == 0 {
-            sign // ±zero
-        } else {
-            // Denormal: normalize
-            let mut m = mantissa;
-            let mut e = 0u32;
-            while (m & 0x400) == 0 { m <<= 1; e += 1; }
-            sign | ((127 - 14 + 1 - e) << 23) | ((m & 0x3FF) << 13)
-        }
+        // Zero and subnormals are a count of 2^-24 steps.
+        sign | (mantissa as f32 * 2.0f32.powi(-24)).to_bits()
     } else if exp == 31 {
         sign | 0x7F80_0000 | (mantissa << 13) // Inf/NaN
     } else {
@@ -102,34 +95,24 @@ fn f16_bits_to_f64(bits: u16) -> f64 {
 // ── Encoding ────────────────────────────────────────────────────────────────
 
 /// Encode an f64 as IEEE 754 half-precision (binary16), big-endian.
+/// Rounds to the nearest value, ties away from zero (as JMRI does).
 fn f64_to_f16_bytes(v: f64) -> [u8; 2] {
-    let bits = if v.is_nan() {
-        0x7E00u16 // quiet NaN
-    } else if v.is_infinite() {
-        if v > 0.0 { 0x7C00u16 } else { 0xFC00u16 }
-    } else if v == 0.0 {
-        if v.is_sign_negative() { 0x8000u16 } else { 0x0000u16 }
+    if v.is_nan() {
+        return 0x7E00u16.to_be_bytes(); // quiet NaN
+    }
+    let sign = if v.is_sign_negative() { 0x8000u16 } else { 0 };
+    let abs = v.abs();
+    // The f64 exponent is exact; log2() rounds up just below a power of two.
+    let exp = ((abs.to_bits() >> 52) as i32 - 1023).max(-14);
+    let magnitude = if exp > 15 {
+        0x7C00 // overflow and infinity
     } else {
-        let sign: u16 = if v < 0.0 { 1 } else { 0 };
-        let abs = v.abs();
-        let exp = abs.log2().floor() as i32;
-        if exp > 15 {
-            // overflow → infinity
-            (sign << 15) | 0x7C00
-        } else if exp < -24 {
-            // underflow → zero
-            sign << 15
-        } else if exp < -14 {
-            // subnormal
-            let mantissa = (abs / 2.0f64.powi(-24)).round() as u16;
-            (sign << 15) | mantissa
-        } else {
-            let biased_exp = (exp + 15) as u16;
-            let mantissa = ((abs / 2.0f64.powi(exp) - 1.0) * 1024.0).round() as u16;
-            (sign << 15) | (biased_exp << 10) | (mantissa & 0x3FF)
-        }
+        // Count of steps of this exponent's spacing, including the implicit bit.
+        let units = (abs / 2.0f64.powi(exp - 10)).round() as u16;
+        // Add, so that rounding up carries into the exponent (JMRI loses it).
+        (((exp + 14) as u16) << 10) + units
     };
-    bits.to_be_bytes()
+    (sign | magnitude).to_be_bytes()
 }
 
 /// Encode a `ConfigValue` to the raw bytes of a `size`-byte field.
@@ -318,6 +301,19 @@ mod tests {
     }
 
     #[test]
+    fn decode_float_f16_subnormals() {
+        let step = 2.0f64.powi(-24);
+        // (positive bits, value)
+        let cases = [(0x0001u16, step), (0x0200, 2.0f64.powi(-15)), (0x03FF, 1023.0 * step)];
+        for (bits, value) in cases {
+            for (bits, value) in [(bits, value), (bits | 0x8000, -value)] {
+                let decoded = decode(LeafType::Float, 2, &bits.to_be_bytes());
+                assert_eq!(decoded, Some(ConfigValue::Float { value }), "{bits:#06x}");
+            }
+        }
+    }
+
+    #[test]
     fn decode_float_f64() {
         // 1.5f64 in big-endian
         let raw = 1.5f64.to_be_bytes().to_vec();
@@ -437,6 +433,51 @@ mod tests {
     fn test_f64_to_f16_bytes_nan() {
         // quiet NaN in f16 = 0x7E00
         assert_eq!(f64_to_f16_bytes(f64::NAN), [0x7Eu8, 0x00u8]);
+    }
+
+    #[test]
+    fn f16_encoding_rounds_to_nearest() {
+        let p = |e: i32| 2.0f64.powi(e);
+        let below_min_normal = f64::from_bits(p(-14).to_bits() - 1);
+        // (value, expected bits of the positive value)
+        let cases: [(f64, u16); 15] = [
+            (1.9999, 0x4000),
+            (65504.0, 0x7BFF),
+            (65519.0, 0x7BFF),
+            (65520.0, 0x7C00),
+            (65535.0, 0x7C00),
+            (65536.0, 0x7C00),
+            (1e300, 0x7C00),
+            (p(-14), 0x0400),
+            (below_min_normal, 0x0400),
+            (p(-24), 0x0001),
+            (0.75 * p(-24), 0x0001),
+            (p(-25), 0x0001), // tie goes away from zero
+            (0.25 * p(-24), 0x0000),
+            (f64::from_bits(1), 0x0000),
+            (2049.0, 0x6801), // tie goes away from zero: 2050
+        ];
+        for (value, bits) in cases {
+            for (value, bits) in [(value, bits), (-value, bits | 0x8000)] {
+                let encoded = encode(&ConfigValue::Float { value }, 2);
+                assert_eq!(encoded, bits.to_be_bytes(), "{value:e} should be {bits:#06x}");
+            }
+        }
+    }
+
+    #[test]
+    fn f16_every_pattern_survives_decode_then_encode() {
+        let is_nan = |bits: u16| bits & 0x7C00 == 0x7C00 && bits & 0x03FF != 0;
+        for bits in 0..=u16::MAX {
+            let decoded = decode(LeafType::Float, 2, &bits.to_be_bytes()).unwrap();
+            let encoded = encode(&decoded, 2);
+            let back = u16::from_be_bytes([encoded[0], encoded[1]]);
+            if is_nan(bits) {
+                assert!(is_nan(back), "NaN {bits:#06x} became {back:#06x}");
+            } else {
+                assert_eq!(back, bits, "{bits:#06x} became {back:#06x}");
+            }
+        }
     }
 
     // ── Int serialization ───────────────────────────────────────────────────

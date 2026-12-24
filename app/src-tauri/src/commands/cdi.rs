@@ -1093,7 +1093,7 @@ pub async fn get_element_details(
             Ok(ElementDetailsResponse {
                 name: flt_elem.name.clone().unwrap_or_else(|| "Float".to_string()),
                 description: flt_elem.description.clone(),
-                data_type: "Float (4 bytes)".to_string(),
+                data_type: format!("Float ({} bytes)", flt_elem.size),
                 full_path,
                 element_path: element_path.clone(),
                 constraints: vec![],
@@ -1366,21 +1366,6 @@ pub struct ReadAllConfigValuesResponse {
     pub abort_error: Option<String>,
 }
 
-/// Get element size in bytes from CDI element (T009)
-fn get_element_size(element: &lcc_rs::cdi::DataElement) -> Result<u32, String> {
-    use lcc_rs::cdi::DataElement;
-    
-    match element {
-        DataElement::Int(e) => Ok(e.size as u32),
-        DataElement::String(e) => Ok(e.size as u32),
-        DataElement::EventId(_) => Ok(8),
-        DataElement::Float(_) => Ok(4),
-        DataElement::Group(_) => Err("Cannot read value from group element".to_string()),
-        DataElement::Blob(e) => Ok(e.size as u32),
-        _ => Err(format!("Unsupported element type for config reading")),
-    }
-}
-
 /// Check if config reading operation has been cancelled (T013)
 /// Returns error if cancellation requested
 fn check_cancellation(token: &crate::config_read_guard::ConfigReadToken) -> Result<(), String> {
@@ -1470,11 +1455,10 @@ pub(crate) fn get_node_display_name(node: &lcc_rs::DiscoveredNode) -> String {
 /// A configurable CDI element together with its resolved absolute memory location.
 /// Produced by [`extract_all_elements_with_addresses`].
 pub(crate) struct ElementWithAddress<'a> {
-    /// Byte address at which the owning segment begins (from `<segment origin=…>`).
-    segment_origin: u32,
-    /// Byte offset of this element from `segment_origin`, after all CDI cursor
-    /// skips have been applied.
-    element_offset: u32,
+    /// Absolute byte address to use in a `read_memory` call.
+    address: u32,
+    /// Declared size of the element in bytes.
+    size: u32,
     /// Human-readable name extracted from the CDI `<name>` child (or a fallback).
     name: String,
     /// Borrowed reference to the parsed CDI element.
@@ -1483,122 +1467,49 @@ pub(crate) struct ElementWithAddress<'a> {
     space: u8,
 }
 
-impl<'a> ElementWithAddress<'a> {
-    /// Absolute byte address to use in a `read_memory` call.
-    fn absolute_address(&self) -> u32 {
-        self.segment_origin + self.element_offset
-    }
-}
-
-/// Recursively walk a CDI element slice, collecting every leaf (non-group) element
-/// with its resolved absolute address into `results`.
+/// Recursively walk a CDI element slice, collecting every value-bearing leaf
+/// element with its resolved absolute address and size into `results`.
 ///
-/// Per the CDI spec each element's `offset` field is a *relative skip* from the end
-/// of the previous element (not an absolute address).  `base_offset` tracks the
-/// running cursor baseline at the start of this slice, and a local `cursor` grows
-/// as elements are visited.
+/// `base_address` is the segment origin or the group instance's base address.
+/// Placement comes from `lcc-rs` ([`lcc_rs::cdi::place_elements`]).
 fn process_elements<'a>(
     elements: &'a [lcc_rs::cdi::DataElement],
-    segment_origin: u32,
-    // Absolute byte offset of the first element in this slice from `segment_origin`.
-    base_offset: u32,
+    base_address: i32,
     segment_space: u8,
     results: &mut Vec<ElementWithAddress<'a>>,
 ) {
     use lcc_rs::cdi::DataElement;
 
-    // Sequential cursor within this group/segment level.  Each element *skips*
-    // cursor by `element.offset` first, then *advances* cursor by the element's size.
-    let mut cursor: i32 = 0;
-
-    for element in elements {
-        match element {
+    for placed in lcc_rs::cdi::place_elements(elements, base_address) {
+        let (name, fallback) = match placed.element {
             DataElement::Group(g) => {
-                let group_name = g.name.as_ref().map(|s| s.as_str()).unwrap_or("group");
-
-                cursor += g.offset;
-                let group_start = base_offset as i32 + cursor;
-                let stride = g.calculate_size();
-
-                // Guard: stride=0 with replication>1 would map all instances to the
-                // same address, producing identical reads.  Clamp to 1 instance.
-                let effective_replication = if stride == 0 && g.replication > 1 {
+                if g.replication > 1 && g.instance_count() == 1 {
                     eprintln!(
                         "[CDI] Warning: group '{}' has replication={} but calculate_size()=0; \
                          clamping to 1 instance to avoid duplicate reads",
-                        group_name, g.replication
-                    );
-                    1u32
-                } else {
-                    g.replication
-                };
-
-                for instance in 0..effective_replication {
-                    let instance_base = (group_start + instance as i32 * stride) as u32;
-                    process_elements(
-                        &g.elements,
-                        segment_origin,
-                        instance_base,
-                        segment_space,
-                        results,
+                        g.name.as_deref().unwrap_or("group"),
+                        g.replication
                     );
                 }
-
-                cursor += effective_replication as i32 * stride;
+                for instance_base in g.instance_addresses(placed.address) {
+                    process_elements(&g.elements, instance_base, segment_space, results);
+                }
+                continue;
             }
-            DataElement::Int(e) => {
-                cursor += e.offset;
-                let name = e.name.as_ref().map(|s| s.as_str()).unwrap_or("int");
-                results.push(ElementWithAddress {
-                    segment_origin,
-                    element_offset: (base_offset as i32 + cursor) as u32,
-                    name: name.to_string(),
-                    element,
-                    space: segment_space,
-                });
-                cursor += e.size as i32;
-            }
-            DataElement::String(e) => {
-                cursor += e.offset;
-                let name = e.name.as_ref().map(|s| s.as_str()).unwrap_or("string");
-                results.push(ElementWithAddress {
-                    segment_origin,
-                    element_offset: (base_offset as i32 + cursor) as u32,
-                    name: name.to_string(),
-                    element,
-                    space: segment_space,
-                });
-                cursor += e.size as i32;
-            }
-            DataElement::EventId(e) => {
-                cursor += e.offset;
-                let name = e.name.as_ref().map(|s| s.as_str()).unwrap_or("eventid");
-                results.push(ElementWithAddress {
-                    segment_origin,
-                    element_offset: (base_offset as i32 + cursor) as u32,
-                    name: name.to_string(),
-                    element,
-                    space: segment_space,
-                });
-                cursor += 8; // EventId is always 8 bytes
-            }
-            DataElement::Float(e) => {
-                cursor += e.offset;
-                let name = e.name.as_ref().map(|s| s.as_str()).unwrap_or("float");
-                results.push(ElementWithAddress {
-                    segment_origin,
-                    element_offset: (base_offset as i32 + cursor) as u32,
-                    name: name.to_string(),
-                    element,
-                    space: segment_space,
-                });
-                cursor += 4; // 32-bit float
-            }
-            // Skip Action and Blob — they don't store readable configuration values,
-            // but advance the cursor so subsequent elements get the right addresses.
-            DataElement::Action(e) => { cursor += e.offset + 1; }
-            DataElement::Blob(e)   => { cursor += e.offset + e.size as i32; }
-        }
+            DataElement::Int(e) => (&e.name, "int"),
+            DataElement::String(e) => (&e.name, "string"),
+            DataElement::EventId(e) => (&e.name, "eventid"),
+            DataElement::Float(e) => (&e.name, "float"),
+            // Action and Blob don't store readable configuration values.
+            DataElement::Action(_) | DataElement::Blob(_) => continue,
+        };
+        results.push(ElementWithAddress {
+            address: placed.address as u32,
+            size: placed.size,
+            name: name.as_deref().unwrap_or(fallback).to_string(),
+            element: placed.element,
+            space: segment_space,
+        });
     }
 }
 
@@ -1611,8 +1522,7 @@ pub(crate) fn extract_all_elements_with_addresses<'a>(
     for segment in &cdi.segments {
         process_elements(
             &segment.elements,
-            segment.origin as u32,
-            0,
+            segment.origin as i32,
             segment.space,
             &mut results,
         );
@@ -1908,8 +1818,6 @@ pub(crate) struct ReadPlan {
     batches: Vec<Vec<usize>>,
     /// Original element indices for elements that were split into multiple chunks.
     multi_chunk_indices: std::collections::BTreeSet<usize>,
-    /// Number of elements whose size could not be determined (already counted as errors).
-    invalid_element_count: usize,
 }
 
 /// Build an optimised read plan from a list of CDI elements.
@@ -1922,37 +1830,29 @@ pub(crate) struct ReadPlan {
 pub(crate) fn build_read_plan(all_elements: &[ElementWithAddress<'_>]) -> ReadPlan {
     let mut multi_chunk_indices = std::collections::BTreeSet::new();
     let mut items: Vec<ReadItem> = Vec::new();
-    let mut invalid_element_count = 0;
 
     for (idx, ewa) in all_elements.iter().enumerate() {
-        match get_element_size(ewa.element) {
-            Ok(s) if s <= 64 => {
+        if ewa.size <= 64 {
+            items.push(ReadItem {
+                orig_index: idx,
+                absolute_address: ewa.address,
+                size: ewa.size,
+                space: ewa.space,
+                element_total_size: ewa.size,
+            });
+        } else {
+            multi_chunk_indices.insert(idx);
+            let mut offset = 0u32;
+            while offset < ewa.size {
+                let chunk_size = std::cmp::min(64, ewa.size - offset);
                 items.push(ReadItem {
                     orig_index: idx,
-                    absolute_address: ewa.absolute_address(),
-                    size: s,
+                    absolute_address: ewa.address + offset,
+                    size: chunk_size,
                     space: ewa.space,
-                    element_total_size: s,
+                    element_total_size: ewa.size,
                 });
-            }
-            Ok(s) => {
-                multi_chunk_indices.insert(idx);
-                let mut offset = 0u32;
-                while offset < s {
-                    let chunk_size = std::cmp::min(64, s - offset);
-                    items.push(ReadItem {
-                        orig_index: idx,
-                        absolute_address: ewa.absolute_address() + offset,
-                        size: chunk_size,
-                        space: ewa.space,
-                        element_total_size: s,
-                    });
-                    offset += chunk_size;
-                }
-            }
-            Err(e) => {
-                invalid_element_count += 1;
-                eprintln!("Failed to get element size for {}: {}", ewa.name, e);
+                offset += chunk_size;
             }
         }
     }
@@ -1975,7 +1875,7 @@ pub(crate) fn build_read_plan(all_elements: &[ElementWithAddress<'_>]) -> ReadPl
         .map(|read| read.items.into_iter().map(|slice| slice.key).collect())
         .collect();
 
-    ReadPlan { items, batches, multi_chunk_indices, invalid_element_count }
+    ReadPlan { items, batches, multi_chunk_indices }
 }
 
 /// Maximum number of continuation reads issued when a node returns fewer
@@ -2091,7 +1991,6 @@ pub(crate) async fn read_config_stage(
     let sized_items = plan.items;
     let batches = plan.batches;
     let multi_chunk_elements = plan.multi_chunk_indices;
-    error_count += plan.invalid_element_count;
 
     let total_batches = batches.len();
     let total_chunks = sized_items.len();
@@ -2330,11 +2229,8 @@ pub(crate) async fn read_config_stage(
             continue;
         }
         let ewa = &all_elements[*orig_idx];
-        let base_addr = ewa.absolute_address();
-        let total_size = match get_element_size(ewa.element) {
-            Ok(s) => s,
-            Err(_) => { error_count += 1; continue; }
-        };
+        let base_addr = ewa.address;
+        let total_size = ewa.size;
         let Some(assembled) = memory.read(ewa.space, base_addr, total_size) else {
             eprintln!("Missing bytes @{:#010x}+{} for element {}", base_addr, total_size, ewa.name);
             error_count += 1;
@@ -2882,28 +2778,13 @@ fn parse_elem_path_step(step: &str) -> Result<(usize, Option<u32>), String> {
     }
 }
 
-/// Total byte footprint of a DataElement (offset skip + its content size).
-/// This is the number of cursor bytes the element occupies in its parent context.
-fn card_element_footprint(element: &lcc_rs::cdi::DataElement) -> i32 {
-    use lcc_rs::cdi::DataElement;
-    match element {
-        DataElement::Group(g) => g.offset + g.calculate_size() * g.replication as i32,
-        DataElement::Int(e) => e.offset + e.size as i32,
-        DataElement::String(s) => s.offset + s.size as i32,
-        DataElement::EventId(e) => e.offset + 8,
-        DataElement::Float(e) => e.offset + 4,
-        DataElement::Action(e) => e.offset + 1,
-        DataElement::Blob(b) => b.offset + b.size as i32,
-    }
-}
-
 /// Navigate element slice following `path`, tracking absolute address.
-/// `base_offset`: absolute address of the beginning of this elements slice.
+/// `base_address`: absolute address of the beginning of this elements slice.
 /// Returns (&Group, absolute_base_address_of_that_group_instance).
 fn navigate_elements_to_group<'a>(
     elements: &'a [lcc_rs::cdi::DataElement],
     path: &[String],
-    base_offset: i32,
+    base_address: i32,
 ) -> Result<(&'a lcc_rs::cdi::Group, i32), String> {
     use lcc_rs::cdi::DataElement;
 
@@ -2921,14 +2802,10 @@ fn navigate_elements_to_group<'a>(
         ));
     }
 
-    // Accumulate cursor to element elem_idx by summing footprints of preceding elements
-    let cursor_before: i32 = elements[..elem_idx]
-        .iter()
-        .map(card_element_footprint)
-        .sum();
-
-    let element = &elements[elem_idx];
-    let group = match element {
+    let placed = lcc_rs::cdi::place_elements(elements, base_address)
+        .nth(elem_idx)
+        .expect("index checked above");
+    let group = match placed.element {
         DataElement::Group(g) => g,
         _ => {
             return Err(format!(
@@ -2938,13 +2815,17 @@ fn navigate_elements_to_group<'a>(
         }
     };
 
-    // Group content start: base_offset + cursor_before + group.offset (skip before group)
-    let group_content_start = base_offset + cursor_before + group.offset;
-
-    // Apply replication instance offset (1-based input → 0-based math)
-    let stride = group.calculate_size();
-    let instance_0based = opt_instance.map(|i| (i as i32) - 1).unwrap_or(0);
-    let instance_base = group_content_start + instance_0based * stride;
+    // 1-based instance number in the path; none means the first.
+    let instance = opt_instance.unwrap_or(1);
+    // The copies of a zero-stride group coincide, so all resolve to the one instance.
+    let nth = if group.instance_count() == 1 && (1..=group.replication).contains(&instance) {
+        Some(0)
+    } else {
+        instance.checked_sub(1)
+    };
+    let instance_base = nth
+        .and_then(|n| group.instance_addresses(placed.address).nth(n as usize))
+        .ok_or_else(|| format!("InvalidPath: instance {} out of range", instance))?;
 
     // If this is the last step in the path, we found the target group
     if path.len() == 1 {
@@ -2967,27 +2848,23 @@ fn collect_fields_and_subgroups(
 
     let mut fields = Vec::new();
     let mut sub_groups = Vec::new();
-    let mut cursor: i32 = 0;
 
-    for (i, element) in elements.iter().enumerate() {
-        match element {
+    for placed in lcc_rs::cdi::place_elements(elements, base_address) {
+        let i = placed.index;
+        let mut elem_path = parent_path.to_vec();
+        elem_path.push(format!("elem:{}", i));
+
+        let (name, fallback, description, data_type, default_value) = match placed.element {
             DataElement::Group(g) => {
-                cursor += g.offset;
-                let sub_base = base_address + cursor;
-                let stride = g.calculate_size();
-
                 // FR-011: sub-groups within a card are rendered inline, fully expanded.
                 // Each replication instance becomes a separate CardSubGroup.
-                for inst in 0..g.replication {
-                    let inst_base = sub_base + inst as i32 * stride;
+                for (inst, inst_base) in (1u32..).zip(g.instance_addresses(placed.address)) {
                     let inst_path: Vec<String> = if g.replication > 1 {
                         let mut p = parent_path.to_vec();
-                        p.push(format!("elem:{}#{}", i, inst + 1));
+                        p.push(format!("elem:{}#{}", i, inst));
                         p
                     } else {
-                        let mut p = parent_path.to_vec();
-                        p.push(format!("elem:{}", i));
-                        p
+                        elem_path.clone()
                     };
                     let (sub_fields, deeper_sub_groups) =
                         collect_fields_and_subgroups(&g.elements, inst_base, address_space, &inst_path);
@@ -3000,111 +2877,27 @@ fn collect_fields_and_subgroups(
                         replication: g.replication,
                     });
                 }
-                cursor += g.calculate_size() * g.replication as i32;
+                continue;
             }
             DataElement::Int(e) => {
-                cursor += e.offset;
-                let addr = (base_address + cursor) as u32;
-                cursor += e.size as i32;
-                let mut elem_path = parent_path.to_vec();
-                elem_path.push(format!("elem:{}", i));
-                fields.push(CardField {
-                    element_path: elem_path,
-                    name: e.name.clone().unwrap_or_else(|| format!("Int {}", i)),
-                    description: e.description.clone(),
-                    data_type: "int".to_string(),
-                    memory_address: addr,
-                    size_bytes: e.size as u32,
-                    default_value: e.default.map(|v| v.to_string()),
-                    address_space,
-                });
+                (&e.name, "Int", &e.description, "int", e.default.map(|v| v.to_string()))
             }
-            DataElement::String(s) => {
-                cursor += s.offset;
-                let addr = (base_address + cursor) as u32;
-                cursor += s.size as i32;
-                let mut elem_path = parent_path.to_vec();
-                elem_path.push(format!("elem:{}", i));
-                fields.push(CardField {
-                    element_path: elem_path,
-                    name: s.name.clone().unwrap_or_else(|| format!("String {}", i)),
-                    description: s.description.clone(),
-                    data_type: "string".to_string(),
-                    memory_address: addr,
-                    size_bytes: s.size as u32,
-                    default_value: None,
-                    address_space,
-                });
-            }
-            DataElement::EventId(e) => {
-                cursor += e.offset;
-                let addr = (base_address + cursor) as u32;
-                cursor += 8;
-                let mut elem_path = parent_path.to_vec();
-                elem_path.push(format!("elem:{}", i));
-                fields.push(CardField {
-                    element_path: elem_path,
-                    name: e.name.clone().unwrap_or_else(|| format!("EventId {}", i)),
-                    description: e.description.clone(),
-                    data_type: "eventid".to_string(),
-                    memory_address: addr,
-                    size_bytes: 8,
-                    default_value: None,
-                    address_space,
-                });
-            }
-            DataElement::Float(e) => {
-                cursor += e.offset;
-                let addr = (base_address + cursor) as u32;
-                cursor += 4;
-                let mut elem_path = parent_path.to_vec();
-                elem_path.push(format!("elem:{}", i));
-                fields.push(CardField {
-                    element_path: elem_path,
-                    name: e.name.clone().unwrap_or_else(|| format!("Float {}", i)),
-                    description: e.description.clone(),
-                    data_type: "float".to_string(),
-                    memory_address: addr,
-                    size_bytes: 4,
-                    default_value: None,
-                    address_space,
-                });
-            }
-            DataElement::Action(e) => {
-                cursor += e.offset;
-                let addr = (base_address + cursor) as u32;
-                cursor += 1;
-                let mut elem_path = parent_path.to_vec();
-                elem_path.push(format!("elem:{}", i));
-                fields.push(CardField {
-                    element_path: elem_path,
-                    name: e.name.clone().unwrap_or_else(|| format!("Action {}", i)),
-                    description: e.description.clone(),
-                    data_type: "action".to_string(),
-                    memory_address: addr,
-                    size_bytes: 1,
-                    default_value: None,
-                    address_space,
-                });
-            }
-            DataElement::Blob(b) => {
-                cursor += b.offset;
-                let addr = (base_address + cursor) as u32;
-                cursor += b.size as i32;
-                let mut elem_path = parent_path.to_vec();
-                elem_path.push(format!("elem:{}", i));
-                fields.push(CardField {
-                    element_path: elem_path,
-                    name: b.name.clone().unwrap_or_else(|| format!("Blob {}", i)),
-                    description: b.description.clone(),
-                    data_type: "blob".to_string(),
-                    memory_address: addr,
-                    size_bytes: b.size as u32,
-                    default_value: None,
-                    address_space,
-                });
-            }
-        }
+            DataElement::String(e) => (&e.name, "String", &e.description, "string", None),
+            DataElement::EventId(e) => (&e.name, "EventId", &e.description, "eventid", None),
+            DataElement::Float(e) => (&e.name, "Float", &e.description, "float", None),
+            DataElement::Action(e) => (&e.name, "Action", &e.description, "action", None),
+            DataElement::Blob(e) => (&e.name, "Blob", &e.description, "blob", None),
+        };
+        fields.push(CardField {
+            element_path: elem_path,
+            name: name.clone().unwrap_or_else(|| format!("{} {}", fallback, i)),
+            description: description.clone(),
+            data_type: data_type.to_string(),
+            memory_address: placed.address as u32,
+            size_bytes: placed.size,
+            default_value,
+            address_space,
+        });
     }
 
     (fields, sub_groups)
@@ -3518,6 +3311,41 @@ mod get_card_elements_tests {
     }
 
     #[test]
+    fn test_fields_and_groups_after_wide_floats_and_actions_use_declared_sizes() {
+        let cdi = lcc_rs::cdi::parser::parse_cdi(
+            r#"<cdi><segment space="253" origin="0"><name>C</name>
+                <group><name>Outer</name>
+                    <float size="8"><name>Double</name></float>
+                    <int size="1"><name>AfterFloat</name></int>
+                    <action size="4"><name>Reset</name></action>
+                    <int size="1"><name>AfterAction</name></int>
+                    <group><name>Behind</name>
+                        <int size="1"><name>Inside</name></int>
+                    </group>
+                </group>
+            </segment></cdi>"#,
+        )
+        .unwrap();
+        let outer = vec!["seg:0".to_string(), "elem:0".to_string()];
+        let tree = navigate_and_build_card_tree(&cdi, &outer).unwrap();
+
+        let fields: Vec<_> = tree
+            .fields
+            .iter()
+            .map(|f| (f.name.as_str(), f.memory_address, f.size_bytes))
+            .collect();
+        assert_eq!(
+            fields,
+            vec![("Double", 0, 8), ("AfterFloat", 8, 1), ("Reset", 9, 4), ("AfterAction", 13, 1)]
+        );
+        assert_eq!(tree.sub_groups[0].fields[0].memory_address, 14);
+
+        let behind = vec!["seg:0".to_string(), "elem:0".to_string(), "elem:4".to_string()];
+        let tree = navigate_and_build_card_tree(&cdi, &behind).unwrap();
+        assert_eq!(tree.fields[0].memory_address, 14);
+    }
+
+    #[test]
     fn test_element_paths_include_full_group_path() {
         let cdi = make_replicated_line_cdi();
         let path = vec!["seg:0".to_string(), "elem:0#1".to_string()];
@@ -3604,14 +3432,14 @@ mod read_plan_tests {
         assert_eq!(elems.len(), 3);
 
         assert_eq!(elems[0].name, "A");
-        assert_eq!(elems[0].absolute_address(), 0);
+        assert_eq!(elems[0].address, 0);
         assert_eq!(elems[0].space, 0xFD);
 
         assert_eq!(elems[1].name, "B");
-        assert_eq!(elems[1].absolute_address(), 1);
+        assert_eq!(elems[1].address, 1);
 
         assert_eq!(elems[2].name, "C");
-        assert_eq!(elems[2].absolute_address(), 3);
+        assert_eq!(elems[2].address, 3);
     }
 
     #[test]
@@ -3619,8 +3447,8 @@ mod read_plan_tests {
         let cdi = make_offset_cdi();
         let elems = extract_all_elements_with_addresses(&cdi);
         assert_eq!(elems.len(), 2);
-        assert_eq!(elems[0].absolute_address(), 100); // origin 100 + offset 0
-        assert_eq!(elems[1].absolute_address(), 105); // origin 100 + cursor(2) + skip(3)
+        assert_eq!(elems[0].address, 100); // origin 100 + offset 0
+        assert_eq!(elems[1].address, 105); // origin 100 + cursor(2) + skip(3)
     }
 
     #[test]
@@ -3655,8 +3483,90 @@ mod read_plan_tests {
         };
         let elems = extract_all_elements_with_addresses(&cdi);
         assert_eq!(elems.len(), 2, "Two instances → two elements");
-        assert_eq!(elems[0].absolute_address(), 0);  // instance 1
-        assert_eq!(elems[1].absolute_address(), 4);  // instance 2 (stride = 4)
+        assert_eq!(elems[0].address, 0);  // instance 1
+        assert_eq!(elems[1].address, 4);  // instance 2 (stride = 4)
+    }
+
+    #[test]
+    fn test_read_plan_covers_exactly_the_value_leaves_of_the_config_tree() {
+        use bowties_core::node_tree::{build_node_config_tree, ConfigNode, LeafType};
+        use std::collections::BTreeMap;
+
+        let cdi = lcc_rs::cdi::parser::parse_cdi(
+            r#"<cdi>
+              <segment space="253" origin="128">
+                <name>Config</name>
+                <int size="1" offset="-4"/>
+                <int size="4"/>
+                <string size="100"/>
+                <eventid/>
+                <float size="2"/><int size="1"/>
+                <float size="4"/><int size="1"/>
+                <float size="8"/><int size="1"/>
+                <action size="1"/><int size="1"/>
+                <action size="2"/><int size="1"/>
+                <action size="4"/><int size="1"/>
+                <action size="8"/><int size="1"/>
+                <blob size="10"/>
+                <int size="2" offset="3"/>
+                <group replication="2" offset="1">
+                  <name>Outer</name>
+                  <float size="8"/>
+                  <group replication="3">
+                    <name>Inner</name>
+                    <action size="2"/>
+                    <int size="2" offset="-1"/>
+                    <eventid/>
+                  </group>
+                  <action size="4"/>
+                  <float size="2"/>
+                </group>
+                <group offset="5"/>
+                <int size="2"/>
+              </segment>
+              <segment space="251" origin="0">
+                <name>User</name>
+                <string size="63"/>
+              </segment>
+            </cdi>"#,
+        )
+        .unwrap();
+
+        fn collect(nodes: &[ConfigNode], out: &mut Vec<(u8, u32, u32)>) {
+            for node in nodes {
+                match node {
+                    ConfigNode::Group(g) => collect(&g.children, out),
+                    ConfigNode::Leaf(l) => {
+                        if matches!(
+                            l.element_type,
+                            LeafType::Int | LeafType::String | LeafType::EventId | LeafType::Float
+                        ) {
+                            out.push((l.space, l.address, l.size));
+                        }
+                    }
+                }
+            }
+        }
+        let mut leaves = Vec::new();
+        for segment in &build_node_config_tree("05.02.01.02.03.00", &cdi).segments {
+            collect(&segment.children, &mut leaves);
+        }
+        leaves.sort();
+
+        // Planned elements, with the chunks of a large one joined back together.
+        let plan = build_read_plan(&extract_all_elements_with_addresses(&cdi));
+        let mut planned: BTreeMap<usize, (u8, u32, u32)> = BTreeMap::new();
+        for item in &plan.items {
+            let entry = planned
+                .entry(item.orig_index)
+                .or_insert((item.space, item.absolute_address, 0));
+            entry.1 = entry.1.min(item.absolute_address);
+            entry.2 += item.size;
+        }
+        let mut planned: Vec<_> = planned.into_values().collect();
+        planned.sort();
+
+        assert_eq!(planned, leaves);
     }
 
     // ---- build_read_plan tests ----
@@ -3671,7 +3581,6 @@ mod read_plan_tests {
         assert_eq!(plan.items.len(), 1);
         assert_eq!(plan.batches.len(), 1);
         assert!(plan.multi_chunk_indices.is_empty());
-        assert_eq!(plan.invalid_element_count, 0);
     }
 
     #[test]

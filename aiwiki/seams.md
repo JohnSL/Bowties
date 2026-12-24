@@ -621,6 +621,23 @@ The focused regression surfaces are `lcc-rs/src/transport_actor.rs`, `app/src-ta
 
 S7 (2026-07-18) added, in `lcc-rs/tests/peer_session_cdi.rs`: `cdi_mid_download_lag_recovers_in_place_and_completes` (AC1+AC3 — mid-CDI lag resets the assembler, re-issues the same cursor, completes with correct bytes, zero `TerminateDueToError`) and `cdi_sustained_lag_storm_exhausts_recovery_then_cleans_up` (AC2 — the 4th lag with `max_retries=3` exhausts recovery → abort + exactly one `TerminateDueToError` to the correct dest alias). In `lcc-rs/tests/peer_session_registry.rs`: `construction_window_frame_before_route_is_dropped` (the DROP contract, proven via a registered sync peer establishing happens-before). In `lcc-rs/src/peer_session.rs` `classifier_tests`: `is_our_fault_live_wire` covers live-wire faults and excludes wire-dead / peer-initiated.
 
+## CDI Element Placement
+
+- **Governing ADR(s)**: ADR-0018 (2026-12-24 placement extension); ADR-0019 (JMRI `ConfigRepresentation` places everything in one traversal)
+- **Owner**: `lcc_rs::cdi::place_elements`, `Group::instance_addresses`, `Group::instance_count` ([lcc-rs/src/cdi/hierarchy.rs](../lcc-rs/src/cdi/hierarchy.rs)).
+- **Contributors**: the CDI parser ([lcc-rs/src/cdi/parser.rs](../lcc-rs/src/cdi/parser.rs)), which supplies each element's `offset`, `size` and `replication`.
+- **Consumers**:
+  - [bowties-core/src/node_tree.rs](../bowties-core/src/node_tree.rs) `build_children`: config tree and saved layout.
+  - [bowties-core/src/sync/field_meta.rs](../bowties-core/src/sync/field_meta.rs) `walk_elements_for_meta`: Sync Panel labels, classification and writes.
+  - [app/src-tauri/src/commands/cdi.rs](../app/src-tauri/src/commands/cdi.rs) `process_elements`: the read plan of the first read and the re-read; also the card commands.
+  - [bowties-core/src/placeholder.rs](../bowties-core/src/placeholder.rs): `instance_count` only.
+- **Per-slice plumbing rule**:
+  - Never add up offsets, sizes or strides outside the owner. Each caller once did, and they disagreed: reads counted every float as 4 bytes, and reads and the Sync Panel counted every action as 1 byte. Fields then had no value, or a write could use another field's type and length.
+  - A new CDI element type gets its offset and size in the owner; every consumer follows.
+  - Spacer groups are yielded. Hiding them is up to the consumer.
+- **Last-modified**: 2026-12-24
+- **Last-audited**: 2026-12-24
+
 ## Raw Config Bytes Hand-off
 
 - **Governing ADR(s)**: ADR-0018 (2026-12-23 extension); ADR-0019 (JMRI `MemorySpaceCache` is the model)

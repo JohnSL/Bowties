@@ -1177,7 +1177,6 @@ mod tests {
 
     #[tokio::test]
     async fn every_readable_element_type_counts_as_read_successfully() {
-        // Floats are read as 4 bytes whatever size they declare, and still count.
         let cdi = lcc_rs::cdi::parser::parse_cdi(
             r#"<cdi><segment space="253" origin="0"><name>C</name>
                 <int size="1"><name>Mode</name></int>
@@ -1186,17 +1185,38 @@ mod tests {
                 <eventid><name>Event</name></eventid>
                 <float size="2"><name>Half</name></float>
                 <float size="4"><name>Single</name></float>
+                <action size="4"><name>Reset</name></action>
                 <float size="8"><name>Double</name></float>
+                <int size="2"><name>Trailing</name></int>
             </segment></cdi>"#,
         )
         .unwrap();
 
-        let buffer = read_from_fake_node(&cdi, vec![0; 140], 64).await;
+        // Exactly the CDI's extent: a read past it comes back short.
+        let mut memory = vec![7];
+        memory.extend_from_slice(&11u64.to_be_bytes());
+        memory.extend_from_slice(b"Label");
+        memory.resize(109, 0);
+        memory.extend_from_slice(&[0x05, 0x02, 0x01, 0x02, 0x03, 0x00, 0x00, 0x01]);
+        memory.extend_from_slice(&0x3E00u16.to_be_bytes()); // Half 1.5
+        memory.extend_from_slice(&2.5f32.to_be_bytes());
+        memory.extend_from_slice(&[0xAA; 4]); // the action
+        memory.extend_from_slice(&(-3.25f64).to_be_bytes());
+        memory.extend_from_slice(&513u16.to_be_bytes());
+        assert_eq!(memory.len(), 137);
+
+        let buffer = read_from_fake_node(&cdi, memory, 64).await;
 
         assert_eq!(buffer.outcome, ReadOutcome::Complete);
-        assert_eq!(buffer.total_elements, 7);
-        assert_eq!(buffer.successful_elements, 7);
+        assert_eq!(buffer.total_elements, 8);
+        assert_eq!(buffer.successful_elements, 8);
         assert_eq!(buffer.failed_elements, 0);
+
+        let ls = after_first_read("bowties_every_element_type", &cdi, &buffer);
+        assert_eq!(leaf_value(&ls, &key(), 117).as_deref(), Some("1.5"), "Half");
+        assert_eq!(leaf_value(&ls, &key(), 119).as_deref(), Some("2.5"), "Single");
+        assert_eq!(leaf_value(&ls, &key(), 127).as_deref(), Some("-3.25"), "Double");
+        assert_eq!(leaf_value(&ls, &key(), 135).as_deref(), Some("513"), "Trailing");
     }
 
     #[test]

@@ -537,3 +537,27 @@ without unwinding this decision.
 - Repairing garbled saved layouts on open: a guess that could hide text that really is garbled on the board.
 
 **Consequence.** Layouts saved by 0.4.2 or earlier keep garbled text until the board is re-read and the layout saved. Editing garbled text before that still writes it. The user guide covers both.
+
+## 2026-12-24 extension: 2-byte floats round correctly, unlike JMRI
+
+**Problem.** `field_codec` rounded the mantissa of a 2-byte float separately from its exponent and dropped the carry. 1.9999 was written as 1.0, and values from 65520 up to 65536 as 32768. Decoding doubled every subnormal (below 2^-14).
+
+**Decision.** Encoding gives the nearest 2-byte value: rounding up carries into the exponent, and 65520 and above become infinity. Ties round away from zero, as in JMRI; S-9.7.4.1 names no rounding mode. OpenLCB_Java `Float16` drops the same carry and mishandles subnormals. We do not copy that, because it stores a different number from the one the user typed (ADR-0019 does not ask us to copy defects).
+
+**Rejected.** The `half` crate: a new dependency for two small functions.
+
+**Protected by.** `field_codec` unit tests, including one that decodes and re-encodes all 65,536 bit patterns.
+
+## 2026-12-24 extension: CDI addresses are worked out in one place
+
+**Problem.** Five walkers each derived field addresses from CDI offsets, sizes and replication, and they disagreed. Config reads counted every float as 4 bytes, although the CDI allows 2, 4 or 8. Reads and the Sync Panel counted every action as 1 byte. After such an element, the read plan missed bytes the config tree then asked for, so fields had no value although the read was complete. The Sync Panel could resolve a field's address to a different field, and write with that field's type and length.
+
+**Decision.** `lcc_rs::cdi::place_elements`, with `Group::instance_addresses` and `Group::instance_count`, is the only code that derives CDI addresses and sizes. The config tree, the read plan, the Sync Panel lookup and the card commands all use it. The rule is S-9.7.4.1's, and any CDI consumer needs it, so it lives in `lcc-rs`. OpenLCB_Java `ConfigRepresentation` also places every element in one traversal (ADR-0019).
+
+**Rejected.**
+
+- Correcting the wrong sizes in place: leaves five copies to keep equal by hand.
+- Sharing only a size helper: offset and stride arithmetic stays duplicated.
+- Using the config tree as the only address map: `lcc-rs` group strides would remain a second size rule.
+
+**Protected by.** Placement tests in `lcc-rs`, and a test that the read plan and the config tree agree on every field's space, address and size.

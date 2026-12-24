@@ -22,7 +22,7 @@ use crate::memory_image::MemoryImage;
 use std::collections::{BTreeMap, HashMap};
 
 use lcc_rs::cdi::{
-    Cdi, DataElement, EventRole, Identification, SliderHints,
+    place_elements, Cdi, DataElement, EventRole, Identification, SliderHints,
 };
 use crate::layout::node_snapshot::SnapshotValueNode;
 use crate::node_key::NodeKey;
@@ -350,8 +350,8 @@ pub struct MapEntry {
 
 /// Build a `NodeConfigTree` from a parsed `Cdi` structure.
 ///
-/// Walks every segment, expands replicated groups, computes absolute memory
-/// addresses using the CDI cursor-based offset model, and returns the full tree.
+/// Walks every segment, expands replicated groups, resolves absolute memory
+/// addresses (placed by `lcc-rs`), and returns the full tree.
 ///
 /// This function does **not** populate `value` or `event_role` on leaf nodes;
 /// use `merge_config_values` and `merge_event_roles` for that.
@@ -394,10 +394,9 @@ pub fn build_node_config_tree(node_id: &str, cdi: &Cdi) -> NodeConfigTree {
 
 /// Recursively build children for a list of CDI data elements.
 ///
-/// Implements the CDI cursor-based address model: each element's `offset`
-/// attribute is a **relative skip** from the previous element's end to
-/// this element's start.  The `base_address` is the absolute address of
-/// the first byte of the enclosing scope (segment or group instance).
+/// Element addresses and sizes come from `lcc-rs` ([`place_elements`]).
+/// The `base_address` is the absolute address of the first byte of the
+/// enclosing scope (segment or group instance).
 fn build_children(
     elements: &[DataElement],
     base_address: i32,
@@ -405,30 +404,19 @@ fn build_children(
     parent_path: &[String],
 ) -> Vec<ConfigNode> {
     let mut children = Vec::new();
-    let mut cursor: i32 = 0;
 
-    for (i, element) in elements.iter().enumerate() {
-        match element {
+    for placed in place_elements(elements, base_address) {
+        let i = placed.index;
+        let addr = placed.address as u32;
+        match placed.element {
             DataElement::Group(g) => {
-                // Apply group's own offset skip before placing it.
-                cursor += g.offset;
-                let group_start = base_address + cursor;
-
-                let stride = g.calculate_size();
-
-                // Guard: stride=0 with replication>1 → clamp to 1 instance.
-                let effective_replication = if stride == 0 && g.replication > 1 {
-                    1u32
-                } else {
-                    g.replication
-                };
+                let instance_count = g.instance_count();
 
                 // Spacer groups (offset-only, no name/description/elements) were
                 // preserved by the CDI parser for address-calculation correctness.
-                // We've already advanced `cursor` above; now skip tree-node creation
+                // Placement already accounts for them; skip tree-node creation
                 // so they don't pollute the visible config tree.
                 if !g.should_render() {
-                    cursor += effective_replication as i32 * stride;
                     continue;
                 }
 
@@ -443,19 +431,20 @@ fn build_children(
                 let mut group_path = parent_path.to_vec();
                 group_path.push(group_path_step.clone());
 
-                if effective_replication > 1 {
+                if instance_count > 1 {
                     // Create a wrapper GroupNode that contains the replicated instances.
                     // This preserves the hierarchy and makes sibling groups distinguishable.
                     let mut replicated_children = Vec::new();
 
-                    for instance in 0..effective_replication {
+                    for (instance, instance_base) in
+                        (0u32..).zip(g.instance_addresses(placed.address))
+                    {
                         let inst_num = instance + 1; // 1-based
 
                         // Use CDI-walker-compatible format: "elem:I#N"
                         let mut child_path = parent_path.to_vec();
                         child_path.push(format!("elem:{}#{}", i, inst_num));
 
-                        let instance_base = group_start + instance as i32 * stride;
                         let instance_label = g.compute_repname(instance);
 
                         let child_nodes =
@@ -468,7 +457,7 @@ fn build_children(
                             instance: inst_num,
                             instance_label,
                             replication_of: original_name.clone(),
-                            replication_count: effective_replication,
+                            replication_count: instance_count,
                             path: child_path,
                             children: child_nodes,
                             display_name: None,
@@ -486,7 +475,7 @@ fn build_children(
                         instance: 0,
                         instance_label: original_name.clone(), // Wrapper uses the group name
                         replication_of: original_name.clone(),
-                        replication_count: effective_replication,
+                        replication_count: instance_count,
                         path: group_path,
                         children: replicated_children,
                         display_name: None,
@@ -496,9 +485,8 @@ fn build_children(
                     }));
                 } else {
                     // Non-replicated group (replication=1): no wrapper needed.
-                    let instance_base = group_start;
                     let child_nodes =
-                        build_children(&g.elements, instance_base, space, &group_path);
+                        build_children(&g.elements, placed.address, space, &group_path);
 
                     children.push(ConfigNode::Group(GroupNode {
                         name: original_name.clone(),
@@ -516,13 +504,8 @@ fn build_children(
                         read_only: g.hints.as_ref().map(|h| h.read_only).unwrap_or(false),
                     }));
                 }
-
-                // Advance cursor past all instances.
-                cursor += effective_replication as i32 * stride;
             }
             DataElement::Int(e) => {
-                cursor += e.offset;
-                let addr = (base_address + cursor) as u32;
                 let mut path = parent_path.to_vec();
                 path.push(format!("elem:{}", i));
                 children.push(ConfigNode::Leaf(LeafNode {
@@ -530,7 +513,7 @@ fn build_children(
                     description: e.description.clone(),
                     element_type: LeafType::Int,
                     address: addr,
-                    size: e.size as u32,
+                    size: placed.size,
                     space,
                     path,
                     value: e.default.map(|d| ConfigValue::Int { value: d }),
@@ -562,11 +545,8 @@ fn build_children(
                     hint_radio: e.hints.as_ref().map(|h| h.radiobutton).unwrap_or(false),
                     read_only: false,
                 }));
-                cursor += e.size as i32;
             }
             DataElement::String(s) => {
-                cursor += s.offset;
-                let addr = (base_address + cursor) as u32;
                 let mut path = parent_path.to_vec();
                 path.push(format!("elem:{}", i));
                 children.push(ConfigNode::Leaf(LeafNode {
@@ -574,7 +554,7 @@ fn build_children(
                     description: s.description.clone(),
                     element_type: LeafType::String,
                     address: addr,
-                    size: s.size as u32,
+                    size: placed.size,
                     space,
                     path,
                     value: None,
@@ -587,11 +567,8 @@ fn build_children(
                     hint_radio: false,
                     read_only: false,
                 }));
-                cursor += s.size as i32;
             }
             DataElement::EventId(e) => {
-                cursor += e.offset;
-                let addr = (base_address + cursor) as u32;
                 let mut path = parent_path.to_vec();
                 path.push(format!("elem:{}", i));
                 children.push(ConfigNode::Leaf(LeafNode {
@@ -599,7 +576,7 @@ fn build_children(
                     description: e.description.clone(),
                     element_type: LeafType::EventId,
                     address: addr,
-                    size: 8,
+                    size: placed.size,
                     space,
                     path,
                     value: None,
@@ -612,11 +589,8 @@ fn build_children(
                     hint_radio: false,
                     read_only: false,
                 }));
-                cursor += 8;
             }
             DataElement::Float(e) => {
-                cursor += e.offset;
-                let addr = (base_address + cursor) as u32;
                 let mut path = parent_path.to_vec();
                 path.push(format!("elem:{}", i));
                 children.push(ConfigNode::Leaf(LeafNode {
@@ -624,7 +598,7 @@ fn build_children(
                     description: e.description.clone(),
                     element_type: LeafType::Float,
                     address: addr,
-                    size: e.size as u32,
+                    size: placed.size,
                     space,
                     path,
                     value: e.default.map(|d| ConfigValue::Float { value: d }),
@@ -642,11 +616,8 @@ fn build_children(
                     hint_radio: false,
                     read_only: false,
                 }));
-                cursor += e.size as i32;
             }
             DataElement::Action(e) => {
-                cursor += e.offset;
-                let addr = (base_address + cursor) as u32;
                 let mut path = parent_path.to_vec();
                 path.push(format!("elem:{}", i));
                 children.push(ConfigNode::Leaf(LeafNode {
@@ -654,7 +625,7 @@ fn build_children(
                     description: e.description.clone(),
                     element_type: LeafType::Action,
                     address: addr,
-                    size: e.size as u32,
+                    size: placed.size,
                     space,
                     path,
                     value: None,
@@ -667,11 +638,8 @@ fn build_children(
                     hint_radio: false,
                     read_only: false,
                 }));
-                cursor += e.size as i32;
             }
             DataElement::Blob(b) => {
-                cursor += b.offset;
-                let addr = (base_address + cursor) as u32;
                 let mut path = parent_path.to_vec();
                 path.push(format!("elem:{}", i));
                 children.push(ConfigNode::Leaf(LeafNode {
@@ -679,7 +647,7 @@ fn build_children(
                     description: b.description.clone(),
                     element_type: LeafType::Blob,
                     address: addr,
-                    size: b.size as u32,
+                    size: placed.size,
                     space,
                     path,
                     value: None,
@@ -692,7 +660,6 @@ fn build_children(
                     hint_radio: false,
                     read_only: false,
                 }));
-                cursor += b.size as i32;
             }
         }
     }
@@ -1762,6 +1729,56 @@ mod tests {
             ConfigNode::Leaf(l) => assert_eq!(l.address, 111),
             _ => panic!("Expected leaf"),
         }
+    }
+
+    #[test]
+    fn leaves_after_wide_floats_and_multi_byte_actions_keep_their_addresses() {
+        let tree = tree_from_xml(
+            r#"<cdi>
+                <segment space="253" origin="10">
+                    <name>Config</name>
+                    <float size="2"><name>Half</name></float>
+                    <action size="4"><name>Reset</name></action>
+                    <float size="8"><name>Double</name></float>
+                    <group replication="2">
+                        <name>Pair</name>
+                        <action size="2"><name>Go</name></action>
+                        <action size="8"><name>Stop</name></action>
+                        <int size="1"><name>Val</name></int>
+                    </group>
+                    <int size="1"><name>Tail</name></int>
+                </segment>
+            </cdi>"#,
+        );
+
+        fn leaves(nodes: &[ConfigNode], out: &mut Vec<(String, u32, u32)>) {
+            for node in nodes {
+                match node {
+                    ConfigNode::Leaf(l) => out.push((l.path.join("/"), l.address, l.size)),
+                    ConfigNode::Group(g) => leaves(&g.children, out),
+                }
+            }
+        }
+        let mut found = Vec::new();
+        leaves(&tree.segments[0].children, &mut found);
+        let found: Vec<(&str, u32, u32)> =
+            found.iter().map(|(p, a, s)| (p.as_str(), *a, *s)).collect();
+
+        assert_eq!(
+            found,
+            vec![
+                ("seg:0/elem:0", 10, 2),
+                ("seg:0/elem:1", 12, 4),
+                ("seg:0/elem:2", 16, 8),
+                ("seg:0/elem:3#1/elem:0", 24, 2),
+                ("seg:0/elem:3#1/elem:1", 26, 8),
+                ("seg:0/elem:3#1/elem:2", 34, 1),
+                ("seg:0/elem:3#2/elem:0", 35, 2),
+                ("seg:0/elem:3#2/elem:1", 37, 8),
+                ("seg:0/elem:3#2/elem:2", 45, 1),
+                ("seg:0/elem:4", 46, 1),
+            ]
+        );
     }
 
     #[test]

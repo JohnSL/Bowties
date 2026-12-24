@@ -8,7 +8,7 @@ pub mod hierarchy;
 pub mod role;
 
 pub use role::{EventRole, classify_event_slot};
-pub use hierarchy::walk_event_slots;
+pub use hierarchy::{place_elements, walk_event_slots, PlacedElement};
 
 use serde::{Deserialize, Serialize};
 

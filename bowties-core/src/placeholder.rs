@@ -75,11 +75,7 @@ fn collect_eventids_in_elements(
                 out.insert(path, [0u8; 8]);
             }
             DataElement::Group(g) => {
-                let effective_replication = if g.calculate_size() == 0 && g.replication > 1 {
-                    1u32
-                } else {
-                    g.replication
-                };
+                let effective_replication = g.instance_count();
 
                 if effective_replication > 1 {
                     for instance in 0..effective_replication {

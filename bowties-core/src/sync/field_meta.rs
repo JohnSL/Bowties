@@ -6,7 +6,7 @@
 
 use crate::field_codec;
 use crate::node_tree::{ConfigValue, LeafNode, LeafType};
-use lcc_rs::cdi::{Cdi, DataElement};
+use lcc_rs::cdi::{place_elements, Cdi, DataElement};
 
 // ── Field metadata ───────────────────────────────────────────────────────────
 
@@ -89,117 +89,54 @@ pub fn find_field_meta_in_cdi(cdi: &Cdi, space: u8, address: u32) -> Option<Fiel
             .name
             .clone()
             .unwrap_or_else(|| format!("Space {}", segment.space))];
-        if let Some(meta) = walk_elements_for_meta(
-            &segment.elements,
-            segment.origin as i32,
-            0,
-            address,
-            &mut path,
-        ) {
+        if let Some(meta) =
+            walk_elements_for_meta(&segment.elements, segment.origin as i32, address, &mut path)
+        {
             return Some(meta);
         }
     }
     None
 }
 
-/// Recursively walk CDI elements using cursor-based addressing to locate a
-/// leaf at `target_address`.
+/// Recursively search one level of CDI elements, placed by `lcc-rs` from
+/// `base_address`, for the leaf at `target_address`.
 fn walk_elements_for_meta(
     elements: &[DataElement],
-    segment_origin: i32,
-    base_offset: i32,
+    base_address: i32,
     target_address: u32,
     path: &mut Vec<String>,
 ) -> Option<FieldMeta> {
-    let mut cursor: i32 = 0;
-
-    for (index, element) in elements.iter().enumerate() {
-        match element {
+    for placed in place_elements(elements, base_address) {
+        let index = placed.index;
+        let (leaf_type, name) = match placed.element {
             DataElement::Group(g) => {
-                cursor += g.offset;
-                let group_start = base_offset + cursor;
-                let stride = g.calculate_size();
-                let effective_replication =
-                    if stride == 0 && g.replication > 1 { 1u32 } else { g.replication };
-
-                for instance in 0..effective_replication {
-                    let instance_base = group_start + instance as i32 * stride;
-                    path.push(group_label(
-                        g,
-                        index,
-                        if effective_replication > 1 {
-                            Some(instance)
-                        } else {
-                            None
-                        },
-                    ));
-                    if let Some(meta) = walk_elements_for_meta(
-                        &g.elements,
-                        segment_origin,
-                        instance_base,
-                        target_address,
-                        path,
-                    ) {
+                let replicated = g.instance_count() > 1;
+                for (instance, instance_base) in
+                    (0u32..).zip(g.instance_addresses(placed.address))
+                {
+                    path.push(group_label(g, index, replicated.then_some(instance)));
+                    if let Some(meta) =
+                        walk_elements_for_meta(&g.elements, instance_base, target_address, path)
+                    {
                         return Some(meta);
                     }
                     let _ = path.pop();
                 }
-                cursor += effective_replication as i32 * stride;
+                continue;
             }
-            DataElement::Int(e) => {
-                cursor += e.offset;
-                let abs = (segment_origin + base_offset + cursor) as u32;
-                if abs == target_address {
-                    return Some(FieldMeta {
-                        leaf_type: LeafType::Int,
-                        size: e.size as u32,
-                        field_label: join_label_path(path, int_label(e, index)),
-                    });
-                }
-                cursor += e.size as i32;
-            }
-            DataElement::String(e) => {
-                cursor += e.offset;
-                let abs = (segment_origin + base_offset + cursor) as u32;
-                if abs == target_address {
-                    return Some(FieldMeta {
-                        leaf_type: LeafType::String,
-                        size: e.size as u32,
-                        field_label: join_label_path(path, string_label(e, index)),
-                    });
-                }
-                cursor += e.size as i32;
-            }
-            DataElement::EventId(e) => {
-                cursor += e.offset;
-                let abs = (segment_origin + base_offset + cursor) as u32;
-                if abs == target_address {
-                    return Some(FieldMeta {
-                        leaf_type: LeafType::EventId,
-                        size: 8,
-                        field_label: join_label_path(path, event_id_label(e, index)),
-                    });
-                }
-                cursor += 8;
-            }
-            DataElement::Float(e) => {
-                cursor += e.offset;
-                let abs = (segment_origin + base_offset + cursor) as u32;
-                if abs == target_address {
-                    return Some(FieldMeta {
-                        leaf_type: LeafType::Float,
-                        size: e.size as u32,
-                        field_label: join_label_path(path, float_label(e, index)),
-                    });
-                }
-                cursor += e.size as i32;
-            }
-            DataElement::Action(e) => {
-                cursor += e.offset + 1;
-            }
-            DataElement::Blob(e) => {
-                cursor += e.offset + e.size as i32;
-            }
+            DataElement::Int(e) => (LeafType::Int, int_label(e, index)),
+            DataElement::String(e) => (LeafType::String, string_label(e, index)),
+            DataElement::EventId(e) => (LeafType::EventId, event_id_label(e, index)),
+            DataElement::Float(e) => (LeafType::Float, float_label(e, index)),
+            // Actions and blobs occupy space but are not fields.
+            DataElement::Action(_) | DataElement::Blob(_) => continue,
+        };
+        if placed.address as u32 == target_address {
+            return Some(FieldMeta {
+                leaf_type,
+                size: placed.size,
+                field_label: join_label_path(path, name),
+            });
         }
     }
     None
@@ -398,6 +335,33 @@ mod tests {
 
         let meta = find_field_meta_in_cdi(&cdi, 253, 32).expect("expected field metadata");
         assert_eq!(meta.field_label, "Port I/O.Line(2).Event(0).Indicator");
+    }
+
+    #[test]
+    fn fields_after_a_multi_byte_action_resolve_at_their_true_addresses() {
+        for size in [2u32, 4, 8] {
+            let cdi = lcc_rs::cdi::parser::parse_cdi(&format!(
+                r#"<cdi><segment space="253" origin="100"><name>Config</name>
+                    <action size="{size}"><name>Reset</name></action>
+                    <int size="1"><name>A</name></int>
+                    <int size="2"><name>B</name></int>
+                    <string size="8"><name>C</name></string>
+                </segment></cdi>"#
+            ))
+            .expect("CDI parse failed");
+            let found = |address: u32| {
+                find_field_meta_in_cdi(&cdi, 253, address)
+                    .map(|m| (m.leaf_type, m.size, m.field_label))
+            };
+            let a = 100 + size;
+
+            // With the action counted as 1 byte, `a` held B (size 2) or C (size 4).
+            assert_eq!(found(a), Some((LeafType::Int, 1, "Config.A".into())), "size {size}");
+            assert_eq!(found(a + 1), Some((LeafType::Int, 2, "Config.B".into())), "size {size}");
+            assert_eq!(found(a + 3), Some((LeafType::String, 8, "Config.C".into())), "size {size}");
+            assert_eq!(found(101), None, "size {size}: inside the action");
+            assert_eq!(found(100), None, "size {size}: the action is not a field");
+        }
     }
 
     #[test]
