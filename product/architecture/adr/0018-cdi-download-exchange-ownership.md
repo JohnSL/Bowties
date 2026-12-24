@@ -561,3 +561,16 @@ without unwinding this decision.
 - Using the config tree as the only address map: `lcc-rs` group strides would remain a second size rule.
 
 **Protected by.** Placement tests in `lcc-rs`, and a test that the read plan and the config tree agree on every field's space, address and size.
+
+## 2026-12-24 extension: Unknown CDI elements keep their space
+
+**Problem.** The parser dropped tags it did not know. S-9.7.4.1 lets a later minor version add data elements, and says an unknown tag with a `size` inside a segment or group still occupies its `offset` plus `size` bytes. On a board using one, every later field in the segment would be read from, and written to, the wrong address.
+
+**Decision.** The parser keeps such a tag as `DataElement::Unknown`, and `place_elements` counts it like any other element. It is never read or written. The configuration view shows a read-only row saying this version of Bowties does not support it, as TN-9.7.4.1 section 2.6 advises and OpenLCB_Java `CdiPanel` does (ADR-0019). An unknown tag without a usable `size` is ignored. This differs from OpenLCB_Java, which still applies its `offset`: the standard reserves space only when `size` is present.
+
+**Rejected.**
+
+- Keeping the space without showing anything: the user would not learn that a setting is missing.
+- Treating the tag as a blob: right address, but it labels the element as something it is not.
+
+**Protected by.** Parser placement tests in `lcc-rs`, tests that the config tree, read plan and Sync Panel lookup agree around an unknown element, and a `TreeLeafRow` test for the notice.

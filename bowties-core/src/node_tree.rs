@@ -298,6 +298,8 @@ pub enum LeafType {
     Float,
     Action,
     Blob,
+    /// A CDI tag this version does not know: occupies memory, has no value.
+    Unknown,
 }
 
 /// A configuration value read from a node.
@@ -661,6 +663,28 @@ fn build_children(
                     read_only: false,
                 }));
             }
+            DataElement::Unknown(u) => {
+                let mut path = parent_path.to_vec();
+                path.push(format!("elem:{}", i));
+                children.push(ConfigNode::Leaf(LeafNode {
+                    name: u.name.clone().unwrap_or_else(|| "Unknown element".to_string()),
+                    description: u.description.clone(),
+                    element_type: LeafType::Unknown,
+                    address: addr,
+                    size: placed.size,
+                    space,
+                    path,
+                    value: None,
+                    event_role: None,
+                    constraints: None,
+                    button_text: None,
+                    dialog_text: None,
+                    action_value: 0,
+                    hint_slider: None,
+                    hint_radio: false,
+                    read_only: true,
+                }));
+            }
         }
     }
 
@@ -826,7 +850,7 @@ fn parse_snapshot_value(leaf_type: LeafType, s: &str) -> Option<ConfigValue> {
             .parse::<f64>()
             .ok()
             .map(|value| ConfigValue::Float { value }),
-        LeafType::Action | LeafType::Blob => None,
+        LeafType::Action | LeafType::Blob | LeafType::Unknown => None,
     }
 }
 
@@ -1159,6 +1183,41 @@ mod tests {
     }
 
     // ── Basic tree construction ─────────────────────────────────────────
+
+    #[test]
+    fn unknown_element_is_a_read_only_leaf_and_later_fields_keep_their_addresses() {
+        let cdi = parse_cdi(
+            r#"<cdi><segment space="253">
+                <int size="1"><name>Before</name></int>
+                <future size="3" offset="2"><name>Future</name></future>
+                <future size="2"/>
+                <int size="1"><name>After</name></int>
+            </segment></cdi>"#,
+        )
+        .unwrap();
+
+        let tree = build_node_config_tree("05.02.01.02.03.00", &cdi);
+        let leaves: Vec<_> = tree.segments[0]
+            .children
+            .iter()
+            .map(|node| {
+                let ConfigNode::Leaf(l) = node else { panic!("expected leaf") };
+                assert!(l.value.is_none(), "{}", l.name);
+                let kind = serde_json::to_value(l.element_type).unwrap();
+                (l.name.as_str(), kind.as_str().unwrap().to_string(), l.address, l.size, l.read_only)
+            })
+            .collect();
+
+        assert_eq!(
+            leaves,
+            vec![
+                ("Before", "int".to_string(), 0, 1, false),
+                ("Future", "unknown".to_string(), 3, 3, true),
+                ("Unknown element", "unknown".to_string(), 6, 2, true),
+                ("After", "int".to_string(), 8, 1, false),
+            ]
+        );
+    }
 
     #[test]
     fn simple_segment_with_int() {

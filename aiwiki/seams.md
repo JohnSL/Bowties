@@ -623,9 +623,9 @@ S7 (2026-07-18) added, in `lcc-rs/tests/peer_session_cdi.rs`: `cdi_mid_download_
 
 ## CDI Element Placement
 
-- **Governing ADR(s)**: ADR-0018 (2026-12-24 placement extension); ADR-0019 (JMRI `ConfigRepresentation` places everything in one traversal)
+- **Governing ADR(s)**: ADR-0018 (2026-12-24 placement and unknown-element extensions); ADR-0019 (JMRI `ConfigRepresentation` places everything in one traversal)
 - **Owner**: `lcc_rs::cdi::place_elements`, `Group::instance_addresses`, `Group::instance_count` ([lcc-rs/src/cdi/hierarchy.rs](../lcc-rs/src/cdi/hierarchy.rs)).
-- **Contributors**: the CDI parser ([lcc-rs/src/cdi/parser.rs](../lcc-rs/src/cdi/parser.rs)), which supplies each element's `offset`, `size` and `replication`.
+- **Contributors**: the CDI parser ([lcc-rs/src/cdi/parser.rs](../lcc-rs/src/cdi/parser.rs)), which supplies each element's `offset`, `size` and `replication`. It keeps an unknown tag that has a `size` as `DataElement::Unknown`, so its space still counts.
 - **Consumers**:
   - [bowties-core/src/node_tree.rs](../bowties-core/src/node_tree.rs) `build_children`: config tree and saved layout.
   - [bowties-core/src/sync/field_meta.rs](../bowties-core/src/sync/field_meta.rs) `walk_elements_for_meta`: Sync Panel labels, classification and writes.
@@ -635,6 +635,7 @@ S7 (2026-07-18) added, in `lcc-rs/tests/peer_session_cdi.rs`: `cdi_mid_download_
   - Never add up offsets, sizes or strides outside the owner. Each caller once did, and they disagreed: reads counted every float as 4 bytes, and reads and the Sync Panel counted every action as 1 byte. Fields then had no value, or a write could use another field's type and length.
   - A new CDI element type gets its offset and size in the owner; every consumer follows.
   - Spacer groups are yielded. Hiding them is up to the consumer.
+  - `Unknown` elements are yielded too. Consumers must never read or write them; the config tree shows them as a read-only `LeafType::Unknown` leaf.
 - **Last-modified**: 2026-12-24
 - **Last-audited**: 2026-12-24
 

@@ -81,6 +81,7 @@ pub enum DataElement {
     Float(FloatElement),
     Action(ActionElement),
     Blob(BlobElement),
+    Unknown(UnknownElement),
 }
 
 /// Collection of related configuration elements, supporting replication for repeated structures
@@ -274,6 +275,28 @@ pub struct BlobElement {
     /// Size in bytes
     pub size: usize,
     
+    /// Memory offset from parent address
+    pub offset: i32,
+}
+
+/// A data element with a tag this library does not know.
+///
+/// It occupies `size` bytes so that later elements are addressed correctly; its
+/// content is never read or written.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UnknownElement {
+    /// XML tag name as it appeared in the CDI
+    pub tag: String,
+
+    /// Element name (optional, user-visible)
+    pub name: Option<String>,
+
+    /// Element description (optional, user-visible)
+    pub description: Option<String>,
+
+    /// Size in bytes
+    pub size: usize,
+
     /// Memory offset from parent address
     pub offset: i32,
 }

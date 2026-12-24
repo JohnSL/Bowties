@@ -527,7 +527,9 @@
 
   <div class="field-content">
 
-    {#if isEditable && leaf.elementType === 'string' && isMultilineString}
+    {#if leaf.elementType === 'unknown'}
+      <span class="unsupported-msg">Not supported by this version of Bowties. A newer version may be needed.</span>
+    {:else if isEditable && leaf.elementType === 'string' && isMultilineString}
       <textarea
         class="field-input field-input--multiline"
         value={inputStr}
@@ -1055,6 +1057,12 @@
     font-family: 'Cascadia Code', 'Cascadia Mono', 'SF Mono', 'Fira Code', 'Consolas', monospace;
     font-size: 12px;
     letter-spacing: -0.01em;
+  }
+
+  .unsupported-msg {
+    color: #605e5c;
+    font-size: 12px;
+    font-style: italic;
   }
 
   .read-only-indicator {

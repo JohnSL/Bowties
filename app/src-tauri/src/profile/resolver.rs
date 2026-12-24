@@ -315,6 +315,7 @@ fn element_name(element: &DataElement) -> Option<&str> {
         DataElement::Float(element) => element.name.as_deref(),
         DataElement::Action(element) => element.name.as_deref(),
         DataElement::Blob(element) => element.name.as_deref(),
+        DataElement::Unknown(element) => element.name.as_deref(),
     }
 }
 

@@ -192,6 +192,7 @@ fn element_offset(element: &DataElement) -> i32 {
         DataElement::Float(e) => e.offset,
         DataElement::Action(e) => e.offset,
         DataElement::Blob(e) => e.offset,
+        DataElement::Unknown(e) => e.offset,
     }
 }
 
@@ -205,6 +206,7 @@ fn element_size(element: &DataElement) -> i32 {
         DataElement::Float(e) => e.size as i32,
         DataElement::Action(e) => e.size as i32,
         DataElement::Blob(e) => e.size as i32,
+        DataElement::Unknown(e) => e.size as i32,
     }
 }
 

@@ -213,7 +213,12 @@ fn parse_data_element(node: Node) -> Result<Option<DataElement>, String> {
         "float" => DataElement::Float(parse_float_element(node)?),
         "action" => DataElement::Action(parse_action_element(node)?),
         "blob" => DataElement::Blob(parse_blob_element(node)?),
-        _ => return Ok(None), // Ignore unknown elements
+        // S-9.7.4.1: an unknown tag with a `size` is a data element. Without a
+        // usable `size` it takes no memory and is ignored.
+        _ => match parse_unknown_element(node) {
+            Some(unknown) => DataElement::Unknown(unknown),
+            None => return Ok(None),
+        },
     };
     
     Ok(Some(element))
@@ -497,6 +502,34 @@ fn parse_blob_element(node: Node) -> Result<BlobElement, String> {
     }
     
     Ok(BlobElement {
+        name,
+        description,
+        size,
+        offset,
+    })
+}
+
+/// Parse a tag this library does not know. `None` when it declares no size.
+fn parse_unknown_element(node: Node) -> Option<UnknownElement> {
+    let size = node.attribute("size")?.parse::<usize>().ok()?;
+
+    let offset = node.attribute("offset")
+        .and_then(|s| s.parse::<i32>().ok())
+        .unwrap_or(0);
+
+    let mut name = None;
+    let mut description = None;
+
+    for child in node.children().filter(|n| n.is_element()) {
+        match child.tag_name().name() {
+            "name" => name = child.text().map(|s| s.to_string()),
+            "description" => description = child.text().map(|s| s.to_string()),
+            _ => {}
+        }
+    }
+
+    Some(UnknownElement {
+        tag: node.tag_name().name().to_string(),
         name,
         description,
         size,
@@ -1298,6 +1331,39 @@ mod tests {
         let hints = g.hints.as_ref().unwrap();
         assert!(hints.hideable);
         assert!(!hints.hidden);
+    }
+
+    /// S-9.7.4.1: an unknown tag with a `size` is a data element that occupies
+    /// memory; one without a `size` is ignored.
+    #[test]
+    fn test_unknown_elements_with_size_occupy_memory() {
+        use crate::cdi::place_elements;
+        let cdi = parse_cdi(
+            r#"<cdi>
+              <segment space="253"><int size="1"/><future size="3" offset="2"/><int size="1"/></segment>
+              <segment space="253">
+                <group replication="2">
+                  <int size="1"/><future size="3" offset="2"/><int size="1"/>
+                </group>
+              </segment>
+              <segment space="253">
+                <int size="1"/><future offset="2"/><future size="x"/><int size="1"/>
+              </segment>
+            </cdi>"#,
+        )
+        .unwrap();
+        let spans = |elements: &[DataElement], base: i32| -> Vec<(i32, u32)> {
+            place_elements(elements, base).map(|p| (p.address, p.size)).collect()
+        };
+
+        assert_eq!(spans(&cdi.segments[0].elements, 0), vec![(0, 1), (3, 3), (6, 1)]);
+
+        let DataElement::Group(g) = &cdi.segments[1].elements[0] else { panic!("Expected Group") };
+        let bases: Vec<i32> = g.instance_addresses(0).collect();
+        assert_eq!(bases, vec![0, 7]);
+        assert_eq!(spans(&g.elements, bases[1]), vec![(7, 1), (10, 3), (13, 1)]);
+
+        assert_eq!(spans(&cdi.segments[2].elements, 0), vec![(0, 1), (1, 1)]);
     }
 }
 

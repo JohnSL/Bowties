@@ -1508,3 +1508,23 @@ describe('T10 placeholder eventid field', () => {
     expect(input).not.toBeDisabled();
   });
 });
+
+describe('TreeLeafRow — unknown CDI element', () => {
+  it('shows the name and a not-supported notice with no way to edit', () => {
+    const leaf = makeLeaf({
+      name: 'Future Setting',
+      elementType: 'unknown',
+      size: 3,
+      readOnly: true,
+    });
+    render(TreeLeafRow, { props: { leaf, nodeId: '05.01.01.01.03.00' } });
+
+    expect(screen.getByText('Future Setting')).toBeInTheDocument();
+    expect(
+      screen.getByText('Not supported by this version of Bowties. A newer version may be needed.'),
+    ).toBeInTheDocument();
+    const row = screen.getByRole('listitem');
+    expect(row.querySelector('input, textarea, select, button')).toBeNull();
+    expect(screen.queryByText('—')).not.toBeInTheDocument();
+  });
+});

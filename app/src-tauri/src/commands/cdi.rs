@@ -907,6 +907,11 @@ pub async fn get_column_items(
                         blob_elem.description.clone(),
                         "blob".to_string(),
                     ),
+                    lcc_rs::cdi::DataElement::Unknown(unknown) => (
+                        unknown.name.clone().unwrap_or_else(|| "Unknown element".to_string()),
+                        unknown.description.clone(),
+                        "unknown".to_string(),
+                    ),
                     lcc_rs::cdi::DataElement::Group(_) => {
                         // Should not happen (filtered above)
                         return None;
@@ -1123,6 +1128,18 @@ pub async fn get_element_details(
                 constraints: vec![],
                 default_value: None,
                 memory_address: blob_elem.offset,
+            })
+        }
+        lcc_rs::cdi::DataElement::Unknown(unknown) => {
+            Ok(ElementDetailsResponse {
+                name: unknown.name.clone().unwrap_or_else(|| "Unknown element".to_string()),
+                description: unknown.description.clone(),
+                data_type: format!("Unknown ({} bytes)", unknown.size),
+                full_path,
+                element_path: element_path.clone(),
+                constraints: vec![],
+                default_value: None,
+                memory_address: unknown.offset,
             })
         }
         lcc_rs::cdi::DataElement::Group(_) => {
@@ -1387,6 +1404,7 @@ fn leaf_type_of(element: &lcc_rs::cdi::DataElement) -> Option<LeafType> {
         DataElement::Float(_) => Some(LeafType::Float),
         DataElement::Action(_) => Some(LeafType::Action),
         DataElement::Blob(_) => Some(LeafType::Blob),
+        DataElement::Unknown(_) => Some(LeafType::Unknown),
         DataElement::Group(_) => None,
     }
 }
@@ -1500,8 +1518,8 @@ fn process_elements<'a>(
             DataElement::String(e) => (&e.name, "string"),
             DataElement::EventId(e) => (&e.name, "eventid"),
             DataElement::Float(e) => (&e.name, "float"),
-            // Action and Blob don't store readable configuration values.
-            DataElement::Action(_) | DataElement::Blob(_) => continue,
+            // Action, Blob and Unknown don't store readable configuration values.
+            DataElement::Action(_) | DataElement::Blob(_) | DataElement::Unknown(_) => continue,
         };
         results.push(ElementWithAddress {
             address: placed.address as u32,
@@ -2887,6 +2905,7 @@ fn collect_fields_and_subgroups(
             DataElement::Float(e) => (&e.name, "Float", &e.description, "float", None),
             DataElement::Action(e) => (&e.name, "Action", &e.description, "action", None),
             DataElement::Blob(e) => (&e.name, "Blob", &e.description, "blob", None),
+            DataElement::Unknown(e) => (&e.name, "Unknown", &e.description, "unknown", None),
         };
         fields.push(CardField {
             element_path: elem_path,
@@ -3523,6 +3542,7 @@ mod read_plan_tests {
                 </group>
                 <group offset="5"/>
                 <int size="2"/>
+                <future size="5" offset="1"/><int size="1"/>
               </segment>
               <segment space="251" origin="0">
                 <name>User</name>
@@ -3567,6 +3587,26 @@ mod read_plan_tests {
         planned.sort();
 
         assert_eq!(planned, leaves);
+    }
+
+    #[test]
+    fn test_read_plan_skips_unknown_elements_but_keeps_later_addresses() {
+        let cdi = lcc_rs::cdi::parser::parse_cdi(
+            r#"<cdi><segment space="253">
+                <int size="1"/>
+                <future size="3" offset="2"/>
+                <int size="1"/>
+            </segment></cdi>"#,
+        )
+        .unwrap();
+
+        let planned: Vec<_> = build_read_plan(&extract_all_elements_with_addresses(&cdi))
+            .items
+            .iter()
+            .map(|item| (item.absolute_address, item.size))
+            .collect();
+
+        assert_eq!(planned, vec![(0, 1), (6, 1)]);
     }
 
     // ---- build_read_plan tests ----

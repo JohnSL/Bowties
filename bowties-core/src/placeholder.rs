@@ -180,8 +180,11 @@ fn populate_defaults_recursive(nodes: &mut [ConfigNode]) {
                         value: declared.unwrap_or("").to_string(),
                     }),
                     // EventId already filled by merge_config_values_into_tree.
-                    // Action/Blob have no ConfigValue variant.
-                    LeafType::EventId | LeafType::Action | LeafType::Blob => None,
+                    // Action/Blob/Unknown have no ConfigValue variant.
+                    LeafType::EventId
+                    | LeafType::Action
+                    | LeafType::Blob
+                    | LeafType::Unknown => None,
                 };
             }
             ConfigNode::Group(group) => {

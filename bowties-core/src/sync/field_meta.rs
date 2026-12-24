@@ -128,8 +128,8 @@ fn walk_elements_for_meta(
             DataElement::String(e) => (LeafType::String, string_label(e, index)),
             DataElement::EventId(e) => (LeafType::EventId, event_id_label(e, index)),
             DataElement::Float(e) => (LeafType::Float, float_label(e, index)),
-            // Actions and blobs occupy space but are not fields.
-            DataElement::Action(_) | DataElement::Blob(_) => continue,
+            // Actions, blobs and unknown elements occupy space but are not fields.
+            DataElement::Action(_) | DataElement::Blob(_) | DataElement::Unknown(_) => continue,
         };
         if placed.address as u32 == target_address {
             return Some(FieldMeta {
@@ -362,6 +362,25 @@ mod tests {
             assert_eq!(found(101), None, "size {size}: inside the action");
             assert_eq!(found(100), None, "size {size}: the action is not a field");
         }
+    }
+
+    #[test]
+    fn unknown_elements_are_not_fields_but_take_up_space() {
+        let cdi = lcc_rs::cdi::parser::parse_cdi(
+            r#"<cdi><segment space="253">
+                <name>Config</name>
+                <future size="3" offset="2"/>
+                <int size="2"><name>After</name></int>
+            </segment></cdi>"#,
+        )
+        .unwrap();
+
+        let after = find_field_meta_in_cdi(&cdi, 253, 5).expect("After at address 5");
+        assert_eq!(
+            (after.leaf_type, after.size, after.field_label.as_str()),
+            (LeafType::Int, 2, "Config.After")
+        );
+        assert!(find_field_meta_in_cdi(&cdi, 253, 2).is_none());
     }
 
     #[test]

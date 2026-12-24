@@ -21,7 +21,7 @@ export interface CardField {
   /** CDI description text; null if absent */
   description: string | null;
   /** Element type — determines FieldRow vs EventSlotRow */
-  dataType: 'int' | 'string' | 'eventid' | 'float' | 'action' | 'blob';
+  dataType: 'int' | 'string' | 'eventid' | 'float' | 'action' | 'blob' | 'unknown';
   /** Absolute memory address within the node's address space */
   memoryAddress: number;
   /** Value size in bytes */

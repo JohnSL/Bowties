@@ -71,8 +71,8 @@ pub fn decode(leaf_type: LeafType, size: u32, raw: &[u8]) -> Option<ConfigValue>
                 _ => None,
             }
         }
-        // Action and Blob don't carry user-editable values
-        LeafType::Action | LeafType::Blob => None,
+        // Action, Blob and Unknown don't carry user-editable values
+        LeafType::Action | LeafType::Blob | LeafType::Unknown => None,
     }
 }
 

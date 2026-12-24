@@ -118,7 +118,7 @@ export interface GroupConfigNode extends ConfigNodeBase {
 }
 
 /** Leaf element types — matches Rust `LeafType`. */
-export type LeafType = 'int' | 'string' | 'eventId' | 'float' | 'action' | 'blob';
+export type LeafType = 'int' | 'string' | 'eventId' | 'float' | 'action' | 'blob' | 'unknown';
 
 /**
  * Typed config value — discriminated union matching Rust `ConfigValue`.
