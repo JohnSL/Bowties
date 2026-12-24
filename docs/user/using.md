@@ -195,6 +195,21 @@ For each Tower LCC+Q:
 
 Any other board with text fields longer than 64 characters needs the same re-read.
 
+### Re-read boards with accented text after updating from 0.4.2 or earlier
+
+Bowties 0.4.2 and earlier misread letters outside plain English text, such as accented letters. For example, "Zürich" was shown as "ZÃ¼rich". Layouts saved with those versions keep the garbled copy until you re-read the board.
+
+If you see garbled text in a layout:
+
+1. Update Bowties first.
+2. Discard any pending changes that contain garbled text. Applying them writes the garbled text to the board.
+3. Click **Re-read Configuration** on the board overview, check the text, then click **Save**.
+4. If the text is still garbled, the board itself holds the garbled copy, usually because the field was edited in an earlier version. Type the text again and save it.
+
+Do not edit other parts of a garbled text before the re-read. Saving it writes the garbled letters to the board.
+
+If a re-read shows � in place of a letter, another tool stored that letter in an older format. Type the text again to replace it.
+
 ### Resolve a mismatch
 
 A mismatch shows in four places: on the overview, as a ⚠ marker on the board's sidebar row, as **Doesn't match the board** on the channel or facility card in **Railroad**, and on the field itself in Config. You can resolve it in one of three ways:

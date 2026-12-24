@@ -1060,81 +1060,143 @@ mod tests {
         buffer
     }
 
-    #[tokio::test]
-    async fn a_string_longer_than_one_reply_is_complete_after_first_read_and_reread() {
-        let cdi = lcc_rs::cdi::parser::parse_cdi(
+    /// A 256-byte string followed by a one-byte int, so the string takes four reads.
+    fn long_string_cdi() -> Cdi {
+        lcc_rs::cdi::parser::parse_cdi(
             r#"<cdi><segment space="253" origin="0"><name>C</name>
                 <string size="256"><name>Conditionals</name></string>
                 <int size="1"><name>Mode</name></int>
             </segment></cdi>"#,
         )
-        .unwrap();
-        let full = "0123456789".repeat(15);
-        let mut memory = full.clone().into_bytes();
+        .unwrap()
+    }
+
+    /// The bytes of `long_string_cdi` holding `text`, with Mode = 7.
+    fn long_string_memory(text: &str) -> Vec<u8> {
+        let mut memory = text.as_bytes().to_vec();
         memory.resize(256, 0);
         memory.push(7);
+        memory
+    }
+
+    fn loaded_layout(
+        dir: &str,
+        node_snapshots: Vec<NodeSnapshot>,
+        trees: HashMap<NodeKey, bowties_core::node_tree::NodeConfigTree>,
+    ) -> LayoutState {
+        LayoutState::from_loaded(
+            std::env::temp_dir().join(dir),
+            LayoutDirectoryReadData {
+                manifest: LayoutManifest::new("id".into(), "t".into(), "t".into()),
+                node_snapshots,
+                bowties: Default::default(),
+                pending_changes: vec![],
+                recovery_occurred: false,
+                channels: Default::default(),
+                facilities: Default::default(),
+                load_warnings: vec![],
+                panel_migration: None,
+            },
+            HashMap::new(),
+            trees,
+        )
+    }
+
+    /// Commit `buffer` as the first read into a layout that lacks the node.
+    fn after_first_read(dir: &str, cdi: &Cdi, buffer: &ReadBuffer) -> LayoutState {
+        let mut ls = loaded_layout(dir, vec![], HashMap::new());
+        assert!(crate::config_read::commit_first_read(
+            &mut ls, &key(), NODE, cdi, buffer, None, NOW
+        ));
+        ls
+    }
+
+    /// Re-read `buffer` over a layout saved with `saved` bytes, and require the
+    /// one staged change of the string from `old` to `new`.
+    fn reread_repairs_string(dir: &str, cdi: &Cdi, saved: &[u8], buffer: &ReadBuffer, old: &str, new: &str) {
+        let mut saved_memory = MemoryImage::default();
+        saved_memory.insert(253, 0, saved);
+        let saved_tree = bowties_core::node_tree::build_tree_from_values(NODE, cdi, &saved_memory);
+        let mut ls = loaded_layout(
+            dir,
+            vec![snapshot_of(NODE, &saved_tree)],
+            HashMap::from([(key(), saved_tree)]),
+        );
+
+        let result = apply_reread_read(&mut ls, &key(), NODE, cdi, buffer, None, NOW);
+
+        let RereadResult::Complete { outcome, staged: true, .. } = result else {
+            panic!("expected a staged re-read, got {result:?}")
+        };
+        assert_eq!(outcome.changes.len(), 1);
+        assert_eq!(outcome.changes[0].old_value.as_deref(), Some(old));
+        assert_eq!(outcome.changes[0].new_value.as_deref(), Some(new));
+        assert_eq!(leaf_value(&ls, &key(), 0).as_deref(), Some(new));
+    }
+
+    #[tokio::test]
+    async fn a_string_longer_than_one_reply_is_complete_after_first_read_and_reread() {
+        let cdi = long_string_cdi();
+        let full = "0123456789".repeat(15);
+        let memory = long_string_memory(&full);
 
         // The fake node also answers short of the 64 bytes asked for.
         for max_reply in [64, 40] {
             let buffer = read_from_fake_node(&cdi, memory.clone(), max_reply).await;
             assert_eq!(buffer.outcome, ReadOutcome::Complete);
 
-            let mut first = LayoutState::from_loaded(
-                std::env::temp_dir().join("bowties_long_string_first"),
-                LayoutDirectoryReadData {
-                    manifest: LayoutManifest::new("id".into(), "t".into(), "t".into()),
-                    node_snapshots: vec![],
-                    bowties: Default::default(),
-                    pending_changes: vec![],
-                    recovery_occurred: false,
-                    channels: Default::default(),
-                    facilities: Default::default(),
-                    load_warnings: vec![],
-                    panel_migration: None,
-                },
-                HashMap::new(),
-                HashMap::new(),
-            );
-            assert!(crate::config_read::commit_first_read(
-                &mut first, &key(), NODE, &cdi, &buffer, None, NOW
-            ));
+            let first = after_first_read("bowties_long_string_first", &cdi, &buffer);
             assert_eq!(leaf_value(&first, &key(), 0).as_ref(), Some(&full));
             assert_eq!(leaf_value(&first, &key(), 256).as_deref(), Some("7"));
 
             // A layout saved with only the first 64 characters is repaired.
-            let mut saved_memory = MemoryImage::default();
-            saved_memory.insert(253, 0, full[..64].as_bytes());
-            saved_memory.insert(253, 64, &[0; 192]);
-            saved_memory.insert(253, 256, &[7]);
-            let saved_tree =
-                bowties_core::node_tree::build_tree_from_values(NODE, &cdi, &saved_memory);
-            let mut ls = LayoutState::from_loaded(
-                std::env::temp_dir().join("bowties_long_string_reread"),
-                LayoutDirectoryReadData {
-                    manifest: LayoutManifest::new("id".into(), "t".into(), "t".into()),
-                    node_snapshots: vec![snapshot_of(NODE, &saved_tree)],
-                    bowties: Default::default(),
-                    pending_changes: vec![],
-                    recovery_occurred: false,
-                    channels: Default::default(),
-                    facilities: Default::default(),
-                    load_warnings: vec![],
-                    panel_migration: None,
-                },
-                HashMap::new(),
-                HashMap::from([(key(), saved_tree)]),
-            );
-
-            let result = apply_reread_read(&mut ls, &key(), NODE, &cdi, &buffer, None, NOW);
-
-            let RereadResult::Complete { outcome, staged: true, .. } = result else {
-                panic!("expected a staged re-read, got {result:?}")
-            };
-            assert_eq!(outcome.changes.len(), 1);
-            assert_eq!(outcome.changes[0].old_value.as_deref(), Some(&full[..64]));
-            assert_eq!(outcome.changes[0].new_value.as_ref(), Some(&full));
-            assert_eq!(leaf_value(&ls, &key(), 0).as_ref(), Some(&full));
+            let saved = long_string_memory(&full[..64]);
+            reread_repairs_string("bowties_long_string_reread", &cdi, &saved, &buffer, &full[..64], &full);
         }
+    }
+
+    #[tokio::test]
+    async fn non_ascii_text_split_across_reads_is_correct_after_first_read_and_reread() {
+        let cdi = long_string_cdi();
+        // "\u{fc}" is two bytes, at offsets 63 and 64: one in each of the first two reads.
+        let text = format!("{}\u{fc} Gleis", "a".repeat(63));
+        let memory = long_string_memory(&text);
+        assert_eq!(&memory[63..65], [0xC3, 0xBC]);
+
+        let buffer = read_from_fake_node(&cdi, memory, 64).await;
+        assert_eq!(buffer.outcome, ReadOutcome::Complete);
+
+        let first = after_first_read("bowties_non_ascii_first", &cdi, &buffer);
+        assert_eq!(leaf_value(&first, &key(), 0).as_ref(), Some(&text));
+
+        // A layout saved with each UTF-8 byte taken as one character is repaired.
+        let garbled = text.replace('\u{fc}', "\u{c3}\u{bc}");
+        let saved = long_string_memory(&garbled);
+        reread_repairs_string("bowties_non_ascii_reread", &cdi, &saved, &buffer, &garbled, &text);
+    }
+
+    #[tokio::test]
+    async fn every_readable_element_type_counts_as_read_successfully() {
+        // Floats are read as 4 bytes whatever size they declare, and still count.
+        let cdi = lcc_rs::cdi::parser::parse_cdi(
+            r#"<cdi><segment space="253" origin="0"><name>C</name>
+                <int size="1"><name>Mode</name></int>
+                <int size="8"><name>Count</name></int>
+                <string size="100"><name>Label</name></string>
+                <eventid><name>Event</name></eventid>
+                <float size="2"><name>Half</name></float>
+                <float size="4"><name>Single</name></float>
+                <float size="8"><name>Double</name></float>
+            </segment></cdi>"#,
+        )
+        .unwrap();
+
+        let buffer = read_from_fake_node(&cdi, vec![0; 140], 64).await;
+
+        assert_eq!(buffer.outcome, ReadOutcome::Complete);
+        assert_eq!(buffer.total_elements, 7);
+        assert_eq!(buffer.successful_elements, 7);
+        assert_eq!(buffer.failed_elements, 0);
     }
 
     #[test]

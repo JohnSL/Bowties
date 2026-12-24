@@ -19,7 +19,7 @@ import { getCacheKey } from '$lib/api/types';
 
 const NODE_ID = '02.01.57.00.00.01';
 
-/** Build a minimal ConfigValueMap with a user name string at the given path */
+/** Build a minimal config value map with a user name string at the given path */
 function makeConfigValues(
   nodeId: string,
   elementPath: string[],

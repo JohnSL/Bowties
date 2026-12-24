@@ -798,7 +798,7 @@ describe('effectiveLayoutStore.preview (ADR-0004 / S2c)', () => {
     bowtieCatalogStore.setCatalog(catalog);
 
     // Tree leaves that reference the same event ID in canonical form
-    // (matches production behavior of the Rust `parse_leaf_value` path).
+    // (matches production behavior of the Rust `field_codec::decode` path).
     const producerLeaf = makeEventIdLeaf({
       path: ['seg:0', 'elem:0#1', 'elem:0'],
       eventRole: 'Producer',

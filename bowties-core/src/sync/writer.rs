@@ -11,6 +11,7 @@ use std::collections::{HashMap, HashSet};
 
 use lcc_rs::cdi::Cdi;
 
+use crate::field_codec;
 use crate::layout::node_snapshot::NodeSnapshot;
 use crate::memory_image::MemoryImage;
 use crate::layout::pending_changes::{PendingChange, PendingChangeKind, PendingChangeStatus};
@@ -22,8 +23,7 @@ use super::classifier::{
 };
 use super::field_meta::{
     fallback_field_label, field_meta_to_leaf, find_field_meta_in_cdi, find_snapshot_field_label,
-    parse_offset, raw_bytes_to_value_string, resolve_snapshot_node_name, serialize_config_value,
-    string_to_config_value,
+    parse_offset, raw_bytes_to_value_string, resolve_snapshot_node_name, string_to_config_value,
 };
 use super::read_plan::{plan_reads, ReadItem};
 
@@ -434,7 +434,7 @@ async fn prepare_write<P: MemoryPort>(
             change.planned_value, meta.leaf_type
         )
     })?;
-    let bytes = serialize_config_value(&config_val, meta.leaf_type, meta.size);
+    let bytes = field_codec::encode(&config_val, meta.size);
 
     Ok(PreparedWrite { node_key, space, address, config_val, bytes })
 }
@@ -658,7 +658,7 @@ pub async fn write_recorded_changes<P: MemoryPort>(
 mod tests {
     use super::*;
     use crate::layout::node_snapshot::{CaptureStatus, CdiReference, SnipSnapshot};
-    use lcc_rs::cdi::{DataElement, IntElement, Segment, StringElement};
+    use lcc_rs::cdi::{DataElement, FloatElement, IntElement, Segment, StringElement};
     use std::cell::RefCell;
 
     const NODE: &str = "050201020300";
@@ -945,6 +945,44 @@ mod tests {
                 let row = out.session.clean_rows.iter().chain(&out.session.conflict_rows).next();
                 assert_eq!(row.and_then(|r| r.bus_value.as_ref()), Some(bus));
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn classification_sees_the_same_value_as_the_config_tree() {
+        // Segment "Config" plus a float16 "Gain" at 0xA0.
+        let mut with_float = cdi();
+        with_float.segments[0].elements.push(DataElement::Float(FloatElement {
+            name: Some("Gain".to_string()),
+            description: None,
+            size: 2,
+            min: None,
+            max: None,
+            default: None,
+            offset: 0,
+        }));
+        let mut name = "Zürich".as_bytes().to_vec();
+        name.resize(128, 0);
+        let gain = vec![0x3E, 0x00]; // 1.5
+
+        // (offset, board bytes, baseline, planned, clean rows, already applied)
+        let cases = [
+            ("0x00000020", &name, "Zürich", "Bern", 1, 0),
+            ("0x00000020", &name, "Bern", "Zürich", 0, 1),
+            ("0x000000A0", &gain, "1.5", "2", 1, 0),
+            ("0x000000A0", &gain, "1", "1.5", 0, 1),
+        ];
+        for (offset, board, baseline, planned, clean, applied) in cases {
+            let mut port = FakePort::on_bus();
+            port.cdi = Some(with_float.clone());
+            port.memory = Some((parse_offset(offset).unwrap(), board.clone(), 64));
+            let out = classify_session(&port, &[change("r1", offset, baseline, planned)]).await;
+
+            let case = format!("{offset}: baseline {baseline}, planned {planned}");
+            assert_eq!(out.session.clean_rows.len(), clean, "{case}");
+            assert_eq!(out.already_applied_ids.len(), applied, "{case}");
+            assert!(out.session.conflict_rows.is_empty(), "{case}");
+            assert!(out.session.node_missing_rows.is_empty(), "{case}");
         }
     }
 

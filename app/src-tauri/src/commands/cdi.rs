@@ -1,6 +1,8 @@
 //! CDI (Configuration Description Information) XML viewer commands
 
 use crate::state::AppState;
+use bowties_core::field_codec;
+use bowties_core::node_tree::LeafType;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use chrono::Utc;
@@ -1323,37 +1325,6 @@ mod tests {
 // Configuration Value Reading Commands (Feature 004-read-node-config)
 // ============================================================================
 
-/// Typed configuration value read from node memory (T004)
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type")]
-pub enum ConfigValue {
-    #[serde(rename = "Int")]
-    Int { value: i64, size_bytes: u8 },
-    
-    #[serde(rename = "String")]
-    String { value: String, size_bytes: u32 },
-    
-    #[serde(rename = "EventId")]
-    EventId { value: [u8; 8] },
-    
-    #[serde(rename = "Float")]
-    Float { value: f32 },
-    
-    #[serde(rename = "Invalid")]
-    Invalid { error: String },
-}
-
-/// Configuration value with metadata (T005)
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ConfigValueWithMetadata {
-    pub value: ConfigValue,
-    pub memory_address: u32,
-    pub address_space: u8,
-    pub element_path: Vec<String>,
-    pub timestamp: String,
-}
-
 /// Progress status enum (T007)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type")]
@@ -1420,78 +1391,26 @@ fn check_cancellation(token: &crate::config_read_guard::ConfigReadToken) -> Resu
     }
 }
 
-/// Parse raw bytes into typed ConfigValue based on element type (T032)
-fn parse_config_value(element: &lcc_rs::cdi::DataElement, data: &[u8]) -> Result<ConfigValue, String> {
+/// The codec's leaf type for a CDI element that can hold a value.
+fn leaf_type_of(element: &lcc_rs::cdi::DataElement) -> Option<LeafType> {
     use lcc_rs::cdi::DataElement;
-    
+
     match element {
-        DataElement::Int(e) => {
-            let value = match e.size {
-                1 => {
-                    if data.len() < 1 {
-                        return Err("Insufficient data for 1-byte int".to_string());
-                    }
-                    data[0] as i8 as i64
-                }
-                2 => {
-                    if data.len() < 2 {
-                        return Err("Insufficient data for 2-byte int".to_string());
-                    }
-                    i16::from_be_bytes([data[0], data[1]]) as i64
-                }
-                4 => {
-                    if data.len() < 4 {
-                        return Err("Insufficient data for 4-byte int".to_string());
-                    }
-                    i32::from_be_bytes([data[0], data[1], data[2], data[3]]) as i64
-                }
-                8 => {
-                    if data.len() < 8 {
-                        return Err("Insufficient data for 8-byte int".to_string());
-                    }
-                    i64::from_be_bytes([
-                        data[0], data[1], data[2], data[3],
-                        data[4], data[5], data[6], data[7],
-                    ])
-                }
-                _ => return Err(format!("Invalid int size: {}", e.size)),
-            };
-            Ok(ConfigValue::Int {
-                value,
-                size_bytes: e.size,
-            })
-        }
-        DataElement::String(e) => {
-            // Find the first null byte to avoid parsing padding as UTF-8
-            let end = data.iter().position(|&b| b == 0).unwrap_or(data.len());
-            let raw = &data[..end];
-            // 0xFF is never valid UTF-8 and represents uninitialized flash on LCC
-            // nodes. Filter ALL 0xFF bytes out (not just leading) then use lossy
-            // conversion for any remaining non-UTF-8 bytes.
-            let filtered: Vec<u8> = raw.iter().copied().filter(|&b| b != 0xFF).collect();
-            let s = String::from_utf8_lossy(&filtered).into_owned();
-            Ok(ConfigValue::String {
-                value: s,
-                size_bytes: e.size as u32,
-            })
-        }
-        DataElement::EventId(_) => {
-            if data.len() != 8 {
-                return Err(format!("EventId must be 8 bytes, got {}", data.len()));
-            }
-            let mut bytes = [0u8; 8];
-            bytes.copy_from_slice(&data[0..8]);
-            Ok(ConfigValue::EventId { value: bytes })
-        }
-        DataElement::Float(_) => {
-            if data.len() != 4 {
-                return Err(format!("Float must be 4 bytes, got {}", data.len()));
-            }
-            let value = f32::from_be_bytes([data[0], data[1], data[2], data[3]]);
-            Ok(ConfigValue::Float { value })
-        }
-        _ => Err(format!("Unsupported element type for config reading")),
+        DataElement::Int(_) => Some(LeafType::Int),
+        DataElement::String(_) => Some(LeafType::String),
+        DataElement::EventId(_) => Some(LeafType::EventId),
+        DataElement::Float(_) => Some(LeafType::Float),
+        DataElement::Action(_) => Some(LeafType::Action),
+        DataElement::Blob(_) => Some(LeafType::Blob),
+        DataElement::Group(_) => None,
     }
+}
+
+/// Whether the bytes read for an element decode to a value.
+fn has_value(element: &lcc_rs::cdi::DataElement, size: u32, data: &[u8]) -> bool {
+    leaf_type_of(element)
+        .and_then(|leaf_type| field_codec::decode(leaf_type, size, data))
+        .is_some()
 }
 
 /// Get the parsed CDI from cache or parse it
@@ -1551,8 +1470,6 @@ pub(crate) fn get_node_display_name(node: &lcc_rs::DiscoveredNode) -> String {
 /// A configurable CDI element together with its resolved absolute memory location.
 /// Produced by [`extract_all_elements_with_addresses`].
 pub(crate) struct ElementWithAddress<'a> {
-    /// Navigation path used as the cache key (e.g. `["seg:0", "elem:0#1", "elem:2"]`).
-    path: Vec<String>,
     /// Byte address at which the owning segment begins (from `<segment origin=…>`).
     segment_origin: u32,
     /// Byte offset of this element from `segment_origin`, after all CDI cursor
@@ -1582,7 +1499,6 @@ impl<'a> ElementWithAddress<'a> {
 /// as elements are visited.
 fn process_elements<'a>(
     elements: &'a [lcc_rs::cdi::DataElement],
-    current_path: &mut Vec<String>,
     segment_origin: u32,
     // Absolute byte offset of the first element in this slice from `segment_origin`.
     base_offset: u32,
@@ -1595,7 +1511,7 @@ fn process_elements<'a>(
     // cursor by `element.offset` first, then *advances* cursor by the element's size.
     let mut cursor: i32 = 0;
 
-    for (i, element) in elements.iter().enumerate() {
+    for element in elements {
         match element {
             DataElement::Group(g) => {
                 let group_name = g.name.as_ref().map(|s| s.as_str()).unwrap_or("group");
@@ -1618,22 +1534,14 @@ fn process_elements<'a>(
                 };
 
                 for instance in 0..effective_replication {
-                    if g.replication > 1 {
-                        current_path.push(format!("elem:{}#{}", i, instance + 1));
-                    } else {
-                        current_path.push(format!("elem:{}", i));
-                    }
-
                     let instance_base = (group_start + instance as i32 * stride) as u32;
                     process_elements(
                         &g.elements,
-                        current_path,
                         segment_origin,
                         instance_base,
                         segment_space,
                         results,
                     );
-                    current_path.pop();
                 }
 
                 cursor += effective_replication as i32 * stride;
@@ -1641,61 +1549,49 @@ fn process_elements<'a>(
             DataElement::Int(e) => {
                 cursor += e.offset;
                 let name = e.name.as_ref().map(|s| s.as_str()).unwrap_or("int");
-                current_path.push(format!("elem:{}", i));
                 results.push(ElementWithAddress {
-                    path: current_path.clone(),
                     segment_origin,
                     element_offset: (base_offset as i32 + cursor) as u32,
                     name: name.to_string(),
                     element,
                     space: segment_space,
                 });
-                current_path.pop();
                 cursor += e.size as i32;
             }
             DataElement::String(e) => {
                 cursor += e.offset;
                 let name = e.name.as_ref().map(|s| s.as_str()).unwrap_or("string");
-                current_path.push(format!("elem:{}", i));
                 results.push(ElementWithAddress {
-                    path: current_path.clone(),
                     segment_origin,
                     element_offset: (base_offset as i32 + cursor) as u32,
                     name: name.to_string(),
                     element,
                     space: segment_space,
                 });
-                current_path.pop();
                 cursor += e.size as i32;
             }
             DataElement::EventId(e) => {
                 cursor += e.offset;
                 let name = e.name.as_ref().map(|s| s.as_str()).unwrap_or("eventid");
-                current_path.push(format!("elem:{}", i));
                 results.push(ElementWithAddress {
-                    path: current_path.clone(),
                     segment_origin,
                     element_offset: (base_offset as i32 + cursor) as u32,
                     name: name.to_string(),
                     element,
                     space: segment_space,
                 });
-                current_path.pop();
                 cursor += 8; // EventId is always 8 bytes
             }
             DataElement::Float(e) => {
                 cursor += e.offset;
                 let name = e.name.as_ref().map(|s| s.as_str()).unwrap_or("float");
-                current_path.push(format!("elem:{}", i));
                 results.push(ElementWithAddress {
-                    path: current_path.clone(),
                     segment_origin,
                     element_offset: (base_offset as i32 + cursor) as u32,
                     name: name.to_string(),
                     element,
                     space: segment_space,
                 });
-                current_path.pop();
                 cursor += 4; // 32-bit float
             }
             // Skip Action and Blob — they don't store readable configuration values,
@@ -1712,11 +1608,9 @@ pub(crate) fn extract_all_elements_with_addresses<'a>(
     cdi: &'a lcc_rs::cdi::Cdi,
 ) -> Vec<ElementWithAddress<'a>> {
     let mut results = Vec::new();
-    for (seg_idx, segment) in cdi.segments.iter().enumerate() {
-        let mut path = vec![format!("seg:{}", seg_idx)];
+    for segment in &cdi.segments {
         process_elements(
             &segment.elements,
-            &mut path,
             segment.origin as u32,
             0,
             segment.space,
@@ -1724,71 +1618,6 @@ pub(crate) fn extract_all_elements_with_addresses<'a>(
         );
     }
     results
-}
-
-/// Read a single configuration value from a node (T033)
-#[tauri::command]
-pub async fn read_config_value(
-    state: tauri::State<'_, AppState>,
-    app_handle: tauri::AppHandle,
-    node_id: String,
-    element_path: Vec<String>,
-    timeout_ms: Option<u64>,
-) -> Result<ConfigValueWithMetadata, String> {
-    let timeout = timeout_ms.unwrap_or(lcc_rs::constants::READ_MEMORY_TIMEOUT_MS);
-    
-    // Parse node ID
-    let parsed_node_id = lcc_rs::NodeID::from_hex_string(&node_id)
-        .map_err(|e| format!("Invalid node ID: {}", e))?;
-    
-    // Get CDI from cache
-    let cdi = get_cdi_from_cache(&node_id, &app_handle, &state).await?;
-    
-    // Find element and compute absolute address via full CDI traversal.
-    // This uses the same cursor-based logic as read_all_config_values, ensuring
-    // correctness when CDI elements have relative (non-zero) offset skips.
-    let all_elements = extract_all_elements_with_addresses(&cdi);
-    let found = all_elements
-        .iter()
-        .find(|ewa| ewa.path.as_slice() == element_path.as_slice())
-        .ok_or_else(|| format!("Element not found at path: {}", element_path.join("/")))?;
-    let absolute_address = found.absolute_address();
-    let element = found.element;
-    let space = found.space;
-    
-    // Resolve the per-peer session handle (S4: config r/w serialises through
-    // the peer session, never the bare connection).
-    let session_handle = state.peer_session(parsed_node_id).await?;
-
-    // Get node alias from proxy (for diagnostics/logging parity).
-    let proxy = state.node_registry.get(&parsed_node_id).await
-        .ok_or_else(|| format!("Node not found: {}", node_id))?;
-    let _alias = proxy.alias();
-    
-    // Get element size
-    let size = get_element_size(element)?;
-    if size > 64 {
-        return Err(format!("Element size {} exceeds maximum 64 bytes", size));
-    }
-    
-    // Read memory from node via the peer session using the segment's declared
-    // address space.
-    let (response_data, _timing) = session_handle
-        .read_memory(space, absolute_address, size as u8, timeout)
-        .await
-        .map_err(|e| format!("Failed to read from node: {}", e))?; // T035: timeout handling
-    
-    // Parse typed value
-    let typed_value = parse_config_value(element, &response_data)?;
-    
-    // Return with metadata
-    Ok(ConfigValueWithMetadata {
-        value: typed_value,
-        memory_address: absolute_address,
-        address_space: space,
-        element_path,
-        timestamp: chrono::Utc::now().to_rfc3339(),
-    })
 }
 
 // ============================================================================
@@ -2228,13 +2057,13 @@ async fn read_memory_with_retry(
 }
 
 /// READ STAGE of a configuration read: issues the planned batch reads and
-/// collects raw bytes. Elements are parsed only to count
+/// collects raw bytes. Elements are decoded only to count
 /// successes and failures. Writes no layout state and emits no
 /// tree events; progress goes through `on_progress(read, failed, percentage,
 /// status)` so the first read and a re-read can emit different events.
 ///
 /// Complete means every planned element's bytes arrived: no failed batch, no
-/// short reply and no missing chunk. A parse failure does not make the read
+/// short reply and no missing chunk. A decode failure does not make the read
 /// incomplete because the tree is built from the raw bytes.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn read_config_stage(
@@ -2452,7 +2281,7 @@ pub(crate) async fn read_config_stage(
             }
         };
 
-        // Slice and parse each element's bytes from the batch reply
+        // Slice and decode each element's bytes from the batch reply
         for &i in batch {
             let item = &sized_items[i];
             let ewa = &all_elements[item.orig_index];
@@ -2475,30 +2304,29 @@ pub(crate) async fn read_config_stage(
             // Spec 007: record raw bytes for tree merging (also used by assembly pass).
             memory.insert(item.space, item.absolute_address, item_data);
 
-            // Multi-chunk elements are assembled and parsed in the pass below;
-            // only parse immediately for elements that fit in a single read.
+            // Multi-chunk elements are assembled and decoded in the pass below;
+            // only decode immediately for elements that fit in a single read.
             if item.element_total_size <= 64 {
-                match parse_config_value(ewa.element, item_data) {
-                    Ok(_) => success_count += 1,
-                    Err(e) => {
-                        error_count += 1;
-                        eprintln!("Failed to parse element {}: {}", ewa.name, e);
-                    }
+                if has_value(ewa.element, item.element_total_size, item_data) {
+                    success_count += 1;
+                } else {
+                    error_count += 1;
+                    eprintln!("Failed to decode element {} from {} bytes", ewa.name, item_data.len());
                 }
             }
         }
     }
 
-    // --- Assemble and parse multi-chunk elements ---
+    // --- Assemble and decode multi-chunk elements ---
     // Each large element was split into 64-byte chunks above.  Now that all
-    // chunks are in the memory image, parse the complete value.
+    // chunks are in the memory image, decode the complete value.
     for orig_idx in &multi_chunk_elements {
         if flags.cancelled {
             break;
         }
         if failed_orig_indices.contains(orig_idx) {
             // One or more chunks failed; the error was already counted in the
-            // batch error handler.  Do not attempt a partial parse.
+            // batch error handler.  Do not attempt a partial decode.
             continue;
         }
         let ewa = &all_elements[*orig_idx];
@@ -2513,12 +2341,11 @@ pub(crate) async fn read_config_stage(
             incomplete_orig_indices.insert(*orig_idx);
             continue;
         };
-        match parse_config_value(ewa.element, &assembled) {
-            Ok(_) => success_count += 1,
-            Err(e) => {
-                error_count += 1;
-                eprintln!("Failed to parse multi-chunk element {}: {}", ewa.name, e);
-            }
+        if has_value(ewa.element, total_size, &assembled) {
+            success_count += 1;
+        } else {
+            error_count += 1;
+            eprintln!("Failed to decode multi-chunk element {} from {} bytes", ewa.name, assembled.len());
         }
     }
 
@@ -3720,204 +3547,6 @@ mod get_card_elements_tests {
 }
 
 // ============================================================================
-// Tests for parse_config_value (T022-T028)
-// ============================================================================
-#[cfg(test)]
-mod parse_config_value_tests {
-    use super::{parse_config_value, ConfigValue};
-    use lcc_rs::cdi::{DataElement, IntElement, StringElement, EventIdElement, FloatElement};
-
-    fn make_int(size: u8) -> DataElement {
-        DataElement::Int(IntElement {
-            name: None,
-            description: None,
-            size,
-            offset: 0,
-            min: None,
-            max: None,
-            default: None,
-            map: None,
-            hints: None,
-        })
-    }
-
-    fn make_string(size: usize) -> DataElement {
-        DataElement::String(StringElement {
-            name: None,
-            description: None,
-            size,
-            offset: 0,
-        })
-    }
-
-    fn make_eventid() -> DataElement {
-        DataElement::EventId(EventIdElement {
-            name: None,
-            description: None,
-            offset: 0,
-        })
-    }
-
-    fn make_float() -> DataElement {
-        DataElement::Float(FloatElement {
-            name: None,
-            description: None,
-            offset: 0,
-            size: 4,
-            min: None,
-            max: None,
-            default: None,
-        })
-    }
-
-    // T022 — 1-byte int
-    #[test]
-    fn test_parse_int_value_1_byte() {
-        let elem = make_int(1);
-        let result = parse_config_value(&elem, &[42u8]).unwrap();
-        assert!(matches!(result, ConfigValue::Int { value: 42, size_bytes: 1 }));
-    }
-
-    // T022 — 1-byte int, negative (sign-extended from i8)
-    #[test]
-    fn test_parse_int_value_1_byte_negative() {
-        let elem = make_int(1);
-        // 0xFF as i8 = -1
-        let result = parse_config_value(&elem, &[0xFFu8]).unwrap();
-        assert!(matches!(result, ConfigValue::Int { value: -1, size_bytes: 1 }));
-    }
-
-    // T022 — 2-byte int (big-endian)
-    #[test]
-    fn test_parse_int_value_2_bytes() {
-        let elem = make_int(2);
-        let result = parse_config_value(&elem, &[0x01u8, 0x00u8]).unwrap();
-        assert!(matches!(result, ConfigValue::Int { value: 256, size_bytes: 2 }));
-    }
-
-    // T023 — 4-byte int (big-endian)
-    #[test]
-    fn test_parse_int_value_4_bytes() {
-        let elem = make_int(4);
-        let data = 1_000_000i32.to_be_bytes();
-        let result = parse_config_value(&elem, &data).unwrap();
-        assert!(matches!(result, ConfigValue::Int { value: 1_000_000, size_bytes: 4 }));
-    }
-
-    // T024 — 8-byte int (big-endian)
-    #[test]
-    fn test_parse_int_value_8_bytes() {
-        let elem = make_int(8);
-        let data = 0x0102030405060708i64.to_be_bytes();
-        let result = parse_config_value(&elem, &data).unwrap();
-        assert!(matches!(result, ConfigValue::Int { value: 0x0102030405060708, size_bytes: 8 }));
-    }
-
-    // T022 — insufficient data returns Err
-    #[test]
-    fn test_parse_int_insufficient_data() {
-        let elem = make_int(4);
-        let result = parse_config_value(&elem, &[0x00u8, 0x01u8]); // only 2 bytes for a 4-byte int
-        assert!(result.is_err());
-    }
-
-    // T025 — plain ASCII string (null-terminated)
-    #[test]
-    fn test_parse_string_value() {
-        let elem = make_string(32);
-        let mut data = [0u8; 32];
-        data[..5].copy_from_slice(b"hello");
-        let result = parse_config_value(&elem, &data).unwrap();
-        match result {
-            ConfigValue::String { value, size_bytes: 32 } => assert_eq!(value, "hello"),
-            other => panic!("Expected String, got {:?}", other),
-        }
-    }
-
-    // T025 — string with no null terminator uses full buffer
-    #[test]
-    fn test_parse_string_no_null() {
-        let elem = make_string(4);
-        let result = parse_config_value(&elem, b"abcd").unwrap();
-        match result {
-            ConfigValue::String { value, .. } => assert_eq!(value, "abcd"),
-            other => panic!("Expected String, got {:?}", other),
-        }
-    }
-
-    // T028 — 0xFF bytes (uninitialized flash) are filtered out
-    #[test]
-    fn test_parse_string_filters_0xff() {
-        let elem = make_string(8);
-        // Device returns all 0xFF (factory-erased flash)
-        let result = parse_config_value(&elem, &[0xFFu8; 8]).unwrap();
-        match result {
-            ConfigValue::String { value, .. } => assert_eq!(value, ""),
-            other => panic!("Expected String, got {:?}", other),
-        }
-    }
-
-    // T028 — mixed valid UTF-8 and 0xFF bytes
-    #[test]
-    fn test_parse_string_mixed_ff_bytes() {
-        let elem = make_string(8);
-        let data = [b'h', b'i', 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00];
-        let result = parse_config_value(&elem, &data).unwrap();
-        match result {
-            ConfigValue::String { value, .. } => assert_eq!(value, "hi"),
-            other => panic!("Expected String, got {:?}", other),
-        }
-    }
-
-    // T026 — EventId: 8 bytes round-trip
-    #[test]
-    fn test_parse_eventid_value() {
-        let elem = make_eventid();
-        let bytes: [u8; 8] = [0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08];
-        let result = parse_config_value(&elem, &bytes).unwrap();
-        match result {
-            ConfigValue::EventId { value } => assert_eq!(value, bytes),
-            other => panic!("Expected EventId, got {:?}", other),
-        }
-    }
-
-    // T026 — EventId wrong length returns Err
-    #[test]
-    fn test_parse_eventid_wrong_length() {
-        let elem = make_eventid();
-        let result = parse_config_value(&elem, &[0x01u8; 4]);
-        assert!(result.is_err());
-    }
-
-    // T027 — Float: known IEEE 754 big-endian value
-    #[test]
-    fn test_parse_float_value() {
-        let elem = make_float();
-        let data = 1.5f32.to_be_bytes();
-        let result = parse_config_value(&elem, &data).unwrap();
-        match result {
-            ConfigValue::Float { value } => assert!((value - 1.5f32).abs() < f32::EPSILON),
-            other => panic!("Expected Float, got {:?}", other),
-        }
-    }
-
-    // T027 — Float wrong length returns Err
-    #[test]
-    fn test_parse_float_wrong_length() {
-        let elem = make_float();
-        let result = parse_config_value(&elem, &[0x00u8; 2]);
-        assert!(result.is_err());
-    }
-
-    // Float f32 wrong length (3 bytes for size=4) → Err
-    #[test]
-    fn test_parse_float_f32_wrong_length() {
-        let result = parse_config_value(&make_float(), &[0x00u8; 3]);
-        assert!(result.is_err(), "3 bytes for f32 should fail");
-    }
-}
-
-// ============================================================================
 // Tests for extract_all_elements_with_addresses and build_read_plan
 // ============================================================================
 #[cfg(test)]
@@ -4028,20 +3657,6 @@ mod read_plan_tests {
         assert_eq!(elems.len(), 2, "Two instances → two elements");
         assert_eq!(elems[0].absolute_address(), 0);  // instance 1
         assert_eq!(elems[1].absolute_address(), 4);  // instance 2 (stride = 4)
-        // The group instance step (path[1]) carries the '#' instance marker
-        assert!(elems[0].path[1].contains('#'), "Group path step should contain instance marker #");
-        assert!(elems[1].path[1].contains('#'));
-    }
-
-    #[test]
-    fn test_extract_path_structure() {
-        let cdi = make_flat_cdi();
-        let elems = extract_all_elements_with_addresses(&cdi);
-        // All elements are in seg:0, so paths should start with "seg:0"
-        for e in &elems {
-            assert_eq!(e.path[0], "seg:0");
-            assert!(e.path[1].starts_with("elem:"), "Second step should be elem:N");
-        }
     }
 
     // ---- build_read_plan tests ----

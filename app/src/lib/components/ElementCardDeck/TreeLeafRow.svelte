@@ -354,7 +354,7 @@
 
     if (!isValid) {
       localInvalidValue = raw;
-      localValidationMessage = `Text too long (max ${maxLen} characters)`;
+      localValidationMessage = `Text too long (max ${maxLen} bytes; accented letters and symbols use more than one)`;
       return;
     }
 

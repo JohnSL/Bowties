@@ -63,9 +63,6 @@ export interface NodeReadState {
     status: 'waiting' | 'reading' | 'complete' | 'failed' | 'no-cdi';
 }
 
-// T019: ConfigValueMap type
-export type ConfigValueMap = Map<string, ConfigValueWithMetadata>;
-
 /**
  * Helper to generate cache key for config values
  * Format: "nodeId:elementPath"

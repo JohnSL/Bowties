@@ -453,6 +453,23 @@ describe('TreeLeafRow.svelte', () => {
       expect(mockApplyEdit).toHaveBeenCalledWith(editKeyForLeaf(NODE_ID, 253, 200), { type: 'string', value: 'new value' });
     });
 
+    it('rejects text over the byte limit even when within the character limit, and says why', async () => {
+      const leaf = makeLeaf({
+        elementType: 'string',
+        value: { type: 'string', value: '' },
+        size: 8,
+      });
+      render(TreeLeafRow, { props: { leaf, nodeId: NODE_ID } });
+
+      // 4 characters, 8 UTF-8 bytes, limit 7
+      await fireEvent.input(screen.getByRole('textbox'), { target: { value: 'éééé' } });
+
+      expect(
+        screen.getByText('Text too long (max 7 bytes; accented letters and symbols use more than one)'),
+      ).toBeInTheDocument();
+      expect(mockApplyEdit).not.toHaveBeenCalled();
+    });
+
     it('renders single-line input for an unrelated short string leaf', () => {
       const leaf = makeLeaf({
         elementType: 'string',

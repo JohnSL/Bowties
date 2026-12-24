@@ -522,3 +522,18 @@ without unwinding this decision.
 - Keeping the map, with one whole-field entry per element by convention: an unstated convention is what failed.
 
 **Consequence.** Layouts saved by 0.4.2 or earlier keep the shortened text until the node is re-read and the layout saved. Bowties does not detect this; the user guide recommends re-reading every Tower LCC+Q after updating.
+
+## 2026-12-24 extension: One codec turns config bytes into values
+
+**Problem.** After the memory-image hand-off, three decoders still turned the same bytes into values. The config tree and the Sync Panel each read text as Latin-1, while the encoder wrote UTF-8, so "Zürich" showed as "ZÃ¼rich" and an edit wrote the garbled text to the board. The copies also differed for 2-byte floats, which the Sync Panel could not read.
+
+**Decision.** `bowties_core::field_codec` is the only conversion between raw field bytes and `ConfigValue`, for every leaf type and in both directions. Text is NUL-terminated UTF-8. Malformed input decodes to U+FFFD, as OpenLCB_Java `ConfigRepresentation.StringEntry` does (ADR-0019). Two differences from JMRI are deliberate: 0xFF bytes are dropped, because erased flash should read as empty, and text that is too long is cut between characters rather than mid-character.
+
+**Rejected.**
+
+- Correcting the two Latin-1 decoders in place: leaves copies of the rule that must be kept equal by hand.
+- Sharing only the text rule: number decoding stays duplicated, and it had already drifted.
+- Reading invalid UTF-8 as Latin-1: differs from JMRI, and garbles a whole field when only its last character was cut.
+- Repairing garbled saved layouts on open: a guess that could hide text that really is garbled on the board.
+
+**Consequence.** Layouts saved by 0.4.2 or earlier keep garbled text until the board is re-read and the layout saved. Editing garbled text before that still writes it. The user guide covers both.

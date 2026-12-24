@@ -8,6 +8,7 @@ pub mod behavior_templates;
 pub mod bowtie;
 pub mod channel_events;
 pub mod facility_check;
+pub mod field_codec;
 pub mod node_key;
 pub mod panel;
 pub mod layout;

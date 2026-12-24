@@ -17,6 +17,7 @@
 //! 4. Is cheaply serializable to the frontend in one call
 
 use serde::{Deserialize, Serialize};
+use crate::field_codec;
 use crate::memory_image::MemoryImage;
 use std::collections::{BTreeMap, HashMap};
 
@@ -703,29 +704,6 @@ fn build_children(
 // Value and role merging
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// Decode an IEEE 754 half-precision (float16) bit pattern to f64.
-fn f16_bits_to_f64(bits: u16) -> f64 {
-    let sign = ((bits as u32) >> 15) << 31;
-    let exp = ((bits >> 10) & 0x1F) as u32;
-    let mantissa = (bits & 0x3FF) as u32;
-    let f32_bits: u32 = if exp == 0 {
-        if mantissa == 0 {
-            sign // ±zero
-        } else {
-            // Denormal: normalize
-            let mut m = mantissa;
-            let mut e = 0u32;
-            while (m & 0x400) == 0 { m <<= 1; e += 1; }
-            sign | ((127 - 14 + 1 - e) << 23) | ((m & 0x3FF) << 13)
-        }
-    } else if exp == 31 {
-        sign | 0x7F80_0000 | (mantissa << 13) // Inf/NaN
-    } else {
-        sign | ((exp + 112) << 23) | (mantissa << 13)
-    };
-    f32::from_bits(f32_bits) as f64
-}
-
 /// Format 8 bytes as canonical contiguous hex (e.g. "0502010203000001").
 ///
 /// This is the canonical storage/comparison form for event IDs,
@@ -803,7 +781,7 @@ fn merge_children_values(children: &mut [ConfigNode], values: &HashMap<u32, Vec<
             }
             ConfigNode::Leaf(leaf) => {
                 if let Some(raw) = values.get(&leaf.address) {
-                    leaf.value = parse_leaf_value(leaf.element_type, leaf.size, raw);
+                    leaf.value = field_codec::decode(leaf.element_type, leaf.size, raw);
                 }
             }
         }
@@ -818,73 +796,10 @@ fn merge_children_values_by_space(children: &mut [ConfigNode], memory: &MemoryIm
             }
             ConfigNode::Leaf(leaf) => {
                 if let Some(raw) = memory.read(leaf.space, leaf.address, leaf.size) {
-                    leaf.value = parse_leaf_value(leaf.element_type, leaf.size, &raw);
+                    leaf.value = field_codec::decode(leaf.element_type, leaf.size, &raw);
                 }
             }
         }
-    }
-}
-
-/// Parse raw bytes into a typed `ConfigValue` based on the element type.
-fn parse_leaf_value(leaf_type: LeafType, size: u32, raw: &[u8]) -> Option<ConfigValue> {
-    match leaf_type {
-        LeafType::Int => {
-            let val = match size {
-                1 => raw.first().map(|&b| b as i64),
-                2 if raw.len() >= 2 => Some(i16::from_be_bytes([raw[0], raw[1]]) as i64),
-                4 if raw.len() >= 4 => {
-                    Some(i32::from_be_bytes([raw[0], raw[1], raw[2], raw[3]]) as i64)
-                }
-                8 if raw.len() >= 8 => Some(i64::from_be_bytes([
-                    raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7],
-                ])),
-                _ => None,
-            };
-            val.map(|v| ConfigValue::Int { value: v })
-        }
-        LeafType::String => {
-            // CDI strings are NUL-terminated within `size` bytes.
-            // 0xFF bytes are uninitialized flash on LCC nodes — strip them out.
-            let s: String = raw
-                .iter()
-                .take(size as usize)
-                .take_while(|&&b| b != 0)
-                .filter(|&&b| b != 0xFF)
-                .map(|&b| b as char)
-                .collect();
-            Some(ConfigValue::String { value: s })
-        }
-        LeafType::EventId => {
-            if raw.len() >= 8 {
-                let mut bytes = [0u8; 8];
-                bytes.copy_from_slice(&raw[..8]);
-                let hex = bytes_to_canonical_hex(&bytes);
-                Some(ConfigValue::EventId { bytes, hex })
-            } else {
-                None
-            }
-        }
-        LeafType::Float => {
-            match size {
-                2 if raw.len() >= 2 => {
-                    let bits = u16::from_be_bytes([raw[0], raw[1]]);
-                    Some(ConfigValue::Float { value: f16_bits_to_f64(bits) })
-                }
-                4 if raw.len() >= 4 => {
-                    let val = f32::from_be_bytes([raw[0], raw[1], raw[2], raw[3]]);
-                    Some(ConfigValue::Float { value: val as f64 })
-                }
-                8 if raw.len() >= 8 => {
-                    let val = f64::from_be_bytes([
-                        raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7],
-                    ]);
-                    Some(ConfigValue::Float { value: val })
-                }
-                _ => None,
-            }
-        }
-        // Action and Blob don't carry user-editable values
-        LeafType::Action | LeafType::Blob => None,
     }
 }
 
@@ -1997,161 +1912,6 @@ mod tests {
         assert_eq!(id.software_version.as_deref(), Some("2.0"));
     }
 
-    // ── parse_leaf_value ────────────────────────────────────────────────────
-
-    #[test]
-    fn parse_leaf_value_int_1byte() {
-        let result = parse_leaf_value(LeafType::Int, 1, &[0xAB]);
-        match result {
-            Some(ConfigValue::Int { value }) => assert_eq!(value, 0xAB),
-            other => panic!("Expected Int, got {:?}", other),
-        }
-    }
-
-    #[test]
-    fn parse_leaf_value_int_2byte_signed() {
-        // 0xFF, 0xFE = -2 as big-endian i16
-        let result = parse_leaf_value(LeafType::Int, 2, &[0xFF, 0xFE]);
-        match result {
-            Some(ConfigValue::Int { value }) => assert_eq!(value, -2_i64),
-            other => panic!("Expected Int, got {:?}", other),
-        }
-    }
-
-    #[test]
-    fn parse_leaf_value_int_4byte() {
-        let result = parse_leaf_value(LeafType::Int, 4, &[0x00, 0x00, 0x03, 0xE8]);
-        match result {
-            Some(ConfigValue::Int { value }) => assert_eq!(value, 1000),
-            other => panic!("Expected Int, got {:?}", other),
-        }
-    }
-
-    #[test]
-    fn parse_leaf_value_int_8byte_signed() {
-        let bytes = [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF];
-        let result = parse_leaf_value(LeafType::Int, 8, &bytes);
-        match result {
-            Some(ConfigValue::Int { value }) => assert_eq!(value, -1_i64),
-            other => panic!("Expected Int, got {:?}", other),
-        }
-    }
-
-    #[test]
-    fn parse_leaf_value_int_short_data_returns_none() {
-        // size=2 but only 1 byte of data → None
-        let result = parse_leaf_value(LeafType::Int, 2, &[0xAA]);
-        assert!(result.is_none(), "Expected None for insufficient data");
-    }
-
-    #[test]
-    fn parse_leaf_value_string_nul_termination() {
-        let raw = b"Hello\0Extra\0".to_vec();
-        let result = parse_leaf_value(LeafType::String, 12, &raw);
-        match result {
-            Some(ConfigValue::String { value }) => assert_eq!(value, "Hello"),
-            other => panic!("Expected String, got {:?}", other),
-        }
-    }
-
-    #[test]
-    fn parse_leaf_value_string_ff_pruning() {
-        // 0xFF bytes (flash-uninitialized) must be filtered out before NUL-stop
-        let raw = vec![b'H', b'i', 0xFF, b'C', 0x00];
-        let result = parse_leaf_value(LeafType::String, 5, &raw);
-        match result {
-            Some(ConfigValue::String { value }) => assert_eq!(value, "HiC"),
-            other => panic!("Expected String, got {:?}", other),
-        }
-    }
-
-    #[test]
-    fn parse_leaf_value_event_id_8byte() {
-        let raw: Vec<u8> = vec![0x05, 0x02, 0x01, 0x02, 0x03, 0x00, 0x00, 0x01];
-        let result = parse_leaf_value(LeafType::EventId, 8, &raw);
-        match result {
-            Some(ConfigValue::EventId { bytes, hex }) => {
-                assert_eq!(bytes, [0x05, 0x02, 0x01, 0x02, 0x03, 0x00, 0x00, 0x01]);
-                assert_eq!(hex, "0502010203000001");
-            }
-            other => panic!("Expected EventId, got {:?}", other),
-        }
-    }
-
-    #[test]
-    fn parse_leaf_value_event_id_too_short_returns_none() {
-        let result = parse_leaf_value(LeafType::EventId, 8, &[0x01, 0x02, 0x03]);
-        assert!(result.is_none());
-    }
-
-    #[test]
-    fn parse_leaf_value_float() {
-        // 1.0f32 in big-endian bytes = [0x3F, 0x80, 0x00, 0x00]
-        let raw: Vec<u8> = vec![0x3F, 0x80, 0x00, 0x00];
-        let result = parse_leaf_value(LeafType::Float, 4, &raw);
-        match result {
-            Some(ConfigValue::Float { value }) => {
-                assert!((value - 1.0_f64).abs() < 1e-6, "Expected 1.0, got {}", value);
-            }
-            other => panic!("Expected Float, got {:?}", other),
-        }
-    }
-
-    #[test]
-    fn parse_leaf_value_action_returns_none() {
-        let result = parse_leaf_value(LeafType::Action, 1, &[0x01]);
-        assert!(result.is_none(), "Action should always return None");
-    }
-
-    #[test]
-    fn parse_leaf_value_blob_returns_none() {
-        let result = parse_leaf_value(LeafType::Blob, 4, &[0x01, 0x02, 0x03, 0x04]);
-        assert!(result.is_none(), "Blob should always return None");
-    }
-
-    #[test]
-    fn parse_leaf_value_float_f16() {
-        // 0x3C00 = 1.0 in IEEE 754 half-precision (big-endian)
-        let raw: Vec<u8> = vec![0x3C, 0x00];
-        let result = parse_leaf_value(LeafType::Float, 2, &raw);
-        match result {
-            Some(ConfigValue::Float { value }) => {
-                assert!((value - 1.0_f64).abs() < 1e-3, "Expected ≈1.0, got {}", value);
-            }
-            other => panic!("Expected Float, got {:?}", other),
-        }
-    }
-
-    #[test]
-    fn parse_leaf_value_float_f16_zero() {
-        let raw: Vec<u8> = vec![0x00, 0x00];
-        let result = parse_leaf_value(LeafType::Float, 2, &raw);
-        match result {
-            Some(ConfigValue::Float { value }) => assert_eq!(value, 0.0_f64),
-            other => panic!("Expected Float, got {:?}", other),
-        }
-    }
-
-    #[test]
-    fn parse_leaf_value_float_f64() {
-        // 1.5f64 in big-endian
-        let raw = 1.5f64.to_be_bytes().to_vec();
-        let result = parse_leaf_value(LeafType::Float, 8, &raw);
-        match result {
-            Some(ConfigValue::Float { value }) => {
-                assert!((value - 1.5_f64).abs() < f64::EPSILON, "Expected 1.5, got {}", value);
-            }
-            other => panic!("Expected Float, got {:?}", other),
-        }
-    }
-
-    #[test]
-    fn parse_leaf_value_float_insufficient_data_returns_none() {
-        // size=4 but only 2 bytes → None
-        let result = parse_leaf_value(LeafType::Float, 4, &[0x3F, 0x80]);
-        assert!(result.is_none(), "Insufficient data should return None");
-    }
-
     // ── classify_leaf_roles_from_protocol ───────────────────────────────────
 
     #[test]
@@ -2440,8 +2200,8 @@ mod tests {
     fn lt50_status_trace_bytes_decode_to_non_zero_ints() {
         // From LT-50 trace reply at space=1, address=0x00000000:
         // 20.50.00.00.00.00.01.00.00.3B.EF.00.00.00.12...
-        let track_voltage = parse_leaf_value(LeafType::Int, 4, &[0x00, 0x00, 0x3B, 0xEF]);
-        let track_current = parse_leaf_value(LeafType::Int, 4, &[0x00, 0x00, 0x00, 0x12]);
+        let track_voltage = field_codec::decode(LeafType::Int, 4, &[0x00, 0x00, 0x3B, 0xEF]);
+        let track_current = field_codec::decode(LeafType::Int, 4, &[0x00, 0x00, 0x00, 0x12]);
 
         match track_voltage {
             Some(ConfigValue::Int { value }) => assert_eq!(value, 15_343),

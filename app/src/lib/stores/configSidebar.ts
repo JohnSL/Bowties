@@ -14,7 +14,7 @@ import { writable } from 'svelte/store';
 // ---------------------------------------------------------------------------
 
 export interface CardField {
-  /** Full CDI path from root; used as cache key for readConfigValue */
+  /** Full CDI path from root; used to build the config value cache key */
   elementPath: string[];
   /** CDI element name; display label */
   name: string;

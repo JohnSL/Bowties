@@ -401,7 +401,6 @@ pub fn run() {
             commands::get_column_items,
             commands::get_element_details,
             commands::expand_replicated_group,
-            commands::read_config_value,  // T034: Register read_config_value command
             commands::read_all_config_values,  // T055: Register read_all_config_values command
             commands::cancel_config_reading,
             commands::reread_node_config,  // Spec 022: re-read a saved node
