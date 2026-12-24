@@ -2,9 +2,9 @@
 
 Branch: 023-write-layout-to-boards
 Generated: 2026-12-24
-Status: 2/4 slices complete
+Status: 2/5 slices complete
 
-Slice IDs match the Architecture Assessment in [plan.md](plan.md), except S4, which was split from the plan's S2 (finding F1) when the roadmap was reviewed. The roadmap lists the slices in build order: S1, S4, S2, S3. References to "slice 1", "slice 2" and "slice 3" in the other feature documents mean S1, S2 and S3; the TCS status field work they place in slice 2 is S4.
+Slice IDs match the Architecture Assessment in [plan.md](plan.md), with two additions. S4 was split from the plan's S2 (finding F1) when the roadmap was reviewed. S5 (finding F10) was added after S4 was tried in the running app. The roadmap lists the slices in build order: S1, S4, S5, S2, S3. References to "slice 1", "slice 2" and "slice 3" in the other feature documents mean S1, S2 and S3; the TCS status field work they place in slice 2 is S4.
 
 ## Architecture
 
@@ -73,7 +73,8 @@ flowchart LR
 | `commands/sync_panel.rs` | Update Complete is part of `apply_write_effects` | Update Complete is a shared step; `LivePort` returns typed failures |
 | `menu.rs`, `lib.rs` | Fixed Tools menu | Optional Tools item, set at launch |
 | `profile/loader.rs` | Add board picker lists every bundled profile | Picker lists only profiles with a bundled CDI |
-| Bundled TCS profiles | Do not exist | Mark live status fields read-only |
+| Bundled TCS profiles | Do not exist | Mark live status fields read-only, and as not part of the layout |
+| `bowties-core` layout capture and re-read comparison | Cover every field with a value | Leave out live status fields |
 | `boardWriteOrchestrator` | Does not exist | Start check, runs, cancel |
 | `boardWriteStore` | Does not exist | Phase and results; reset with the layout |
 | `syncSessionOrchestrator` | Builds a session when boards are rediscovered | Builds none while the dialog is open |
@@ -85,6 +86,7 @@ flowchart LR
 |---|---|---|
 | S1: See which boards can be compared | A hidden command lists each layout board as ready, skipped or not read | Yes |
 | S4: Protect the TCS live status fields | Status fields on three TCS boards are read-only in the editor | Yes |
+| S5: Keep live status values out of the layout | Re-reading a board no longer leaves unsaved changes for its Status fields | Yes |
 | S2: See what differs | Each ready board shows its differences from the layout | Yes |
 | S3: Overwrite the boards | One button makes the boards match the layout | Yes |
 
@@ -96,7 +98,8 @@ flowchart LR
 |---|---|---|---|---|
 | S1 | See which boards can be compared | HITL | None | done |
 | S4 | Protect the TCS live status fields | AFK | None | done |
-| S2 | See what differs | AFK | S1 + S4 | sketched |
+| S5 | Keep live status values out of the layout | HITL | S4 | sketched |
+| S2 | See what differs | AFK | S1 + S4 + S5 | sketched |
 | S3 | Overwrite the boards | HITL | S2 | sketched |
 
 ### S1: See which boards can be compared [HITL]
@@ -170,11 +173,38 @@ This slice affects every user, not only those in advanced mode.
 
 **Bench check**: on 2026-12-24 the user's LT-50 showed its Status fields as read-only, with their values, in the running app. Still to check: a layout opened offline, and the Add board picker.
 
+### S5: Keep live status values out of the layout [HITL]
+
+**Intent**: Values a board only reports, such as Track Voltage, are shown live but are no longer saved in the layout, so re-reading a board does not leave unsaved changes for them.
+**Boundary**: Bundled profiles → `bowties-core` (profile, capture, re-read comparison) → Backend re-read, save and layout open → Store → Component
+**Blocked by**: S4
+**Status**: sketched
+**Plan findings**: F10
+
+This slice affects every user, not only those in advanced mode. It covers every field in the Status segment of the LT-50, CS-105 and B-106, including Mfg. Date, S/N and Software Version.
+
+**Acceptance criteria**:
+- [ ] Re-reading a board on which only Status values changed leaves nothing to save and shows no change markers.
+- [ ] After that re-read, the Status segment shows the values just read.
+- [ ] If a setting changed as well, only the setting is listed as a change.
+- [ ] Saving writes no Status values to the layout files.
+- [ ] In a layout opened offline, each Status field says that its value is live and is not saved in the layout.
+- [ ] A board with no saved Status values does not count as partly captured.
+- [ ] A layout that already holds Status values opens without unsaved changes and does not show the old values. They are removed the next time that board is saved.
+- [ ] A change in one segment shows a badge on that segment only, even when another segment starts at the same address.
+- [ ] Other read-only fields are saved and compared as before. Signal setup still works offline, because the Signal-LCC mast Link Address stays in the layout.
+
+**Decision** *(product owner, 2026-12-24)*: "Read-only" and "not part of the layout" are separate facts, and the profile states each one. Leaving out every read-only field was rejected because signal setup needs the saved Link Address. Saving the values without counting them as changes was rejected because old readings would look current.
+
+**Build first: the segment badge fix.** It gets its own regression test and commit, and does not wait for the design review. `getSegmentPendingState` in `configSidebarPresenter.ts` finds a segment by its start address (`origin`) alone, but segments in different memory spaces can share one. On the LT-50, Macros and Status both start at 0, so Status shows the badge state of Macros. The CS-105 (WiFi Settings, Macros, Status) and B-106 (Status, Utilities) are affected too. Match on memory space and start address.
+
+**Architecture note** *(HITL, changed seam)*: Adds a second kind of field mark to the profile, and one rule in `bowties-core` for which fields belong to the layout, used by capture, re-read, save and layout open. Review how the profile states the mark, and how fresh live values reach the editor without entering the saved or captured layers (ADR-0015).
+
 ### S2: See what differs [AFK]
 
 **Intent**: Each ready board is read, and its differences from the layout are listed.
 **Boundary**: Component → Orchestrator → Store → API → Command → Backend workflow → `bowties-core`
-**Blocked by**: S1 + S4
+**Blocked by**: S1 + S4 + S5
 **Status**: sketched
 **Plan findings**: F3
 
@@ -210,4 +240,4 @@ This slice affects every user, not only those in advanced mode.
 
 **Architecture note** *(HITL, changed seam)*: Adds a second entry point to the single configuration writer, and changes `MemoryPort`, which Save and Sync to Bus also use, to return typed failures. Review the typed failure and the `prepare_write` change before the overwrite is built on them.
 
-<!-- Session: 2026-12-24 — Completed S1, S4 (S4 bench check partly done). Next: S2 (AFK). -->
+<!-- Session: 2026-12-24 — Completed S1, S4 (S4 bench check partly done). Added S5. Next: S5 (HITL). -->

@@ -230,6 +230,13 @@ The assessment found one correctness problem (F1), one way in which the layout c
 - Concern: an action has no value, and the capture counts it as missing. This command would always skip such a board. No CDI in the test layouts has one.
 - Decision: defer. Listed in the spec as something to settle before the feature becomes public.
 
+**F10: Live status values are saved as if they were settings**
+- Category: seam
+- Affected: bundled profiles, `layout/capture.rs`, both `reread` modules, the configuration editor
+- Concern: re-reading compares every field with the layout. A changed Track Voltage therefore becomes an unsaved change, in a field that F1 makes read-only. Found on 2026-12-24 when S4 was tried on an LT-50.
+- Decision: include, as slice S5 in [slices.md](slices.md), before S2. The profile marks these fields as not part of the layout. They are shown live and are never saved or compared.
+- Rejected: leaving out every read-only field (signal setup needs the saved Signal-LCC Link Address); saving the values without counting them as changes (old readings would look current).
+
 ### ADR exceptions
 
 These hold only while the command is hidden and experimental. They are not precedents.
