@@ -191,12 +191,12 @@ This slice affects every user, not only those in advanced mode. It covers every 
 - [ ] In a layout opened offline, each Status field says that its value is live and is not saved in the layout.
 - [ ] A board with no saved Status values does not count as partly captured.
 - [ ] A layout that already holds Status values opens without unsaved changes and does not show the old values. They are removed the next time that board is saved.
-- [ ] A change in one segment shows a badge on that segment only, even when another segment starts at the same address.
+- [x] A change in one segment shows a badge on that segment only, even when another segment starts at the same address.
 - [ ] Other read-only fields are saved and compared as before. Signal setup still works offline, because the Signal-LCC mast Link Address stays in the layout.
 
 **Decision** *(product owner, 2026-12-24)*: "Read-only" and "not part of the layout" are separate facts, and the profile states each one. Leaving out every read-only field was rejected because signal setup needs the saved Link Address. Saving the values without counting them as changes was rejected because old readings would look current.
 
-**Build first: the segment badge fix.** It gets its own regression test and commit, and does not wait for the design review. `getSegmentPendingState` in `configSidebarPresenter.ts` finds a segment by its start address (`origin`) alone, but segments in different memory spaces can share one. On the LT-50, Macros and Status both start at 0, so Status shows the badge state of Macros. The CS-105 (WiFi Settings, Macros, Status) and B-106 (Status, Utilities) are affected too. Match on memory space and start address.
+**Build first: the segment badge fix (done 2026-12-24).** It gets its own regression test and commit, and does not wait for the design review. `getSegmentPendingState` in `configSidebarPresenter.ts` finds a segment by its start address (`origin`) alone, but segments in different memory spaces can share one. On the LT-50, Macros and Status both start at 0, so Status shows the badge state of Macros. The CS-105 (WiFi Settings, Macros, Status) and B-106 (Status, Utilities) are affected too. Match on memory space and start address.
 
 **Architecture note** *(HITL, changed seam)*: Adds a second kind of field mark to the profile, and one rule in `bowties-core` for which fields belong to the layout, used by capture, re-read, save and layout open. Review how the profile states the mark, and how fresh live values reach the editor without entering the saved or captured layers (ADR-0015).
 

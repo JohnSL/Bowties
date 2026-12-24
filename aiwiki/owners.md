@@ -85,7 +85,7 @@ tooltip now describes Panel wiring rather than a manual Add-channel step.
 | File | Purpose | Test |
 |------|---------|------|
 | `ConfigSidebar.svelte` | Left-side nav; nodes and CDI segments | `ConfigSidebar.test.ts` |
-| `configSidebarPresenter.ts` | Presenter logic for sidebar state: `buildSidebarNodeEntries` (derives `SidebarNodeEntry[]` including `isOffline` from `connection_status === 'NotResponding'`), `shouldShowConfigNotReadBadge`, `getNodePendingState`, `getSegmentPendingState` | `configSidebarPresenter.test.ts` |
+| `configSidebarPresenter.ts` | Presenter logic for sidebar state: `buildSidebarNodeEntries` (derives `SidebarNodeEntry[]` including `isOffline` from `connection_status === 'NotResponding'`), `shouldShowConfigNotReadBadge`, `getNodePendingState`, `getSegmentPendingState` (finds the segment by memory space and `origin` together: segments in different spaces can start at the same address) | `configSidebarPresenter.test.ts` |
 | `NodeEntry.svelte` | Node row (`role=treeitem`) with status badges. Emits intent only (Spec 022 FR-030): row click / Enter / Space → `select`; chevron button → `toggle`; ArrowLeft/ArrowRight → `collapse`/`expand`; double-click → `setExpanded` relative to the state before the gesture. **Spec 022 S6:** prop `mismatchCount` (from `ConfigSidebar` via `effectiveLayoutStore.mismatchesForNode`) → persistent ⚠ marker titled "Doesn't match the board (N)"; the brief result adds "N mismatch(es)" from the re-read result's `mismatchCount`. | `NodeEntry.test.ts` |
 | `SegmentEntry.svelte` | Clickable CDI segment entry | `SegmentEntry.test.ts` |
 | `ConnectorSlotSelector.svelte` | Daughterboard slot dropdown | — |
