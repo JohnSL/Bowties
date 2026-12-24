@@ -1,4 +1,5 @@
 import type { SyncSession, LayoutMatchStatus, SyncMode } from '$lib/api/sync';
+import { boardWriteStore } from '$lib/stores/boardWrite.svelte';
 import {
   resolveConnectTransition,
   resolveDisconnectTransition,
@@ -355,6 +356,9 @@ export class SyncSessionOrchestrator {
       this.discoverySettleTimer = null;
       if (this.syncTriggered) return;
       this.syncTriggered = true;
+      // Spec 023: no automatic session while the board write dialog is open.
+      // The trigger is still spent, so closing the dialog does not start one later.
+      if (boardWriteStore.isOpen) return;
       void triggerSync();
     }, this.settleDelayMs);
   }

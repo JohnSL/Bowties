@@ -433,6 +433,15 @@ describe('registry-based dispatch', () => {
     expect(capturedChangesStore.editCount).toBe(0);
   });
 
+  it('registers the board write store so a layout reset closes the board write dialog', async () => {
+    const { boardWriteStore } = await import('$lib/stores/boardWrite.svelte');
+    expect(layoutScopedParticipants).toContain(boardWriteStore);
+
+    boardWriteStore.start('r1');
+    await layoutLifecycleOrchestrator.resetForNewLayout({ connected: false });
+    expect(boardWriteStore.isOpen).toBe(false);
+  });
+
   it('resetForNewLayout dispatches to all registered participants', async () => {
     const spies = layoutScopedParticipants
       .flatMap((p) => (typeof p.resetForNewLayout === 'function' ? [vi.spyOn(p, 'resetForNewLayout')] : []));

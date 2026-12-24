@@ -11,6 +11,7 @@ pub mod layout_access;
 pub mod config_read;
 pub mod config_read_guard;
 pub mod reread;
+mod board_write;
 mod events;
 mod traffic;
 pub mod layout;
@@ -286,6 +287,7 @@ async fn update_menu_state(
     can_sync_to_bus: bool,
     can_add_placeholder_board: bool,
     can_delete_placeholder_board: bool,
+    can_write_layout_to_boards: bool,
     handles: tauri::State<'_, MenuHandles>,
 ) -> Result<(), String> {
     handles.disconnect     .set_enabled(connected)                      .map_err(|e| e.to_string())?;
@@ -303,6 +305,9 @@ async fn update_menu_state(
         .set_enabled(can_add_placeholder_board)                          .map_err(|e| e.to_string())?;
     handles.delete_placeholder_board
         .set_enabled(can_delete_placeholder_board)                       .map_err(|e| e.to_string())?;
+    if let Some(item) = &handles.write_layout_to_boards {
+        item.set_enabled(can_write_layout_to_boards)                     .map_err(|e| e.to_string())?;
+    }
     Ok(())
 }
 
@@ -338,7 +343,8 @@ pub fn run() {
             app.manage(state);
 
             // Build and set the native menu
-            let (app_menu, menu_handles) = menu::build_app_menu(app.handle())?;
+            let advanced = menu::is_advanced_mode(std::env::var_os("BOWTIES_ADVANCED").as_deref());
+            let (app_menu, menu_handles) = menu::build_app_menu(app.handle(), advanced)?;
             app.set_menu(app_menu)?;
             app.manage(menu_handles);
 
@@ -359,6 +365,7 @@ pub fn run() {
                     "menu-delete-placeholder-board" => { let _ = app_h.emit("menu-delete-placeholder-board", ()); }
                     "menu-exit"           => { let _ = app_h.emit("menu-exit", ()); }
                     "menu-diagnostics"    => { let _ = app_h.emit("menu-diagnostics", ()); }
+                    "menu-write-layout-to-boards" => { let _ = app_h.emit("menu-write-layout-to-boards", ()); }
                     "menu-about"          => { let _ = app_h.emit("menu-about", ()); }
                     _ => {}
                 }
@@ -403,6 +410,7 @@ pub fn run() {
             commands::expand_replicated_group,
             commands::read_all_config_values,  // T055: Register read_all_config_values command
             commands::cancel_config_reading,
+            commands::compare_layout_to_boards,  // Spec 023
             commands::reread_node_config,  // Spec 022: re-read a saved node
             commands::get_layout_mismatches,  // Spec 022: managed-field mismatches
             commands::get_managed_fields,  // Spec 022: node overview managed fields

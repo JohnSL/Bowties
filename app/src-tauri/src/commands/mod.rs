@@ -5,6 +5,7 @@
 pub mod discovery;
 pub mod cdi;
 pub mod bowties;
+pub mod board_write;
 pub mod behavior_templates;
 pub mod channel_events;
 pub mod channels;
@@ -25,6 +26,7 @@ pub(crate) mod test_support;
 pub use discovery::*;
 pub use cdi::*;
 pub use bowties::*;
+pub use board_write::*;
 pub use behavior_templates::*;
 pub use channels::*;
 pub use connector_profiles::*;

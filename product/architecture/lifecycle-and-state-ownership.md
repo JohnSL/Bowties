@@ -200,6 +200,8 @@ Rule: The route serializes these user-driven actions (disabled/busy-gated UI). T
 
 The sync panel must not re-open automatically after the user dismisses it. `isDismissed` on `syncPanel.svelte.ts` gates the auto-trigger in `syncSessionOrchestrator.ts`. This flag is only reset when `resetSyncSessionAutoTrigger()` is called during a `connect_fresh_live` or `startup_fresh_live` transition (i.e., when there is no existing layout to sync).
 
+No automatic session starts while the experimental Write Layout to Boards dialog is open (`boardWriteStore.isOpen`), because building one can change the layout. A trigger held back this way is spent until `resetAutoTrigger()`; Sync to Bus stays available.
+
 ### Post-Apply Snapshot Refresh
 
 After `syncApplyOrchestrator.ts` completes, it must refresh offline changes from the backend and rebuild the affected trees — not use the stale in-memory state. The backend prunes already-applied rows from `offline-changes.yaml` before returning the apply result.

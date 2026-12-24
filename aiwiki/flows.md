@@ -55,6 +55,14 @@ Which modules participate in each major workflow. For full ownership rules, see 
 - **Backend:** `commands/reread.rs` → `reread/mod.rs` (eligibility, offline/CDI checks, `config_read_guard`, `read_config_stage` emitting `node-reread-progress`, `apply_reread_read`)
 - **Core:** `reread::reconcile_reread` (saved snapshot leaves vs fresh tree by path; S6: groups each change Unmanaged / ManagedCompatible / Mismatch from `managed_fields::check_expectations` against the fresh tree, and sets `hidden`), `layout::update_node_captured_at` (no changes: journaled `capturedAt` write), `LayoutState::install_reread` / `effective_pending_changes` / `pending_changes_to_save` / `commit_dispositions` / `discard_unsaved_captures` (changes: staged in captured, committed on Save, dropped on Discard)
 
+## Write Layout to Boards (Spec 023, only with `BOWTIES_ADVANCED=1`)
+- **Menu:** `menu.rs` optional Tools item → `menu-write-layout-to-boards` → `menuListeners.ts` → `+page.svelte`
+- **Component:** `BoardWrite/BoardWriteDialog.svelte`
+- **Orchestrator:** `boardWriteOrchestrator.ts` (unsaved-changes check, run id, cancel); `syncSessionOrchestrator.svelte.ts` starts no automatic session while the dialog is open
+- **Store:** `boardWrite.svelte.ts` (layout-scoped participant)
+- **API:** `api/boardWrite.ts` (`compareLayoutToBoards`), `api/cdi.ts` (`cancelConfigReading`)
+- **Backend:** `commands/board_write.rs` → `board_write/mod.rs` (S1: identity only, no configuration read, no layout change)
+
 ## Profile Tree Annotation
 - **Bootstrap/refinement source:** `profile-extractions/<node>/event-roles.json` classifies exact EventId `childFields`; `.claude/skills/_lib/profile_tools.py assemble` validates capture-derived event roles and relevance rules into a `*.bootstrap.profile.yaml` candidate.
 - **Graduation and bundling:** after a candidate is graduated, `app/src-tauri/profiles/*.profile.yaml` is the durable authored product and runtime source of truth. Shipping profiles are maintained directly rather than regenerated wholesale from extraction artifacts. Runtime contract tests own bundled behavior against CDI fixtures; assembler unit tests independently own bootstrap generation behavior.

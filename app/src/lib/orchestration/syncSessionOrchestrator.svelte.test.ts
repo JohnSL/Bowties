@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { boardWriteStore } from '$lib/stores/boardWrite.svelte';
 import {
   bootstrapStartupLifecycle,
   connectLiveSession,
@@ -341,6 +342,61 @@ describe('SyncSessionOrchestrator', () => {
 
     await vi.advanceTimersByTimeAsync(100);
     expect(triggerSync).not.toHaveBeenCalled();
+  });
+  describe('while the board write dialog is open', () => {
+    beforeEach(() => {
+      boardWriteStore.resetForNewLayout();
+    });
+
+    const args = { hasLayoutFile: true, pendingCount: 1 };
+
+    it('spends the settled discovery trigger without starting an automatic sync, even after the dialog closes', async () => {
+      const orchestrator = new SyncSessionOrchestrator(createConnectionDeps(), 50);
+      const triggerSync = vi.fn();
+
+      orchestrator.scheduleAutoSync({ ...args, triggerSync });
+      boardWriteStore.block('open');
+      await vi.advanceTimersByTimeAsync(50);
+      expect(triggerSync).not.toHaveBeenCalled();
+
+      boardWriteStore.close();
+      orchestrator.scheduleAutoSync({ ...args, triggerSync });
+      await vi.advanceTimersByTimeAsync(50);
+      expect(triggerSync).not.toHaveBeenCalled();
+
+      orchestrator.resetAutoTrigger();
+      orchestrator.scheduleAutoSync({ ...args, triggerSync });
+      await vi.advanceTimersByTimeAsync(50);
+      expect(triggerSync).toHaveBeenCalledTimes(1);
+    });
+
+    it('still opens the sync panel on a manual request after the dialog closes', async () => {
+      const orchestrator = new SyncSessionOrchestrator(createConnectionDeps(), 50);
+      const syncPanelStore = createSyncPanelStore();
+      syncPanelStore.loadSession.mockImplementation(async () => {
+        syncPanelStore.session = { conflictRows: [], cleanRows: [{}], alreadyAppliedCount: 0, nodeMissingRows: [] };
+      });
+      const showSyncPanel = vi.fn();
+
+      boardWriteStore.block('open');
+      orchestrator.scheduleAutoSync({ ...args, triggerSync: vi.fn() });
+      await vi.advanceTimersByTimeAsync(50);
+      boardWriteStore.close();
+
+      await orchestrator.forceSyncPanel({ ...args, discoveredNodeIds: [], syncPanelStore, showSyncPanel });
+      expect(showSyncPanel).toHaveBeenCalledTimes(1);
+    });
+
+    it('starts the automatic sync as before when the dialog was closed again before discovery settled', async () => {
+      const orchestrator = new SyncSessionOrchestrator(createConnectionDeps(), 50);
+      const triggerSync = vi.fn();
+
+      orchestrator.scheduleAutoSync({ ...args, triggerSync });
+      boardWriteStore.block('open');
+      boardWriteStore.close();
+      await vi.advanceTimersByTimeAsync(50);
+      expect(triggerSync).toHaveBeenCalledTimes(1);
+    });
   });
 });
 

@@ -42,14 +42,17 @@ pub struct MenuHandles {
     /// when the currently selected node is an in-memory placeholder board.
     pub delete_placeholder_board: MenuItem<Wry>,
     pub diagnostics:      MenuItem<Wry>,
+    /// Spec 023 — "Write Layout to Boards…". Exists only in advanced mode.
+    pub write_layout_to_boards: Option<MenuItem<Wry>>,
 }
 
 /// Build the native application menu.
 ///
 /// Returns the assembled `Menu` (to be set on the app with `app.set_menu()`)
 /// and a `MenuHandles` value (to be registered with `app.manage()`) for
-/// subsequent enable/disable calls.
-pub fn build_app_menu(app: &AppHandle<Wry>) -> tauri::Result<(tauri::menu::Menu<Wry>, MenuHandles)> {
+/// subsequent enable/disable calls. `advanced` adds the hidden, experimental
+/// commands.
+pub fn build_app_menu(app: &AppHandle<Wry>, advanced: bool) -> tauri::Result<(tauri::menu::Menu<Wry>, MenuHandles)> {
 
     // ── File ──────────────────────────────────────────────────────────────
     let disconnect_item = MenuItem::with_id(app, "menu-disconnect", "Disconnect", false, None::<&str>)?;
@@ -136,12 +139,18 @@ pub fn build_app_menu(app: &AppHandle<Wry>) -> tauri::Result<(tauri::menu::Menu<
     let redownload_cdi_item = MenuItem::with_id(app, "menu-redownload-cdi", "Re-download CDI for Selected Node", false, None::<&str>)?;
     let diagnostics_item    = MenuItem::with_id(app, "menu-diagnostics",    "Copy Diagnostic Report",            false, None::<&str>)?;
 
-    let tools_submenu = SubmenuBuilder::new(app, "Tools")
+    let write_layout_to_boards_item = advanced
+        .then(|| MenuItem::with_id(app, "menu-write-layout-to-boards", "Write Layout to Boards…", false, None::<&str>))
+        .transpose()?;
+
+    let mut tools_menu = SubmenuBuilder::new(app, "Tools")
         .item(&view_cdi_item)
         .item(&redownload_cdi_item)
-        .separator()
-        .item(&diagnostics_item)
-        .build()?;
+        .separator();
+    if let Some(item) = &write_layout_to_boards_item {
+        tools_menu = tools_menu.item(item).separator();
+    }
+    let tools_submenu = tools_menu.item(&diagnostics_item).build()?;
 
     // ── Help ──────────────────────────────────────────────────────────────
     // "About Bowties" lives in the Help menu on Windows/Linux and in the
@@ -210,7 +219,29 @@ pub fn build_app_menu(app: &AppHandle<Wry>) -> tauri::Result<(tauri::menu::Menu<
         add_placeholder_board: add_placeholder_item,
         delete_placeholder_board: delete_placeholder_item,
         diagnostics:     diagnostics_item,
+        write_layout_to_boards: write_layout_to_boards_item,
     };
 
     Ok((menu, handles))
+}
+
+/// Whether `BOWTIES_ADVANCED` turns on the hidden, experimental commands.
+/// Only the exact value `1` does.
+pub fn is_advanced_mode(value: Option<&std::ffi::OsStr>) -> bool {
+    value.is_some_and(|v| v == "1")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_advanced_mode;
+    use std::ffi::OsStr;
+
+    #[test]
+    fn only_the_exact_value_1_turns_on_advanced_mode() {
+        assert!(is_advanced_mode(Some(OsStr::new("1"))));
+        for value in ["", "0", "true", " 1", "1 ", "11"] {
+            assert!(!is_advanced_mode(Some(OsStr::new(value))), "{value:?}");
+        }
+        assert!(!is_advanced_mode(None));
+    }
 }

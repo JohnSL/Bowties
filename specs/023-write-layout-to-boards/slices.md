@@ -1,0 +1,196 @@
+# Slices: Write Layout to Boards
+
+Branch: 023-write-layout-to-boards
+Generated: 2026-12-24
+Status: 1/4 slices complete
+
+Slice IDs match the Architecture Assessment in [plan.md](plan.md), except S4, which was split from the plan's S2 (finding F1) when the roadmap was reviewed. The roadmap lists the slices in build order: S1, S4, S2, S3. References to "slice 1", "slice 2" and "slice 3" in the other feature documents mean S1, S2 and S3; the TCS status field work they place in slice 2 is S4.
+
+## Architecture
+
+### Before
+
+```mermaid
+flowchart LR
+    FirstRead[First read] --> SeqA[own read sequence]
+    Reread[Re-read] --> SeqB[own read sequence]
+    SeqA --> Stage[read_config_stage]
+    SeqB --> Stage
+    Stage --> Captured[LayoutState<br/>captured layer]
+    Save[Save] --> Writer[sync::writer<br/>Pending Changes only]
+    Sync[Sync to Bus] --> Writer
+    Writer --> Port[MemoryPort<br/>failures as text]
+    Port --> Bus[(Boards)]
+    Unused[write_config_value<br/>no caller] --> Bus
+    Restart[Board rediscovered] --> SyncOrch[syncSessionOrchestrator<br/>builds a session automatically]
+```
+
+### After
+
+```mermaid
+flowchart LR
+    Menu[Tools item<br/>only with BOWTIES_ADVANCED=1] --> Orch[boardWriteOrchestrator]
+    Orch --> Store[boardWriteStore<br/>phase and results]
+    Store --> Dialog[BoardWriteDialog]
+    Dialog -->|intent| Orch
+    Orch --> IPC[commands/board_write]
+    IPC --> Flow[board_write workflow]
+    Layout[LayoutState] -->|read lock only| Flow
+    Flow --> Read[one 'read this board' entry]
+    FirstRead[First read] --> Read
+    Reread[Re-read] --> Read
+    Read -->|read buffer| Compare[board_compare<br/>pure]
+    Compare --> Last[LastComparison<br/>in AppState]
+    Last --> Fields[write_board_fields]
+    subgraph Writer[sync::writer]
+        Fields --> Step[shared conversion and write step]
+        Pending[Pending Change entry points] --> Step
+    end
+    Save[Save] --> Pending
+    Sync[Sync to Bus] --> Pending
+    Step --> Port[MemoryPort<br/>typed failures] --> Bus[(Boards)]
+    Store -->|isOpen| SyncOrch[syncSessionOrchestrator<br/>no automatic session while open]
+```
+
+### Patterns
+
+- **Read-only access to the layout**: both halves of the command take only a read lock on `LayoutState`, so they cannot change the layout, its Pending Changes or its files.
+- **Pure comparison**: `board_compare` holds every rule about which fields and values can be compared. It is tested without a bus.
+- **One writer, two entry points**: `write_board_fields` shares the conversion and write step with the Pending Change entry points in `sync::writer`.
+- **The backend keeps the comparison**: only differences that were shown can be written. The frontend never sends configuration values.
+- **The owner holds back its own workflow**: `syncSessionOrchestrator` checks `boardWriteStore.isOpen` itself, before any session work. The route does not decide.
+
+### Module Changes
+
+| Module | Today | After |
+|---|---|---|
+| `bowties-core` `board_compare` | Does not exist | Finds writable fields, layout values and differences |
+| `bowties-core` `field_codec` | Converts between bytes and values | Also decides whether a board already holds a value |
+| `bowties-core` `sync::writer` | Writes Pending Changes; recognises a refusal by its text | Also writes field differences; uses typed failures |
+| Backend `board_write` | Does not exist | Identity check, read, compare, write, Update Complete |
+| `commands/board_write.rs` | Does not exist | IPC boundary |
+| `commands/cdi.rs`, `reread/mod.rs` | Each runs its own board-read sequence | Share one "read this board" entry; `write_config_value` is deleted |
+| `commands/sync_panel.rs` | Update Complete is part of `apply_write_effects` | Update Complete is a shared step; `LivePort` returns typed failures |
+| `menu.rs`, `lib.rs` | Fixed Tools menu | Optional Tools item, set at launch |
+| `profile/loader.rs` | Add board picker lists every bundled profile | Picker lists only profiles with a bundled CDI |
+| Bundled TCS profiles | Do not exist | Mark live status fields read-only |
+| `boardWriteOrchestrator` | Does not exist | Start check, runs, cancel |
+| `boardWriteStore` | Does not exist | Phase and results; reset with the layout |
+| `syncSessionOrchestrator` | Builds a session when boards are rediscovered | Builds none while the dialog is open |
+| `BoardWriteDialog` | Does not exist | Renders and emits intent, on the shared Dialog shell |
+
+### Behavior Summary
+
+| Slice | User-visible change | Demoable? |
+|---|---|---|
+| S1: See which boards can be compared | A hidden command lists each layout board as ready, skipped or not read | Yes |
+| S4: Protect the TCS live status fields | Status fields on three TCS boards are read-only in the editor | Yes |
+| S2: See what differs | Each ready board shows its differences from the layout | Yes |
+| S3: Overwrite the boards | One button makes the boards match the layout | Yes |
+
+---
+
+## Roadmap
+
+| # | Slice title | Label | Blocked by | Status |
+|---|---|---|---|---|
+| S1 | See which boards can be compared | HITL | None | done |
+| S4 | Protect the TCS live status fields | AFK | None | sketched |
+| S2 | See what differs | AFK | S1 + S4 | sketched |
+| S3 | Overwrite the boards | HITL | S2 | sketched |
+
+### S1: See which boards can be compared [HITL]
+
+**Intent**: The hidden command opens a dialog that lists every layout board as ready, skipped or not read, with a reason unless it is ready.
+**Boundary**: Menu → Route → Component → Orchestrator → Store → API → Command → Backend workflow
+**Blocked by**: None
+**Status**: done
+**Complexity**: large
+**User stories**: US3, and US1 scenario 5
+**Plan findings**: F2, F7
+
+**Acceptance criteria**:
+- [x] The Tools item exists only when `BOWTIES_ADVANCED` is exactly `1`. It is enabled only with a layout open and a connection.
+- [x] With unsaved changes, the command does not start and asks the tester to save or discard them. It also does not start during another configuration read.
+- [x] The dialog shows the layout name and lists every layout board by its usual name.
+- [x] Placeholder, partly captured and offline boards are skipped, each with its own reason. So are boards whose manufacturer, model or version is different or unknown.
+- [x] A board whose identity cannot be obtained is "not read", and the other boards still get results. A board unplugged after it was identified may still show as ready, because its identity is kept until Bowties disconnects; S2 reports it as not read.
+- [x] If a board restarts while the dialog is open, no sync session is built, the Sync Panel stays closed and Pending Changes are kept. Sync to Bus still works after the dialog closes.
+- [x] Closing or switching layouts leaves no old results behind.
+- [x] Running the command and closing the dialog adds nothing to the Save toolbar, triggers no unsaved-changes prompt and leaves the layout files identical.
+
+**Architecture note** *(HITL, new seam)*: Sets the IPC shape, the store phases and the rule that `syncSessionOrchestrator` itself holds back automatic sessions. S2 and S3 build on all three. No configuration is read in this slice.
+
+**Decisions** *(reviewed with the product owner, 2026-12-24)*: The identity collected after connecting is used as it is, and `lcc-rs` is unchanged. The sync hold-back is the single check in F2. Both limits are listed in the spec under "Possible future enhancements".
+
+**Tasks**:
+- [x] S1-T1: Integration tests: a backend workflow test gives every layout board a result, and a dialog test shows those results to the tester
+- [x] S1-T2: Backend `board_write`: classify each layout board as ready, skipped or not read, with only a read lock on `LayoutState`
+- [x] S1-T3: Command `compare_layout_to_boards`: read guard, cancel, and failed results
+- [x] S1-T4: Menu: optional Tools item, menu event and `canWriteLayoutToBoards`
+- [x] S1-T5: API and store: phases, results, and reset with the layout
+- [x] S1-T6: Orchestrator: start check, run, cancel, compare again and close
+- [x] S1-T7: `syncSessionOrchestrator`: no automatic run starts while the dialog is open
+- [x] S1-T8: `BoardWriteDialog`, and route wiring for the dialog and menu
+- [x] S1-T9: Validate: Rust and frontend suites, type check, and `aiwiki/` updates
+
+**Result** (2026-12-24): All suites pass (2382 frontend, 190 backend, 787 `bowties-core`, 465 `lcc-rs`) and the type check has 0 errors. Every dialog state was checked in a browser with sample data, including a 30-board list that scrolls with the buttons in view. There was no mockup to compare with.
+
+**Bench check**: on 2026-12-24 the user confirmed that S1 works as expected in the running app.
+
+### S4: Protect the TCS live status fields [AFK]
+
+**Intent**: Track Voltage, Temperature and the other Status fields on the TCS LT-50, CS-105 and B-106 become read-only in the editor.
+**Boundary**: Bundled profiles → Profile loader → existing editor and Add board picker
+**Blocked by**: None
+**Status**: sketched
+**Plan findings**: F1
+
+This slice affects every user, not only those in advanced mode.
+
+**Acceptance criteria**:
+- [ ] Every Status field on the three boards is read-only, both on a live board and in a layout opened offline.
+- [ ] Their other fields can still be edited.
+- [ ] The three boards do not appear in the Add board picker, and every board offered today still does.
+
+### S2: See what differs [AFK]
+
+**Intent**: Each ready board is read, and its differences from the layout are listed.
+**Boundary**: Component → Orchestrator → Store → API → Command → Backend workflow → `bowties-core`
+**Blocked by**: S1 + S4
+**Status**: sketched
+**Plan findings**: F3
+
+**Acceptance criteria**:
+- [ ] After two fields are changed in JMRI, exactly those two are listed, each with its board value and layout value.
+- [ ] If every compared board matches, the dialog says so.
+- [ ] A field with a waiting Pending Change is compared with its planned value.
+- [ ] Read-only fields, action fields and TCS Status fields are never listed.
+- [ ] Rounded decimals and text cut to fit are not listed when the board already holds what a write would store.
+- [ ] Fields with no usable saved value, including misaddressed values from older layouts, are counted as not comparable.
+- [ ] A board unplugged during reading is "not read", and the others still have results.
+- [ ] Progress is visible within 1 second, and Cancel stops the reading.
+- [ ] After a finished or cancelled comparison, the Save toolbar, close prompt, Pending Changes and file hashes are unchanged.
+- [ ] First read and Re-read Configuration behave as before, since they now share the board-read code.
+
+### S3: Overwrite the boards [HITL]
+
+**Intent**: One button sends the listed differences to the boards, shows the results and offers Compare again.
+**Boundary**: Component → Orchestrator → Store → API → Command → Backend workflow → `bowties-core`
+**Blocked by**: S2
+**Status**: sketched
+**Plan findings**: F4, F6
+
+**Acceptance criteria**:
+- [ ] The button names the action and the board count ("Overwrite 3 boards"). The dialog warns that current values will be lost, and nothing is written before the button is pressed.
+- [ ] Only the listed differences are written, and nothing is written if a different layout is now open.
+- [ ] Progress shows the current board and how far it has got. Results show written and failed counts, with failure messages.
+- [ ] A permanently refused field does not stop the board's other fields. Any other failure ends that board, and the run moves to the next.
+- [ ] Each board that accepted a write gets exactly one Update Complete, after its last write.
+- [ ] Switching from layout A to B and back leaves every compared field holding A's value. Compare again shows no differences, and both layouts' files are unchanged.
+- [ ] A written Pending Change stays waiting, and the next Sync to Bus clears it as already applied.
+- [ ] Save and Sync to Bus behave as before, including their read-only marks and "Not written" messages.
+
+**Architecture note** *(HITL, changed seam)*: Adds a second entry point to the single configuration writer, and changes `MemoryPort`, which Save and Sync to Bus also use, to return typed failures. Review the typed failure and the `prepare_write` change before the overwrite is built on them.
+
+<!-- Session: 2026-12-24 — Completed S1. Next: S4 (AFK). -->

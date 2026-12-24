@@ -52,6 +52,7 @@ export interface MenuEnableState {
   canSyncToBus: boolean;
   canAddPlaceholderBoard: boolean;
   canDeletePlaceholderBoard: boolean;
+  canWriteLayoutToBoards: boolean;
 }
 
 export function computeMenuEnableState(inputs: MenuEnableInputs): MenuEnableState {
@@ -94,5 +95,6 @@ export function computeMenuEnableState(inputs: MenuEnableInputs): MenuEnableStat
     canAddPlaceholderBoard: !busy && offlineActive,
     canDeletePlaceholderBoard:
       !busy && offlineActive && hasSelection && selectedIsPlaceholder && selectedInRoster,
+    canWriteLayoutToBoards: connected && offlineActive && !busy,
   };
 }

@@ -33,6 +33,7 @@ describe('computeMenuEnableState', () => {
       canSyncToBus: false,
       canAddPlaceholderBoard: false,
       canDeletePlaceholderBoard: false,
+      canWriteLayoutToBoards: false,
     });
   });
 
@@ -94,6 +95,14 @@ describe('computeMenuEnableState', () => {
   });
 
   describe('offline / placeholder items', () => {
+    it('enables write-layout-to-boards only when connected, a layout file is open, and not busy', () => {
+      const ready = baseInputs({ connected: true, hasActiveLayout: true, hasLayoutFile: true });
+      expect(computeMenuEnableState(ready).canWriteLayoutToBoards).toBe(true);
+      expect(computeMenuEnableState({ ...ready, connected: false }).canWriteLayoutToBoards).toBe(false);
+      expect(computeMenuEnableState({ ...ready, hasLayoutFile: false }).canWriteLayoutToBoards).toBe(false);
+      expect(computeMenuEnableState({ ...ready, busy: true }).canWriteLayoutToBoards).toBe(false);
+    });
+
     it('enables sync-to-bus only when connected, offline-active, and changes pending', () => {
       const ready = baseInputs({ connected: true, hasActiveLayout: true, hasLayoutFile: true, pendingSyncCount: 2 });
       expect(computeMenuEnableState(ready).canSyncToBus).toBe(true);

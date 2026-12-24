@@ -32,7 +32,7 @@ fn load_layout_snapshot(
     crate::layout::read_node_snapshot(base_file, canonical_node_id)
 }
 
-fn resolve_layout_cdi_from_snapshot(
+pub(crate) fn resolve_layout_cdi_from_snapshot(
     snapshot: &crate::layout::node_snapshot::NodeSnapshot,
     root_path: &str,
     app: &tauri::AppHandle,
