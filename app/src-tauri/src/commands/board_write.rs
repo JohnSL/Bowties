@@ -3,9 +3,10 @@
 //! translates its result.
 
 use crate::board_write::{
-    self, BoardOutcome, BoardPort, BoardReading, BoardResult, CompareOutcome, IdentityReply,
-    ReadProgress,
+    self, BoardOutcome, BoardPort, BoardReading, BoardResult, BoardWritten, CompareOutcome,
+    IdentityReply, RunProgress, WriteOutcome, WritePort,
 };
+use super::sync_panel::{send_node_update_complete, LivePort};
 use crate::config_read::ReadOutcome;
 use crate::config_read_guard::ConfigReadToken;
 use crate::state::AppState;
@@ -77,23 +78,31 @@ pub enum ProgressEventDto {
 }
 
 impl BoardWriteProgress {
-    fn reading(run_id: &str, progress: ReadProgress) -> Self {
+    fn reading(run_id: &str, progress: RunProgress) -> Self {
+        Self::new(run_id, "reading", progress)
+    }
+
+    fn writing(run_id: &str, progress: RunProgress) -> Self {
+        Self::new(run_id, "writing", progress)
+    }
+
+    fn new(run_id: &str, stage: &'static str, progress: RunProgress) -> Self {
         BoardWriteProgress {
             run_id: run_id.to_string(),
-            stage: "reading",
+            stage,
             event: progress.into(),
         }
     }
 }
 
-impl From<ReadProgress> for ProgressEventDto {
-    fn from(progress: ReadProgress) -> Self {
+impl From<RunProgress> for ProgressEventDto {
+    fn from(progress: RunProgress) -> Self {
         match progress {
-            ReadProgress::Started { node_keys } => ProgressEventDto::Started { node_keys },
-            ReadProgress::Advanced { node_key, done, total } => {
+            RunProgress::Started { node_keys } => ProgressEventDto::Started { node_keys },
+            RunProgress::Advanced { node_key, done, total } => {
                 ProgressEventDto::Advanced { node_key, done, total }
             }
-            ReadProgress::Finished { node_key, succeeded } => {
+            RunProgress::Finished { node_key, succeeded } => {
                 ProgressEventDto::Finished { node_key, succeeded }
             }
         }
@@ -139,6 +148,58 @@ impl From<FieldDifference> for FieldDifferenceDto {
             element_type: difference.element_type,
             board_value: difference.board_value,
             layout_value: difference.layout_value,
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum WriteResult {
+    Finished { boards: Vec<BoardWriteDto> },
+    Failed { message: String },
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BoardWriteDto {
+    pub node_key: String,
+    pub total: usize,
+    pub written: usize,
+    pub failures: Vec<FieldFailureDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub update_complete_error: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FieldFailureDto {
+    pub path: Vec<String>,
+    pub message: String,
+}
+
+impl From<WriteOutcome> for WriteResult {
+    fn from(outcome: WriteOutcome) -> Self {
+        match outcome {
+            WriteOutcome::Finished(boards) => WriteResult::Finished {
+                boards: boards.into_iter().map(BoardWriteDto::from).collect(),
+            },
+            WriteOutcome::Failed(message) => WriteResult::Failed { message },
+        }
+    }
+}
+
+impl From<BoardWritten> for BoardWriteDto {
+    fn from(board: BoardWritten) -> Self {
+        BoardWriteDto {
+            node_key: board.node_key,
+            total: board.total,
+            written: board.written,
+            failures: board
+                .failures
+                .into_iter()
+                .map(|f| FieldFailureDto { path: f.path, message: f.message })
+                .collect(),
+            update_complete_error: board.update_complete_error,
         }
     }
 }
@@ -258,6 +319,7 @@ pub async fn compare_layout_to_boards(
     let outcome = board_write::compare_layout(
         &state.config_read_guard,
         &state.layout_state,
+        &state.last_comparison,
         connected,
         &run_id,
         |progress| {
@@ -273,11 +335,56 @@ pub async fn compare_layout_to_boards(
     Ok(outcome.into())
 }
 
+impl WritePort for LivePort<'_> {
+    async fn update_complete(&self, node_key: &str) -> Result<(), String> {
+        match send_node_update_complete(self.state, node_key).await {
+            Ok(true) => Ok(()),
+            Ok(false) => Err("The board is no longer connected.".to_string()),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+/// Write the differences of the last complete comparison to their boards, once.
+/// Reports `board-write-progress` while writing and cannot be cancelled.
+/// `LayoutState`, Pending Changes and the layout files are not changed.
+#[tauri::command]
+pub async fn write_layout_to_boards(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    run_id: String,
+) -> Result<WriteResult, String> {
+    let connected = state.is_connected().await;
+    // Empty only when no layout is open, which the workflow reports.
+    let root_path = state
+        .active_layout
+        .read()
+        .await
+        .as_ref()
+        .map(|context| context.root_path.clone())
+        .unwrap_or_default();
+    let port = LivePort { state: &state, root_path: &root_path, app: &app };
+    let outcome = board_write::write_layout(
+        &state.config_read_guard,
+        &state.layout_state,
+        &state.last_comparison,
+        connected,
+        &run_id,
+        |progress| {
+            let _ = app.emit("board-write-progress", BoardWriteProgress::writing(&run_id, progress));
+        },
+        &port,
+    )
+    .await;
+    Ok(outcome.into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use bowties_core::board_compare::FieldDifference;
     use bowties_core::node_tree::LeafType;
+    use bowties_core::sync::writer::FieldFailure;
     use serde_json::{json, to_value};
 
     #[test]
@@ -295,6 +402,7 @@ mod tests {
                         space: 253,
                         address: 16,
                         element_type: LeafType::EventId,
+                        size: 8,
                         board_value: "b".to_string(),
                         layout_value: "l".to_string(),
                     }],
@@ -329,20 +437,54 @@ mod tests {
     }
 
     #[test]
+    fn a_write_result_and_writing_progress_have_the_contract_json_shape() {
+        let board = |node_key: &str, update_complete_error: Option<&str>| BoardWritten {
+            node_key: node_key.to_string(),
+            total: 3,
+            written: 2,
+            failures: vec![FieldFailure {
+                path: vec!["Config".to_string(), "Mode".to_string()],
+                message: "m".to_string(),
+            }],
+            update_complete_error: update_complete_error.map(String::from),
+        };
+        let finished = WriteOutcome::Finished(vec![board("a", None), board("b", Some("u"))]);
+        let failures = json!([{ "path": ["Config", "Mode"], "message": "m" }]);
+
+        assert_eq!(
+            to_value(WriteResult::from(finished)).unwrap(),
+            json!({ "kind": "finished", "boards": [
+                { "nodeKey": "a", "total": 3, "written": 2, "failures": failures },
+                { "nodeKey": "b", "total": 3, "written": 2, "failures": failures,
+                  "updateCompleteError": "u" },
+            ]})
+        );
+        assert_eq!(
+            to_value(WriteResult::from(WriteOutcome::Failed("m".to_string()))).unwrap(),
+            json!({ "kind": "failed", "message": "m" })
+        );
+        let progress = RunProgress::Started { node_keys: vec!["a".to_string()] };
+        assert_eq!(
+            to_value(BoardWriteProgress::writing("run-1", progress)).unwrap(),
+            json!({ "runId": "run-1", "stage": "writing", "kind": "started", "nodeKeys": ["a"] })
+        );
+    }
+
+    #[test]
     fn reading_progress_has_the_contract_json_shape() {
         let node_key = || "a".to_string();
         for (progress, expected) in [
             (
-                ReadProgress::Started { node_keys: vec![node_key()] },
+                RunProgress::Started { node_keys: vec![node_key()] },
                 json!({ "runId": "run-1", "stage": "reading", "kind": "started", "nodeKeys": ["a"] }),
             ),
             (
-                ReadProgress::Advanced { node_key: node_key(), done: 3, total: 4 },
+                RunProgress::Advanced { node_key: node_key(), done: 3, total: 4 },
                 json!({ "runId": "run-1", "stage": "reading", "kind": "advanced",
                         "nodeKey": "a", "done": 3, "total": 4 }),
             ),
             (
-                ReadProgress::Finished { node_key: node_key(), succeeded: false },
+                RunProgress::Finished { node_key: node_key(), succeeded: false },
                 json!({ "runId": "run-1", "stage": "reading", "kind": "finished",
                         "nodeKey": "a", "succeeded": false }),
             ),

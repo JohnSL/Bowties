@@ -3,13 +3,15 @@
    * BoardWriteDialog — Write Layout to Boards (Spec 023).
    *
    * Renders `boardWriteStore.state` and emits intent to
-   * `boardWriteOrchestrator`. Nothing here writes to a board.
+   * `boardWriteOrchestrator`: compare, cancel a comparison, overwrite the boards
+   * with the listed differences, and close. Boards are written only after the
+   * overwrite button is pressed.
    */
   import { boardWriteOrchestrator } from '$lib/orchestration/boardWriteOrchestrator';
   import { boardWriteStore } from '$lib/stores/boardWrite.svelte';
   import { resolveNodeName } from '$lib/layout';
   import { formatDifferenceValue } from '$lib/utils/formatters';
-  import type { BoardDto } from '$lib/api/boardWrite';
+  import type { BoardDto, BoardWriteDto } from '$lib/api/boardWrite';
   import Dialog from '../Dialog/Dialog.svelte';
   import DialogTitle from '../Dialog/DialogTitle.svelte';
   import DialogActions from '../Dialog/DialogActions.svelte';
@@ -50,6 +52,24 @@
       : 'Every compared board matches the layout.';
   }
 
+  /** What the overwrite did to one board, e.g. `3 written, 1 failed, 2 not attempted`. */
+  function writeLabel({ total, written, failures }: BoardWriteDto): string {
+    if (written === total) return total === 1 ? '1 written' : `All ${total} written`;
+    const counts: [number, string][] = [
+      [written, 'written'],
+      [failures.length, 'failed'],
+      [total - written - failures.length, 'not attempted'],
+    ];
+    return counts
+      .filter(([count]) => count > 0)
+      .map(([count, what]) => `${count} ${what}`)
+      .join(', ');
+  }
+
+  const fieldName = (path: string[]) => path.join(' › ');
+
+  const overwriteCount = $derived(boardWriteStore.overwriteCount);
+
   /** The run whose Cancel was pressed; a new run is cancellable again. */
   let cancelledRunId = $state<string | null>(null);
   const cancelling = $derived(view.phase === 'comparing' && view.runId === cancelledRunId);
@@ -60,8 +80,8 @@
     void boardWriteOrchestrator.cancel();
   }
 
-  const reading = $derived(
-    view.phase === 'comparing'
+  const progressRows = $derived(
+    view.phase === 'comparing' || view.phase === 'writing'
       ? view.boards.map((board) => ({
           nodeId: board.nodeKey,
           name: resolveNodeName(board.nodeKey),
@@ -71,7 +91,7 @@
       : [],
   );
 
-  /** Esc and × mean Cancel while comparing, and Close otherwise. */
+  /** Esc and × mean Cancel while comparing, and Close otherwise. A write takes neither. */
   function dismiss() {
     if (view.phase === 'comparing') cancel();
     else boardWriteOrchestrator.close();
@@ -85,40 +105,106 @@
         {cancelling ? 'Cancelling…' : 'Cancel'}
       </Button>
     {:else}
-      <Button appearance="secondary" onclick={() => boardWriteOrchestrator.close()}>Close</Button>
-      {#if view.phase !== 'blocked'}
-        <Button appearance="primary" onclick={() => void boardWriteOrchestrator.compareAgain()}>
+      <Button
+        appearance="secondary"
+        onclick={() => boardWriteOrchestrator.close()}
+        disabled={view.phase === 'writing'}
+      >
+        Close
+      </Button>
+      {#if view.phase !== 'blocked' && view.phase !== 'writing'}
+        <Button
+          appearance={overwriteCount > 0 ? 'secondary' : 'primary'}
+          onclick={() => void boardWriteOrchestrator.compareAgain()}
+        >
           Compare again
+        </Button>
+      {/if}
+      {#if overwriteCount > 0}
+        <Button
+          appearance="primary"
+          intent="danger"
+          onclick={() => void boardWriteOrchestrator.overwrite()}
+        >
+          Overwrite {overwriteCount} {overwriteCount === 1 ? 'board' : 'boards'}
         </Button>
       {/if}
     {/if}
   </DialogActions>
 {/snippet}
 
-{#snippet boardRow(board: BoardDto)}
+{#snippet boardRow(nodeKey: string, detail: string | null, status: string)}
   <span class="bw-info">
-    <span class="bw-name">{resolveNodeName(board.nodeKey)}</span>
-    {#if note(board)}
-      <span class="bw-reason">{note(board)}</span>
+    <span class="bw-name">{resolveNodeName(nodeKey)}</span>
+    {#if detail}
+      <span class="bw-reason">{detail}</span>
     {/if}
   </span>
-  <span class="bw-status">{statusLabel(board)}</span>
+  <span class="bw-status">{status}</span>
+{/snippet}
+
+<!-- A board that expands to a table of its fields, if it has rows. -->
+{#snippet boardItem(
+  nodeKey: string,
+  detail: string | null,
+  status: string,
+  columns: string[],
+  rows: string[][],
+)}
+  <li class="bw-item">
+    {#if rows.length > 0}
+      <details>
+        <summary class="bw-row">{@render boardRow(nodeKey, detail, status)}</summary>
+        <table class="bw-table">
+          <thead>
+            <tr>
+              {#each columns as column}
+                <th scope="col">{column}</th>
+              {/each}
+            </tr>
+          </thead>
+          <tbody>
+            {#each rows as [field, ...values]}
+              <tr>
+                <td>{field}</td>
+                {#each values as value}
+                  <td class="bw-value">{value}</td>
+                {/each}
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </details>
+    {:else}
+      <div class="bw-row">{@render boardRow(nodeKey, detail, status)}</div>
+    {/if}
+  </li>
 {/snippet}
 
 {#if boardWriteStore.isOpen}
-  <Dialog open width={720} closable={!cancelling} onCancel={dismiss} {actions}>
+  <Dialog
+    open
+    width={720}
+    closable={!cancelling && view.phase !== 'writing'}
+    onCancel={dismiss}
+    {actions}
+  >
     {#snippet title()}
       <DialogTitle glyph="info">Write Layout to Boards</DialogTitle>
     {/snippet}
 
     {#if view.phase === 'blocked'}
       <p class="bw-message">{view.message}</p>
-    {:else if view.phase === 'comparing'}
+    {:else if view.phase === 'comparing' || view.phase === 'writing'}
       <p class="bw-message" role="status">
-        {reading.length > 0 ? 'Reading boards…' : 'Checking boards…'}
+        {#if view.phase === 'writing'}
+          Writing to boards…
+        {:else}
+          {progressRows.length > 0 ? 'Reading boards…' : 'Checking boards…'}
+        {/if}
       </p>
-      {#if reading.length > 0}
-        <NodeProgressList nodes={reading} />
+      {#if progressRows.length > 0}
+        <NodeProgressList nodes={progressRows} />
       {/if}
     {:else if view.phase === 'failed'}
       <p class="bw-message bw-error" role="alert">{view.message}</p>
@@ -131,38 +217,45 @@
         {#if overall}
           <p class="bw-message">{overall}</p>
         {/if}
+        {#if overwriteCount > 0}
+          <p class="bw-message">
+            Overwriting changes only the listed fields. Their current values on the boards will be lost.
+          </p>
+        {/if}
         <ul class="bw-list" aria-label="Boards">
           {#each view.boards as board (board.nodeKey)}
-            <li class="bw-item">
-              {#if board.status === 'compared' && board.differences.length > 0}
-                <details>
-                  <summary class="bw-row">{@render boardRow(board)}</summary>
-                  <table class="bw-table">
-                    <thead>
-                      <tr>
-                        <th scope="col">Field</th>
-                        <th scope="col">On the board</th>
-                        <th scope="col">In the layout</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {#each board.differences as difference}
-                        <tr>
-                          <td>{difference.path.join(' › ')}</td>
-                          <td class="bw-value">{formatDifferenceValue(difference.boardValue, difference.elementType)}</td>
-                          <td class="bw-value">{formatDifferenceValue(difference.layoutValue, difference.elementType)}</td>
-                        </tr>
-                      {/each}
-                    </tbody>
-                  </table>
-                </details>
-              {:else}
-                <div class="bw-row">{@render boardRow(board)}</div>
-              {/if}
-            </li>
+            {@render boardItem(
+              board.nodeKey,
+              note(board),
+              statusLabel(board),
+              ['Field', 'On the board', 'In the layout'],
+              board.status === 'compared'
+                ? board.differences.map((d) => [
+                    fieldName(d.path),
+                    formatDifferenceValue(d.boardValue, d.elementType),
+                    formatDifferenceValue(d.layoutValue, d.elementType),
+                  ])
+                : [],
+            )}
           {/each}
         </ul>
       {/if}
+    {:else if view.phase === 'written'}
+      <p class="bw-message">Layout: <strong>{layoutName}</strong></p>
+      <p class="bw-message">Boards may be restarting. Wait a moment before comparing again.</p>
+      <ul class="bw-list" aria-label="Boards">
+        {#each view.boards as board (board.nodeKey)}
+          {@render boardItem(
+            board.nodeKey,
+            board.updateCompleteError
+              ? `The board was not told that its update is complete: ${board.updateCompleteError}`
+              : null,
+            writeLabel(board),
+            ['Field', 'Problem'],
+            board.failures.map((f) => [fieldName(f.path), f.message]),
+          )}
+        {/each}
+      </ul>
     {/if}
   </Dialog>
 {/if}

@@ -166,6 +166,7 @@ Cut from the experimental version. Review this list before offering the command 
 
 | Enhancement | What the experimental version does |
 |---|---|
+| **Required before release:** keep signal and track circuit links working when a board's own link addresses have changed, for example after a factory reset | Does not compare the addresses the board sets itself (Signal LCC masts and Tower LCC+Q Tx circuits), so a board can show "Matches" when they differ from the layout. The linked Track Circuits get the layout's old copies, so a signal may never show approach (yellow). Avoid factory resets, or bring the layout up to date first. Suggested steps, not yet tested: re-read the boards, save, restore the linked fields, then Sync to Bus |
 | Choose which boards to overwrite, with a checkbox for each | Overwrites every board that differs |
 | Cancel a write, and report what was not attempted | Runs to the end; an unresponsive board is left at its first failure |
 | Clear a Pending Change once its value is written, and save that to the layout | Leaves it waiting for the next Sync to Bus |

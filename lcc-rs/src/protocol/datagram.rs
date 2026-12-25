@@ -214,7 +214,7 @@ pub fn build_datagram_received_ok_frame(
 ///  error_code(2 BE)]
 /// ```
 ///
-/// The `0x1000` bit of `error_code` is the "resend OK" flag (temporary
+/// The `0x2000` bit of `error_code` is the "resend OK" flag (temporary
 /// error): peers with the flag set are expected to be retried by the
 /// requester; peers with the flag clear are permanent rejections. The
 /// encoder does not interpret the flag — callers pass the exact 16-bit

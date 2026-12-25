@@ -1,15 +1,18 @@
 //! "Write layout to boards" workflow (spec 023).
 //!
-//! One run decides, for every board in the open layout, whether it can be
-//! compared, then reads the ones that can and compares each with the layout.
-//! Nothing here writes to a board, to `LayoutState` or to the layout files: the
-//! layout is only ever borrowed, and the bus is reached through [`BoardPort`].
+//! A comparison decides, for every board in the open layout, whether it can be
+//! compared, then reads the ones that can and compares each with the layout. It
+//! writes nothing, and keeps its differences as the [`LastComparison`]. A write
+//! sends those differences to the boards, once. Neither run changes
+//! `LayoutState` or the layout files: the layout is only ever borrowed, and the
+//! bus is reached through [`BoardPort`] and [`WritePort`].
 
 use crate::config_read_guard::{ConfigReadGuard, ConfigReadToken};
 use std::collections::HashMap;
 use std::path::Path;
 use tokio::sync::RwLock;
-use bowties_core::board_compare::{compare_board, BoardFields};
+use bowties_core::board_compare::{compare_board, BoardFields, FieldDifference};
+use bowties_core::sync::writer::{write_board_fields, FieldFailure, MemoryPort};
 use bowties_core::layout::node_snapshot::{is_placeholder_key, CaptureStatus, NodeSnapshot};
 use bowties_core::layout::state::LayoutState;
 use bowties_core::node_key::NodeKey;
@@ -36,14 +39,14 @@ pub enum BoardReading {
     Cancelled,
 }
 
-/// How far the reading has got.
+/// How far a comparison's reading, or a write's writing, has got.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ReadProgress {
-    /// Sent once, before any read: the boards that will be read, in order.
+pub enum RunProgress {
+    /// Sent once per run, before any board: the boards to read or write, in order.
     Started { node_keys: Vec<String> },
-    /// Elements of one board's configuration that have been read.
+    /// Elements of one board's configuration read, or its fields attempted.
     Advanced { node_key: String, done: usize, total: usize },
-    /// One board's read ended. Not sent for a cancelled read.
+    /// One board ended. Not sent for a cancelled read.
     Finished { node_key: String, succeeded: bool },
 }
 
@@ -82,17 +85,113 @@ pub enum CompareOutcome {
     Failed(String),
 }
 
+/// What the last complete comparison found, kept for a write to use once.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LastComparison {
+    /// The in-memory layout that was compared.
+    pub layout_instance: u64,
+    /// The boards with differences, in comparison order.
+    pub boards: Vec<(String, Vec<FieldDifference>)>,
+}
+
+/// What a write needs beyond writing fields.
+#[allow(async_fn_in_trait)]
+pub trait WritePort: MemoryPort {
+    /// Tell a board its update is complete. The error is for the user.
+    async fn update_complete(&self, node_key: &str) -> Result<(), String>;
+}
+
+/// What a write did to one board.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardWritten {
+    pub node_key: String,
+    /// Differences the comparison found.
+    pub total: usize,
+    pub written: usize,
+    pub failures: Vec<FieldFailure>,
+    pub update_complete_error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WriteOutcome {
+    Finished(Vec<BoardWritten>),
+    /// Nothing was written.
+    Failed(String),
+}
+
+/// Write the last comparison's differences to their boards, one board at a time.
+/// Each board that accepted a write is then told once that its update is complete.
+pub async fn write_layout<P: WritePort>(
+    guard: &ConfigReadGuard,
+    layout: &RwLock<Option<LayoutState>>,
+    last: &RwLock<Option<LastComparison>>,
+    connected: bool,
+    run_id: &str,
+    on_progress: impl Fn(RunProgress) + Send + Sync,
+    port: &P,
+) -> WriteOutcome {
+    let failed = |message: &str| WriteOutcome::Failed(message.to_string());
+    // The read lock is released here, before anything waits on the bus.
+    let Some(instance) = layout.read().await.as_ref().map(LayoutState::instance_id) else {
+        return failed("No layout is open.");
+    };
+    if !connected {
+        return failed("Not connected to the network.");
+    }
+    // Held for the whole run, so no configuration read overlaps the writes. A
+    // write is not cancellable: the token's cancel flag is never looked at.
+    let _token = match guard.try_acquire(run_id.to_string()) {
+        Ok(token) => token,
+        Err(busy) => return WriteOutcome::Failed(busy.to_string()),
+    };
+    let Some(comparison) = last.write().await.take() else {
+        return failed("There is no comparison to write. Compare the boards again.");
+    };
+    if comparison.layout_instance != instance {
+        return failed("The open layout is not the one that was compared. Compare the boards again.");
+    }
+    let boards = comparison.boards;
+    on_progress(RunProgress::Started {
+        node_keys: boards.iter().map(|(node_key, _)| node_key.clone()).collect(),
+    });
+    let mut results = Vec::with_capacity(boards.len());
+    for (node_key, differences) in boards {
+        let report = |done, total| {
+            on_progress(RunProgress::Advanced { node_key: node_key.clone(), done, total })
+        };
+        let written = write_board_fields(port, &node_key, &differences, report).await;
+        let update_complete_error = if written.written > 0 {
+            port.update_complete(&node_key).await.err()
+        } else {
+            None
+        };
+        on_progress(RunProgress::Finished {
+            node_key: node_key.clone(),
+            succeeded: written.failures.is_empty(),
+        });
+        results.push(BoardWritten {
+            total: differences.len(),
+            written: written.written,
+            failures: written.failures,
+            update_complete_error,
+            node_key,
+        });
+    }
+    WriteOutcome::Finished(results)
+}
+
 /// One comparison run over the open layout.
 pub async fn compare_layout<P: BoardPort>(
     guard: &ConfigReadGuard,
     layout: &RwLock<Option<LayoutState>>,
+    last: &RwLock<Option<LastComparison>>,
     connected: bool,
     run_id: &str,
-    on_progress: impl Fn(ReadProgress) + Send + Sync,
+    on_progress: impl Fn(RunProgress) + Send + Sync,
     make_port: impl FnOnce(&Path) -> P,
 ) -> CompareOutcome {
     // The read lock is released here, before anything waits on the bus.
-    let Some((root, boards, pending, known)) = layout.read().await.as_ref().map(|open| {
+    let Some((instance, root, boards, pending, known)) = layout.read().await.as_ref().map(|open| {
         let boards = layout_boards(open);
         // The layout's trees remember which fields a board refused to write.
         let known: HashMap<String, NodeConfigTree> = boards
@@ -102,7 +201,8 @@ pub async fn compare_layout<P: BoardPort>(
                 Some((board.node_key.clone(), open.config_tree(&key)?.clone()))
             })
             .collect();
-        (open.root().to_path_buf(), boards, open.pending_changes().to_vec(), known)
+        let pending = open.pending_changes().to_vec();
+        (open.instance_id(), open.root().to_path_buf(), boards, pending, known)
     }) else {
         return CompareOutcome::Failed("No layout is open.".to_string());
     };
@@ -114,13 +214,15 @@ pub async fn compare_layout<P: BoardPort>(
         Ok(token) => token,
         Err(busy) => return CompareOutcome::Failed(busy.to_string()),
     };
+    // Only this run's result, if it completes, may be written from now on.
+    *last.write().await = None;
 
     let port = make_port(&root);
     let Some(excluded) = classify_boards(&boards, &port, || token.is_cancelled()).await else {
         return CompareOutcome::Cancelled;
     };
 
-    on_progress(ReadProgress::Started {
+    on_progress(RunProgress::Started {
         node_keys: boards
             .iter()
             .zip(&excluded)
@@ -137,14 +239,14 @@ pub async fn compare_layout<P: BoardPort>(
                     return CompareOutcome::Cancelled;
                 }
                 let report = |done, total| {
-                    on_progress(ReadProgress::Advanced {
+                    on_progress(RunProgress::Advanced {
                         node_key: board.node_key.clone(),
                         done,
                         total,
                     })
                 };
                 let finished = |succeeded| {
-                    on_progress(ReadProgress::Finished {
+                    on_progress(RunProgress::Finished {
                         node_key: board.node_key.clone(),
                         succeeded,
                     })
@@ -170,10 +272,19 @@ pub async fn compare_layout<P: BoardPort>(
         results.push(BoardResult { node_key: board.node_key.clone(), outcome });
     }
     if token.is_cancelled() {
-        CompareOutcome::Cancelled
-    } else {
-        CompareOutcome::Complete(results)
+        return CompareOutcome::Cancelled;
     }
+    let boards = results
+        .iter()
+        .filter_map(|result| match &result.outcome {
+            BoardOutcome::Compared(fields) if !fields.differences.is_empty() => {
+                Some((result.node_key.clone(), fields.differences.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    *last.write().await = Some(LastComparison { layout_instance: instance, boards });
+    CompareOutcome::Complete(results)
 }
 
 /// Every board saved in the layout, placeholders included, ordered by node key.
@@ -297,6 +408,7 @@ mod tests {
     use bowties_core::layout::{save_capture, LayoutDirectoryWriteData};
     use bowties_core::memory_image::MemoryImage;
     use bowties_core::node_tree::{build_tree_from_values, ConfigNode};
+    use bowties_core::sync::writer::{BusNodeError, LayoutNodeResources, WriteFailure};
     use std::cell::RefCell;
     use std::path::PathBuf;
     use std::rc::Rc;
@@ -313,6 +425,8 @@ mod tests {
     const ERRORED: &str = "020000000009";
     const READY_A: &str = "02000000000A";
     const READY_B: &str = "02000000000B";
+    /// A third board for write tests, ordered before A.
+    const FIRST_BOARD: &str = "020000000000";
 
     fn snapshot(key: &str) -> NodeSnapshot {
         NodeSnapshot {
@@ -514,7 +628,7 @@ mod tests {
     async fn compare(layout: LayoutState, port: FakePort) -> Vec<(String, BoardOutcome)> {
         let layout = RwLock::new(Some(layout));
         let outcome =
-            compare_layout(&ConfigReadGuard::new(), &layout, true, RUN, |_| {}, |_| port).await;
+            compare_layout(&ConfigReadGuard::new(), &layout, &Default::default(), true, RUN, |_| {}, |_| port).await;
         let CompareOutcome::Complete(results) = outcome else {
             panic!("expected Complete, got {outcome:?}")
         };
@@ -612,7 +726,7 @@ mod tests {
         };
         let read = port.read.clone();
 
-        let outcome = compare_layout(&guard, &layout, true, RUN, |_| {}, |_| port).await;
+        let outcome = compare_layout(&guard, &layout, &Default::default(), true, RUN, |_| {}, |_| port).await;
 
         assert_eq!(outcome, CompareOutcome::Cancelled);
         assert_eq!(*read.borrow(), vec![READY_A.to_string()]);
@@ -627,26 +741,26 @@ mod tests {
         compare_layout(
             &ConfigReadGuard::new(),
             &layout,
-            true,
+            &Default::default(), true,
             RUN,
             |p| seen.lock().unwrap().push(p),
             |_| FakePort { failing: Some(READY_A), ..Default::default() },
         )
         .await;
 
-        let advanced = |key: &str, done| ReadProgress::Advanced {
+        let advanced = |key: &str, done| RunProgress::Advanced {
             node_key: key.to_string(),
             done,
             total: 3,
         };
-        let finished = |key: &str, succeeded| ReadProgress::Finished {
+        let finished = |key: &str, succeeded| RunProgress::Finished {
             node_key: key.to_string(),
             succeeded,
         };
         assert_eq!(
             seen.into_inner().unwrap(),
             vec![
-                ReadProgress::Started {
+                RunProgress::Started {
                     node_keys: vec![READY_A.to_string(), READY_B.to_string()],
                 },
                 advanced(READY_A, 0),
@@ -658,29 +772,314 @@ mod tests {
         );
     }
 
+    /// Boards A and B saved to `dir`, with A's Mode waiting to become 7.
+    fn saved_layout(dir: &Path) -> LayoutState {
+        let pending = vec![pending_change(READY_A, "0x00000000", "7")];
+        save_capture(
+            dir,
+            &LayoutDirectoryWriteData {
+                manifest: LayoutManifest::new("id".into(), "t".into(), "t".into()),
+                node_snapshots: two_boards(),
+                bowties: Default::default(),
+                pending_changes: pending.clone(),
+                cdi_files: Vec::new(),
+                channels: Default::default(),
+                facilities: Default::default(),
+            },
+        )
+        .unwrap();
+        layout_of(dir.to_path_buf(), two_boards(), pending, Default::default())
+    }
+
+    /// What a comparison or write must leave alone, besides the files.
+    fn state(layout: &LayoutState) -> (u64, String) {
+        (layout.revision(), format!("{:?}", layout.pending_changes()))
+    }
+
+    #[derive(Debug, PartialEq)]
+    enum Sent {
+        Write(String, u32, Vec<u8>),
+        UpdateComplete(String),
+    }
+
+    /// Records what a write sends to the boards.
+    #[derive(Default)]
+    struct FakeWriter {
+        sent: RefCell<Vec<Sent>>,
+        /// Writes that fail, by board and address.
+        failing: HashMap<(&'static str, u32), WriteFailure>,
+        update_complete_fails: Option<&'static str>,
+        on_write: Option<Box<dyn Fn()>>,
+    }
+
+    impl MemoryPort for FakeWriter {
+        fn load_layout_resources(&self, _: &str) -> Result<LayoutNodeResources, String> {
+            Err("a write does not read the CDI".to_string())
+        }
+        async fn resolve_bus_node(&self, _: &str) -> Result<(), BusNodeError> {
+            Ok(())
+        }
+        async fn peer_session_ready(&self, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+        async fn read_memory(&self, _: &str, _: u8, _: u32, _: u8, _: u64) -> Result<Vec<u8>, String> {
+            Err("a write does not read the board".to_string())
+        }
+        async fn write_memory(
+            &self,
+            node_key: &str,
+            _space: u8,
+            address: u32,
+            data: Vec<u8>,
+            _timeout_ms: u64,
+        ) -> Result<(), WriteFailure> {
+            self.sent.borrow_mut().push(Sent::Write(node_key.to_string(), address, data));
+            if let Some(hook) = &self.on_write {
+                hook();
+            }
+            match self.failing.iter().find(|(at, _)| **at == (node_key, address)) {
+                Some((_, failure)) => Err(failure.clone()),
+                None => Ok(()),
+            }
+        }
+    }
+
+    impl WritePort for FakeWriter {
+        async fn update_complete(&self, node_key: &str) -> Result<(), String> {
+            self.sent.borrow_mut().push(Sent::UpdateComplete(node_key.to_string()));
+            match self.update_complete_fails {
+                Some(board) if board == node_key => Err("no reply".to_string()),
+                _ => Ok(()),
+            }
+        }
+    }
+
+    /// Compare the two boards, A holding `a` and B holding `b`, keeping the result.
+    async fn compare_into(
+        last: &RwLock<Option<LastComparison>>,
+        layout: &RwLock<Option<LayoutState>>,
+        a: [u8; 3],
+        b: [u8; 3],
+    ) {
+        let port = FakePort { memory: HashMap::from([(READY_A, a), (READY_B, b)]), ..Default::default() };
+        let guard = ConfigReadGuard::new();
+        let outcome = compare_layout(&guard, layout, last, true, RUN, |_| {}, |_| port).await;
+        assert!(matches!(outcome, CompareOutcome::Complete(_)), "{outcome:?}");
+    }
+
+    #[tokio::test]
+    async fn a_write_sends_the_compared_differences_and_leaves_the_layout_and_its_files_alone() {
+        let dir = std::env::temp_dir().join("bowties_overwrite_unchanged");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let layout = RwLock::new(Some(saved_layout(&dir)));
+        let last = RwLock::new(None);
+        // A differs in Mode (a waiting Pending Change) and Delay; B matches.
+        compare_into(&last, &layout, [1, 9, 3], [1, 2, 3]).await;
+        let before = (state(layout.read().await.as_ref().unwrap()), files(&dir));
+        let writer = FakeWriter::default();
+        let seen = std::sync::Mutex::new(Vec::new());
+
+        let outcome = write_layout(
+            &ConfigReadGuard::new(),
+            &layout,
+            &last,
+            true,
+            RUN,
+            |p| seen.lock().unwrap().push(p),
+            &writer,
+        )
+        .await;
+
+        let a = || READY_A.to_string();
+        assert_eq!(
+            writer.sent.into_inner(),
+            vec![
+                Sent::Write(a(), 0, vec![7]),
+                Sent::Write(a(), 1, vec![2]),
+                Sent::UpdateComplete(a()),
+            ]
+        );
+        assert_eq!(
+            outcome,
+            WriteOutcome::Finished(vec![BoardWritten {
+                node_key: a(),
+                total: 2,
+                written: 2,
+                failures: Vec::new(),
+                update_complete_error: None,
+            }])
+        );
+        let advanced = |done| RunProgress::Advanced { node_key: a(), done, total: 2 };
+        assert_eq!(
+            seen.into_inner().unwrap(),
+            vec![
+                RunProgress::Started { node_keys: vec![a()] },
+                advanced(0),
+                advanced(1),
+                advanced(2),
+                RunProgress::Finished { node_key: a(), succeeded: true },
+            ]
+        );
+        let after = (state(layout.read().await.as_ref().unwrap()), files(&dir));
+        assert_eq!(after, before);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_write_that_cannot_start_sends_nothing_and_only_a_complete_comparison_can_be_written() {
+        let open = RwLock::new(Some(layout(&[READY_A, READY_B])));
+        let reopened = RwLock::new(Some(layout(&[READY_A, READY_B])));
+        let closed = RwLock::new(None);
+        let idle = ConfigReadGuard::new();
+        let busy = ConfigReadGuard::new();
+        let _other = busy.try_acquire("another".to_string()).unwrap();
+        let last = RwLock::new(None);
+        let write = |guard, layout, connected| {
+            let last = &last;
+            async move {
+                let writer = FakeWriter::default();
+                let outcome =
+                    write_layout(guard, layout, last, connected, RUN, |_| {}, &writer).await;
+                (outcome, writer.sent.into_inner())
+            }
+        };
+        let refused = |message: &str| (WriteOutcome::Failed(message.to_string()), Vec::new());
+        let nothing_compared =
+            refused("There is no comparison to write. Compare the boards again.");
+        compare_into(&last, &open, [9, 2, 3], [1, 2, 3]).await;
+        let compared = last.read().await.clone();
+
+        for (guard, layout, connected, message) in [
+            (&idle, &closed, true, "No layout is open."),
+            (&idle, &open, false, "Not connected to the network."),
+            (&busy, &open, true, "Another configuration read is in progress"),
+        ] {
+            assert_eq!(write(guard, layout, connected).await, refused(message));
+            assert_eq!(*last.read().await, compared, "{message}");
+        }
+        assert_eq!(
+            write(&idle, &reopened, true).await,
+            refused("The open layout is not the one that was compared. Compare the boards again.")
+        );
+        assert_eq!(write(&idle, &open, true).await, nothing_compared);
+
+        // A write consumes the comparison.
+        compare_into(&last, &open, [9, 2, 3], [1, 2, 3]).await;
+        assert!(matches!(write(&idle, &open, true).await.0, WriteOutcome::Finished(_)));
+        assert_eq!(write(&idle, &open, true).await, nothing_compared);
+
+        // A comparison that starts and is cancelled discards the earlier one.
+        compare_into(&last, &open, [9, 2, 3], [1, 2, 3]).await;
+        let guard = ConfigReadGuard::new();
+        let port = {
+            let guard = guard.clone();
+            FakePort { on_read: Some(Box::new(move |_| guard.cancel(RUN))), ..Default::default() }
+        };
+        let outcome = compare_layout(&guard, &open, &last, true, RUN, |_| {}, |_| port).await;
+        assert_eq!(outcome, CompareOutcome::Cancelled);
+        assert_eq!(write(&idle, &open, true).await, nothing_compared);
+    }
+
+    #[tokio::test]
+    async fn each_board_that_took_a_write_gets_one_update_complete_and_every_board_is_tried() {
+        let layout = RwLock::new(Some(layout_of(
+            std::env::temp_dir().join("bowties_overwrite_failures"),
+            vec![
+                saved_with(READY_A, [1, 2, 3]),
+                saved_with(READY_B, [1, 2, 3]),
+                saved_with(FIRST_BOARD, [1, 2, 3]),
+            ],
+            Vec::new(),
+            Default::default(),
+        )));
+        let last = RwLock::new(None);
+        let port = FakePort {
+            memory: HashMap::from([
+                (READY_A, [9, 9, 9]),
+                (FIRST_BOARD, [9, 2, 3]),
+                (READY_B, [9, 2, 3]),
+            ]),
+            ..Default::default()
+        };
+        let guard = ConfigReadGuard::new();
+        compare_layout(&guard, &layout, &last, true, RUN, |_| {}, |_| port).await;
+
+        let gone = || WriteFailure::Other { message: "gone".to_string() };
+        let read_only = WriteFailure::ReadOnly { message: "read-only".to_string() };
+        let writer = FakeWriter {
+            // A fails at its second field; the first board takes nothing.
+            failing: HashMap::from([((READY_A, 1), gone()), ((FIRST_BOARD, 0), read_only)]),
+            update_complete_fails: Some(READY_A),
+            on_write: Some(Box::new({
+                let guard = guard.clone();
+                move || guard.cancel(RUN)
+            })),
+            ..Default::default()
+        };
+        let succeeded = std::sync::Mutex::new(Vec::new());
+
+        let outcome = write_layout(
+            &guard,
+            &layout,
+            &last,
+            true,
+            RUN,
+            |p| {
+                if let RunProgress::Finished { succeeded: ok, .. } = p {
+                    succeeded.lock().unwrap().push(ok);
+                }
+            },
+            &writer,
+        )
+        .await;
+
+        let board = |node_key: &str, total, written, path: Option<(&str, &str)>, error: Option<&str>| {
+            BoardWritten {
+                node_key: node_key.to_string(),
+                total,
+                written,
+                failures: path
+                    .into_iter()
+                    .map(|(name, message)| FieldFailure {
+                        path: vec!["Config".to_string(), name.to_string()],
+                        message: message.to_string(),
+                    })
+                    .collect(),
+                update_complete_error: error.map(String::from),
+            }
+        };
+        assert_eq!(
+            outcome,
+            WriteOutcome::Finished(vec![
+                board(FIRST_BOARD, 1, 0, Some(("Mode", "read-only")), None),
+                board(READY_A, 3, 1, Some(("Delay", "gone")), Some("no reply")),
+                board(READY_B, 1, 1, None, None),
+            ])
+        );
+        let completed: Vec<Sent> = writer
+            .sent
+            .into_inner()
+            .into_iter()
+            .filter(|sent| matches!(sent, Sent::UpdateComplete(_)))
+            .collect();
+        assert_eq!(
+            completed,
+            vec![
+                Sent::UpdateComplete(READY_A.to_string()),
+                Sent::UpdateComplete(READY_B.to_string()),
+            ]
+        );
+        assert_eq!(succeeded.into_inner().unwrap(), vec![false, false, true]);
+    }
+
     #[tokio::test]
     async fn a_complete_or_cancelled_run_leaves_the_layout_and_its_files_as_they_were() {
         for cancel in [false, true] {
             let dir = std::env::temp_dir().join(format!("bowties_compare_unchanged_{cancel}"));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
-            let pending = vec![pending_change(READY_A, "0x00000000", "7")];
-            save_capture(
-                &dir,
-                &LayoutDirectoryWriteData {
-                    manifest: LayoutManifest::new("id".into(), "t".into(), "t".into()),
-                    node_snapshots: two_boards(),
-                    bowties: Default::default(),
-                    pending_changes: pending.clone(),
-                    cdi_files: Vec::new(),
-                    channels: Default::default(),
-                    facilities: Default::default(),
-                },
-            )
-            .unwrap();
-            let layout =
-                RwLock::new(Some(layout_of(dir.clone(), two_boards(), pending, Default::default())));
-            let state = |ls: &LayoutState| (ls.revision(), format!("{:?}", ls.pending_changes()));
+            let layout = RwLock::new(Some(saved_layout(&dir)));
             let before = (state(layout.read().await.as_ref().unwrap()), files(&dir));
             let guard = ConfigReadGuard::new();
             let port = {
@@ -696,7 +1095,7 @@ mod tests {
                 }
             };
 
-            let outcome = compare_layout(&guard, &layout, true, RUN, |_| {}, |_| port).await;
+            let outcome = compare_layout(&guard, &layout, &Default::default(), true, RUN, |_| {}, |_| port).await;
 
             assert_eq!(outcome == CompareOutcome::Cancelled, cancel, "{outcome:?}");
             let after = (state(layout.read().await.as_ref().unwrap()), files(&dir));
@@ -719,7 +1118,7 @@ mod tests {
         let outcome = compare_layout(
             &ConfigReadGuard::new(),
             &layout,
-            true,
+            &Default::default(), true,
             RUN,
             |_| {},
             |_| FakePort::default(),
@@ -784,7 +1183,7 @@ mod tests {
         };
         let queried = port.queried.clone();
 
-        let outcome = compare_layout(&guard, &layout, true, RUN, |_| {}, |_| port).await;
+        let outcome = compare_layout(&guard, &layout, &Default::default(), true, RUN, |_| {}, |_| port).await;
 
         assert_eq!(outcome, CompareOutcome::Cancelled);
         assert_eq!(*queried.borrow(), vec![READY_A.to_string()]);
@@ -807,7 +1206,7 @@ mod tests {
             let port = FakePort::default();
             let queried = port.queried.clone();
 
-            let outcome = compare_layout(guard, layout, connected, RUN, |_| {}, |_| port).await;
+            let outcome = compare_layout(guard, layout, &Default::default(), connected, RUN, |_| {}, |_| port).await;
 
             assert_eq!(outcome, CompareOutcome::Failed(message.to_string()));
             assert!(queried.borrow().is_empty());

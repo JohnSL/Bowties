@@ -412,6 +412,7 @@ pub fn run() {
             commands::read_all_config_values,  // T055: Register read_all_config_values command
             commands::cancel_config_reading,
             commands::compare_layout_to_boards,  // Spec 023
+            commands::write_layout_to_boards,    // Spec 023
             commands::reread_node_config,  // Spec 022: re-read a saved node
             commands::get_layout_mismatches,  // Spec 022: managed-field mismatches
             commands::get_managed_fields,  // Spec 022: node overview managed fields
@@ -446,8 +447,6 @@ pub fn run() {
             cdi::bundle::export_cdi_bundle,  // Spec 010: CDI portability scaffolding
             cdi::bundle::import_cdi_bundle,  // Spec 010: CDI portability scaffolding
             commands::get_node_tree,  // Spec 007: unified node tree
-            commands::write_config_value,  // Spec 007: write config value
-            commands::send_update_complete,  // Spec 007: send update complete
             commands::trigger_action,         // Action element: fire-once write
             commands::list_serial_ports,
             commands::get_layout_connections,   // Spec 013 / S4: per-layout connection registry

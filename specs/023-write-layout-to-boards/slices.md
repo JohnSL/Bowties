@@ -2,7 +2,7 @@
 
 Branch: 023-write-layout-to-boards
 Generated: 2026-12-24
-Status: 5/6 slices complete
+Status: 6/6 slices complete
 
 Slice IDs match the Architecture Assessment in [plan.md](plan.md), with three additions. S4 was split from the plan's S2 (finding F1) when the roadmap was reviewed. S5 (finding F10) was added after S4 was tried in the running app. S6 was added after S2 was tried in the running app. The roadmap lists the slices in build order: S1, S4, S5, S2, S6, S3. References to "slice 1", "slice 2" and "slice 3" in the other feature documents mean S1, S2 and S3; the TCS status field work they place in slice 2 is S4.
 
@@ -102,7 +102,7 @@ flowchart LR
 | S5 | Keep live status values out of the layout | HITL | S4 | done |
 | S2 | See what differs | AFK | S1 + S4 + S5 | done |
 | S6 | Show every board's progress | AFK | S2 | done |
-| S3 | Overwrite the boards | HITL | S6 | sketched |
+| S3 | Overwrite the boards | HITL | S6 | done |
 
 ### S1: See which boards can be compared [HITL]
 
@@ -307,24 +307,59 @@ A board with fields that could not be compared says "No differences" instead of 
 **Intent**: One button sends the listed differences to the boards, shows the results and offers Compare again.
 **Boundary**: Component → Orchestrator → Store → API → Command → Backend workflow → `bowties-core`
 **Blocked by**: S6
-**Status**: sketched
+**Status**: done
+**Complexity**: large
+**User stories**: US2
 **Plan findings**: F4, F6
 **Moved here from S2**: the backend keeps the last comparison (`LastComparison`, research R10).
 **Already in place from S2 and S6**: the `board-write-progress` event has a `writing` stage and reports each board's start, progress and end. `NodeProgressList` can show the writing progress. Each difference already holds its space, address, type and layout value, which is what a write needs.
 
 **Acceptance criteria**:
-- [ ] The button names the action and the board count ("Overwrite 3 boards"). The dialog warns that current values will be lost, and nothing is written before the button is pressed.
-- [ ] Only the listed differences are written, and nothing is written if a different layout is now open.
-- [ ] Progress shows the current board and how far it has got. Results show written and failed counts, with failure messages.
-- [ ] A permanently refused field does not stop the board's other fields. Any other failure ends that board, and the run moves to the next.
-- [ ] Each board that accepted a write gets exactly one Update Complete, after its last write.
+- [x] The button names the action and the board count ("Overwrite 3 boards"). The dialog warns that current values will be lost, and nothing is written before the button is pressed.
+- [x] Only the listed differences are written, and nothing is written if a different layout is now open.
+- [x] Progress shows the current board and how far it has got. Results show written and failed counts, with failure messages.
+- [x] A permanently refused field does not stop the board's other fields. Any other failure ends that board, and the run moves to the next.
+- [x] Each board that accepted a write gets exactly one Update Complete, after its last write.
 - [ ] Switching from layout A to B and back leaves every compared field holding A's value. Compare again shows no differences, and both layouts' files are unchanged.
 - [ ] A written Pending Change stays waiting, and the next Sync to Bus clears it as already applied.
 - [ ] Save and Sync to Bus behave as before, including their read-only marks and "Not written" messages.
 
 **Architecture note** *(HITL, changed seam)*: Adds a second entry point to the single configuration writer, and changes `MemoryPort`, which Save and Sync to Bus also use, to return typed failures. Review the typed failure and the `prepare_write` change before the overwrite is built on them.
 
+**Decisions** *(reviewed with the product owner, 2026-12-24)*:
+- **D1, typed failures**: `write_memory` returns one of three outcomes defined by the writer: read-only, refused (any other permanent refusal) or other. `lcc-rs` says what an error code means. Failure messages do not change.
+- **D2, delayed write replies**: `lcc-rs` misread the result when a board acknowledges a write first and answers later. It took the error code from the address bytes, and could count a late read reply as a successful write. Fixed in its own commit before this slice, because Save and Sync to Bus are affected too. The unused older write path in `lcc-rs` is deleted.
+- **D3, one field definition**: the shared write step takes a resolved field (space, address, type, size, value). Save and Sync to Bus resolve theirs from the CDI, and the overwrite uses the definition it compared with. A Pending Change without a space or address fails with a message instead of being written to space 0, address 0.
+
+A field that cannot be sent at all (board gone, value does not convert) is not a refusal, so it ends that board.
+
+**Tasks**:
+- [x] S3-T0: Delayed write replies in `lcc-rs` (D2), in its own commit
+- [x] S3-T1: Integration tests: a workflow test writes exactly the listed differences and leaves the layout unchanged, and a dialog test overwrites and shows the results
+- [x] S3-T2: `lcc-rs` classifies refusals; `MemoryPort` returns typed failures (D1)
+- [x] S3-T3: Shared write step takes a resolved field; `FieldDifference` carries its size (D3)
+- [x] S3-T4: `write_board_fields`: progress, permanent refusals continue, any other failure ends the board
+- [x] S3-T5: `LastComparison` in `AppState`, the write workflow and `write_layout_to_boards`: same-layout check, read guard, one Update Complete for each written board through a shared step
+- [x] S3-T6: Delete `write_config_value`, its frontend wrapper and what only they used
+- [x] S3-T7: API, store and orchestrator: writing and written phases
+- [x] S3-T8: `BoardWriteDialog`: warning, "Overwrite N boards", writing progress, results and Compare again
+- [x] S3-T9: Refactor, then validate: all suites, type check, browser check of the dialog, `aiwiki/`, glossary, IPC contract, R6, R14 and data model updates
+
+**Result** (2026-12-24): All suites pass (2424 frontend, 214 backend, 815 `bowties-core`, 471 `lcc-rs`) and the type check has 0 errors. The dialog was checked in a browser with sample data: the warning and button, writing progress, mixed results, and a 40-row table that scrolls with the warning and buttons in view. There was no mockup to compare with. The command itself, and the adapter that reaches the real boards, have no automated tests of their own.
+
+Beyond the plan, the unused `send_update_complete` command and the frontend's unused value encoder were deleted together with `write_config_value`.
+
+**Bench check** (2026-12-24, accepted by the user with some checks not run): layouts were switched on two Signal LCCs and a Tower LCC+Q. The trace shows one Update Complete for each written board, after its last write. Two findings:
+
+- **Tower LCC+Q**: the board takes writes to its 16 Tx Link Addresses and 3 Syntax Messages without an error, but does not keep them. Its profile now marks them read-only, and they are still saved in the layout.
+- **Signals without yellow**: after a factory reset the boards have new link addresses, but an older layout's Track Circuits hold copies of the old ones. The mast addresses are read-only, so the comparison said "Matches". Deferred, and listed in the [spec](spec.md#possible-future-enhancements) as required before release.
+
+The boards were switched from Demo to New Signal Tests and back. The aspects were then correct, and after the profile change a comparison with Demo showed no differences. Re-reading the Tower brought its current Syntax Messages into the layout.
+
+Not checked on real boards: that both layouts' files stay unchanged, that a written Pending Change is cleared by the next Sync to Bus, Save and Sync to Bus as before, and losing a board or the connection partway. The matching criteria stay unticked. Steps are in [quickstart.md](quickstart.md) under "Bench checks, slice 3".
+
 <!-- Session: 2026-12-24 — Completed S1, S4 (S4 bench check partly done). Added S5. Next: S5 (HITL). -->
 <!-- Session: 2026-12-24 — Completed S5 (bench check done). Next: S2 (AFK). -->
 <!-- Session: 2026-12-24 — Between slices, two fixes found while checking S5, both confirmed by the user in the running app: fields are looked up by memory space and address, and empty text shows as "(empty)" in the re-read table. A Restore button for changes to unmanaged fields was considered and not added, to protect the mismatch Restore that facilities and channels use. Next: S2 (AFK). -->
 <!-- Session: 2026-12-24 — Completed S2 (bench check done). Added and completed S6 (bench check done). Next: S3 (HITL). -->
+<!-- Session: 2026-12-24 — Built S3; D2 committed separately (4ad138c). S3 accepted after a partial bench check. Next: /feature-finish. -->

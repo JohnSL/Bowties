@@ -747,25 +747,6 @@ export function resolvePillSelectionsForPath(
 export type SaveState = 'idle' | 'saving' | 'completed' | 'partial-failure';
 
 /**
- * Outcome of a write operation for a single field.
- * Mirrors the Rust `WriteResponse` struct (camelCase via serde).
- */
-export interface WriteResult {
-  /** Memory address that was written */
-  address: number;
-  /** Address space byte that was written */
-  space: number;
-  /** Whether the write succeeded */
-  success: boolean;
-  /** Protocol-level error code if the write failed */
-  errorCode: number | null;
-  /** Human-readable error message if the write failed */
-  errorMessage: string | null;
-  /** Number of attempts made (1–3) */
-  retryCount: number;
-}
-
-/**
  * Tracks the overall progress of a save operation in the UI.
  */
 export interface SaveProgress {

@@ -12,6 +12,7 @@ Nothing here is saved to disk. No layout file format changes.
 |---|---|---|
 | `path` | list of strings | Snapshot path form |
 | `space`, `address` | u8, u32 | Unique within a board |
+| `element_type`, `size` | leaf type, u32 | The definition that was compared, and that a write encodes with |
 | `board_value` | string | Decoded from the bytes read |
 | `layout_value` | string | See rule below; also the value to write |
 

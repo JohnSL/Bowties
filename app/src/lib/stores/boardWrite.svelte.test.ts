@@ -117,3 +117,98 @@ describe('boardWriteStore', () => {
     expect(boardWriteStore.state).toEqual({ phase: 'closed' });
   });
 });
+
+describe('boardWriteStore writing', () => {
+  const KEY = '020157000001';
+  const DIFFERENT: BoardDto[] = [
+    {
+      nodeKey: KEY, status: 'compared', notComparableCount: 0,
+      differences: [
+        { path: ['A'], space: 253, offset: '0x00000000', elementType: 'int', boardValue: '1', layoutValue: '2' },
+      ],
+    },
+    { nodeKey: '020157000002', status: 'compared', differences: [], notComparableCount: 0 },
+    { nodeKey: '020157000003', status: 'skipped', reason: 'Offline' },
+  ];
+  const WRITTEN = [{ nodeKey: KEY, total: 1, written: 1, failures: [] }];
+  const started = (runId: string, stage: 'reading' | 'writing') => ({
+    runId, stage, kind: 'started' as const, nodeKeys: [KEY],
+  });
+  const compare = () => {
+    boardWriteStore.start('r1');
+    boardWriteStore.complete('r1', DIFFERENT);
+  };
+
+  beforeEach(() => {
+    boardWriteStore.resetForNewLayout();
+  });
+
+  it('counts the boards to overwrite only while their differences are shown', () => {
+    expect(boardWriteStore.overwriteCount).toBe(0);
+    compare();
+    expect(boardWriteStore.overwriteCount).toBe(1);
+    boardWriteStore.startWrite('w1');
+    expect(boardWriteStore.overwriteCount).toBe(0);
+  });
+
+  it('startWrite() starts only from a comparison', () => {
+    boardWriteStore.startWrite('w1');
+    boardWriteStore.start('r1');
+    boardWriteStore.startWrite('w1');
+    expect(boardWriteStore.state).toEqual({ phase: 'comparing', runId: 'r1', boards: [] });
+
+    boardWriteStore.complete('r1', DIFFERENT);
+    boardWriteStore.startWrite('w1');
+    expect(boardWriteStore.state).toEqual({ phase: 'writing', runId: 'w1', boards: [] });
+    expect(boardWriteStore.isOpen).toBe(true);
+    expect(boardWriteStore.isRunning).toBe(true);
+    expect(boardWriteStore.isCurrentRun('w1')).toBe(true);
+  });
+
+  it('applies progress only when the run id and stage fit the phase', () => {
+    boardWriteStore.start('r1');
+    boardWriteStore.reportProgress(started('r1', 'writing'));
+    expect(boardWriteStore.state).toEqual({ phase: 'comparing', runId: 'r1', boards: [] });
+
+    boardWriteStore.complete('r1', DIFFERENT);
+    boardWriteStore.startWrite('w1');
+    boardWriteStore.reportProgress(started('w1', 'reading'));
+    boardWriteStore.reportProgress(started('old', 'writing'));
+    expect(boardWriteStore.state).toEqual({ phase: 'writing', runId: 'w1', boards: [] });
+
+    boardWriteStore.reportProgress(started('w1', 'writing'));
+    expect(boardWriteStore.state).toEqual({
+      phase: 'writing', runId: 'w1', boards: [{ nodeKey: KEY, percentage: 0, status: 'waiting' }],
+    });
+  });
+
+  it('cannot be closed while writing, and completeWrite() shows the results', () => {
+    compare();
+    boardWriteStore.startWrite('w1');
+    boardWriteStore.close();
+    boardWriteStore.complete('w1', DIFFERENT);
+    boardWriteStore.completeWrite('old', WRITTEN);
+    expect(boardWriteStore.state.phase).toBe('writing');
+
+    boardWriteStore.completeWrite('w1', WRITTEN);
+    expect(boardWriteStore.state).toEqual({ phase: 'written', boards: WRITTEN });
+    expect(boardWriteStore.isOpen).toBe(true);
+    expect(boardWriteStore.isRunning).toBe(false);
+    boardWriteStore.close();
+    expect(boardWriteStore.state).toEqual({ phase: 'closed' });
+  });
+
+  it('fail() records a failed write, and a late result after a reset is ignored', () => {
+    compare();
+    boardWriteStore.startWrite('w1');
+    boardWriteStore.fail('w1', 'Nothing was written');
+    expect(boardWriteStore.state).toEqual({ phase: 'failed', message: 'Nothing was written' });
+
+    compare();
+    boardWriteStore.startWrite('w2');
+    boardWriteStore.resetForNewLayout();
+    boardWriteStore.completeWrite('w2', WRITTEN);
+    boardWriteStore.fail('w2', 'late');
+    expect(boardWriteStore.state).toEqual({ phase: 'closed' });
+  });
+});

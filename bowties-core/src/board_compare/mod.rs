@@ -21,6 +21,8 @@ pub struct FieldDifference {
     pub space: u8,
     pub address: u32,
     pub element_type: LeafType,
+    /// The field's size in bytes.
+    pub size: u32,
     pub board_value: String,
     /// The value as the layout states it.
     pub layout_value: String,
@@ -187,6 +189,7 @@ fn compare_field(leaf: &LeafNode, path: &[String], layout_value: Option<&str>) -
             space: leaf.space,
             address: leaf.address,
             element_type: leaf.element_type,
+            size: leaf.size,
             board_value: board.to_snapshot_string(),
             layout_value: layout_value.to_string(),
         }),
@@ -270,6 +273,7 @@ mod tests {
         space: u8,
         address: u32,
         element_type: LeafType,
+        size: u32,
         board_value: &str,
         layout_value: &str,
     ) -> FieldDifference {
@@ -278,6 +282,7 @@ mod tests {
             space,
             address,
             element_type,
+            size,
             board_value: board_value.to_string(),
             layout_value: layout_value.to_string(),
         }
@@ -313,9 +318,9 @@ mod tests {
             result,
             BoardFields {
                 differences: vec![
-                    difference("User/Level", 251, 0, LeafType::Int, "9", "8"),
-                    difference("Config/Mode", 253, 0, LeafType::Int, "1", "2"),
-                    difference("Config/Label", 253, 3, LeafType::String, "Yard", "Mill"),
+                    difference("User/Level", 251, 0, LeafType::Int, 1, "9", "8"),
+                    difference("Config/Mode", 253, 0, LeafType::Int, 1, "1", "2"),
+                    difference("Config/Label", 253, 3, LeafType::String, 8, "Yard", "Mill"),
                 ],
                 not_comparable: 1,
             }
@@ -341,7 +346,7 @@ mod tests {
         for name in ["Mode", "Alias"] {
             leaf(&mut board, name).value = Some(ConfigValue::Int { value: 1 });
         }
-        let mode = difference("Config/Mode", 253, 0, LeafType::Int, "1", "2");
+        let mode = difference("Config/Mode", 253, 0, LeafType::Int, 1, "1", "2");
 
         // One entry comparable.
         let mut saved = snapshot();
@@ -404,7 +409,7 @@ mod tests {
         assert_eq!(
             result,
             BoardFields {
-                differences: vec![difference("Config/Mode", 253, 6, LeafType::Int, "1", "2")],
+                differences: vec![difference("Config/Mode", 253, 6, LeafType::Int, 1, "1", "2")],
                 not_comparable: 0,
             }
         );
@@ -436,7 +441,7 @@ mod tests {
         assert_eq!(
             result,
             BoardFields {
-                differences: vec![difference("Config/Pin", 253, 1, LeafType::Int, "1", "2")],
+                differences: vec![difference("Config/Pin", 253, 1, LeafType::Int, 1, "1", "2")],
                 not_comparable: 2,
             }
         );

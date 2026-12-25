@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import type { BoardWriteProgress, CompareResult } from '$lib/api/boardWrite';
+import type { BoardDto, BoardWriteProgress, CompareResult, WriteResult } from '$lib/api/boardWrite';
 import { boardWriteStore } from '$lib/stores/boardWrite.svelte';
 import { BoardWriteOrchestrator, type BoardWriteDeps } from './boardWriteOrchestrator';
 
@@ -7,11 +7,16 @@ function harness(overrides: Partial<BoardWriteDeps> = {}) {
   let resolve: (r: CompareResult) => void = () => {};
   let reject: (e: unknown) => void = () => {};
   let n = 0;
+  let resolveWrite: (r: WriteResult) => void = () => {};
+  let rejectWrite: (e: unknown) => void = () => {};
   let report: (p: BoardWriteProgress) => void = () => {};
   const unlisten = vi.fn();
   const deps: BoardWriteDeps = {
     compareLayoutToBoards: vi.fn(
       (_runId: string) => new Promise<CompareResult>((res, rej) => { resolve = res; reject = rej; }),
+    ),
+    writeLayoutToBoards: vi.fn(
+      (_runId: string) => new Promise<WriteResult>((res, rej) => { resolveWrite = res; rejectWrite = rej; }),
     ),
     cancelConfigReading: vi.fn(async (_runId: string) => {}),
     listenBoardWriteProgress: vi.fn(async (handler: (p: BoardWriteProgress) => void) => {
@@ -31,6 +36,10 @@ function harness(overrides: Partial<BoardWriteDeps> = {}) {
     invoked: (times = 1) => vi.waitFor(() => expect(deps.compareLayoutToBoards).toHaveBeenCalledTimes(times)),
     finish: (r: CompareResult) => resolve(r),
     failWith: (e: unknown) => reject(e),
+    /** Wait until the backend has been asked to write. */
+    writeInvoked: () => vi.waitFor(() => expect(deps.writeLayoutToBoards).toHaveBeenCalledTimes(1)),
+    finishWrite: (r: WriteResult) => resolveWrite(r),
+    failWriteWith: (e: unknown) => rejectWrite(e),
   };
 }
 
@@ -218,5 +227,118 @@ describe('BoardWriteOrchestrator', () => {
     await h.orch.start();
     h.orch.close();
     expect(boardWriteStore.isOpen).toBe(false);
+  });
+});
+
+describe('BoardWriteOrchestrator overwrite', () => {
+  const KEY = '020157000001';
+  const difference = {
+    path: ['A'], space: 253, offset: '0x00000000', elementType: 'int' as const, boardValue: '1', layoutValue: '2',
+  };
+  const DIFFERENT: BoardDto[] = [{ nodeKey: KEY, status: 'compared', differences: [difference], notComparableCount: 0 }];
+  const WRITTEN = [{ nodeKey: KEY, total: 1, written: 1, failures: [] }];
+
+  beforeEach(() => {
+    boardWriteStore.resetForNewLayout();
+  });
+
+  async function compared(h: ReturnType<typeof harness>, boards: BoardDto[] = DIFFERENT) {
+    const run = h.orch.start();
+    await h.invoked();
+    h.finish({ kind: 'complete', boards });
+    await run;
+  }
+
+  it('writes under a fresh run id, records progress and shows the results', async () => {
+    const h = harness();
+    await compared(h);
+    h.unlisten.mockClear();
+
+    const run = h.orch.overwrite();
+    expect(boardWriteStore.state).toEqual({ phase: 'writing', runId: 'run-2', boards: [] });
+    await h.writeInvoked();
+    expect(h.deps.writeLayoutToBoards).toHaveBeenCalledWith('run-2');
+
+    h.report({ runId: 'run-2', stage: 'writing', kind: 'started', nodeKeys: [KEY] });
+    expect(boardWriteStore.state).toMatchObject({ boards: [{ nodeKey: KEY, status: 'waiting' }] });
+
+    h.finishWrite({ kind: 'finished', boards: WRITTEN });
+    await run;
+    expect(boardWriteStore.state).toEqual({ phase: 'written', boards: WRITTEN });
+    expect(h.unlisten).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['there is no comparison', null],
+    ['no board differs', [{ nodeKey: KEY, status: 'compared', differences: [], notComparableCount: 0 }] as BoardDto[]],
+  ])('does nothing when %s', async (_name, boards) => {
+    const h = harness();
+    if (boards) await compared(h, boards);
+    const before = boardWriteStore.state;
+    await h.orch.overwrite();
+    expect(boardWriteStore.state).toEqual(before);
+    expect(h.deps.writeLayoutToBoards).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a failed write', (h: ReturnType<typeof harness>) => h.finishWrite({ kind: 'failed', message: 'Layout changed' }), 'Layout changed'],
+    ['a thrown error', (h: ReturnType<typeof harness>) => h.failWriteWith('ipc broke'), 'ipc broke'],
+  ])('maps %s to failed', async (_name, end, message) => {
+    const h = harness();
+    await compared(h);
+    const run = h.orch.overwrite();
+    await h.writeInvoked();
+    end(h);
+    await run;
+    expect(boardWriteStore.state).toEqual({ phase: 'failed', message });
+  });
+
+  it('ignores another overwrite, start, compare again and cancel while writing', async () => {
+    const h = harness();
+    await compared(h);
+    void h.orch.overwrite();
+    await h.writeInvoked();
+
+    await h.orch.overwrite();
+    await h.orch.start();
+    await h.orch.compareAgain();
+    await h.orch.cancel();
+
+    expect(boardWriteStore.state).toEqual({ phase: 'writing', runId: 'run-2', boards: [] });
+    expect(h.deps.writeLayoutToBoards).toHaveBeenCalledTimes(1);
+    expect(h.deps.compareLayoutToBoards).toHaveBeenCalledTimes(1);
+    expect(h.deps.cancelConfigReading).not.toHaveBeenCalled();
+  });
+
+  it('sends nothing when the layout is reset while subscribing', async () => {
+    const h = harness();
+    await compared(h);
+    const unlisten = vi.fn();
+    let subscribe: () => void = () => {};
+    vi.mocked(h.deps.listenBoardWriteProgress).mockImplementation(
+      () => new Promise((res) => { subscribe = () => res(unlisten); }),
+    );
+
+    const run = h.orch.overwrite();
+    await h.orch.cancel();
+    boardWriteStore.resetForNewLayout();
+    subscribe();
+    await run;
+
+    expect(h.deps.writeLayoutToBoards).not.toHaveBeenCalled();
+    expect(boardWriteStore.state).toEqual({ phase: 'closed' });
+    expect(unlisten).toHaveBeenCalledTimes(1);
+  });
+
+  it('compareAgain() compares from the results', async () => {
+    const h = harness();
+    await compared(h);
+    const run = h.orch.overwrite();
+    await h.writeInvoked();
+    h.finishWrite({ kind: 'finished', boards: WRITTEN });
+    await run;
+
+    void h.orch.compareAgain();
+    expect(boardWriteStore.state).toEqual({ phase: 'comparing', runId: 'run-3', boards: [] });
   });
 });

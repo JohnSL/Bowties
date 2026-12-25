@@ -198,6 +198,18 @@ impl PeerError {
                 | PeerError::Timeout { .. }
         )
     }
+
+    /// The peer refused the request and sending it again will not help: the
+    /// error code has the permanent bit (0x1000) and not the temporary one
+    /// (0x2000) of S-9.7.3 §3.5.5.
+    pub fn is_permanent_refusal(&self) -> bool {
+        matches!(self, PeerError::Rejected { code, .. } if code & 0x3000 == 0x1000)
+    }
+
+    /// The peer refused a write because the address is read-only (0x1083).
+    pub fn is_read_only_refusal(&self) -> bool {
+        matches!(self, PeerError::Rejected { code: 0x1083, .. })
+    }
 }
 
 impl From<Error> for PeerError {
@@ -2224,6 +2236,25 @@ impl PeerSession {
 #[cfg(test)]
 mod classifier_tests {
     use super::PeerError;
+
+    #[test]
+    fn refusals_are_told_apart_by_their_error_code() {
+        // (code, permanent, read-only)
+        for (code, permanent, read_only) in [
+            (0x1083, true, true),
+            (0x1000, true, false),
+            (0x1081, true, false),
+            (0x2000, false, false),
+            (0x0000, false, false),
+        ] {
+            let error = PeerError::Rejected { mti: 0x1C48, code };
+            assert_eq!(error.is_permanent_refusal(), permanent, "code {code:#06x}");
+            assert_eq!(error.is_read_only_refusal(), read_only, "code {code:#06x}");
+        }
+        let error = PeerError::Protocol("0x1083".into());
+        assert!(!error.is_permanent_refusal());
+        assert!(!error.is_read_only_refusal());
+    }
 
     #[test]
     fn our_fault_live_wire_covers_live_wire_faults() {

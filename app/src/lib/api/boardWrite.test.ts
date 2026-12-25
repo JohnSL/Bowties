@@ -7,7 +7,9 @@ const listenMock = vi.hoisted(() => vi.fn());
 vi.mock('@tauri-apps/api/core', () => ({ invoke: invokeMock }));
 vi.mock('@tauri-apps/api/event', () => ({ listen: listenMock }));
 
-const { compareLayoutToBoards, listenBoardWriteProgress } = await import('$lib/api/boardWrite');
+const { compareLayoutToBoards, listenBoardWriteProgress, writeLayoutToBoards } = await import(
+  '$lib/api/boardWrite'
+);
 
 describe('board write IPC wrappers', () => {
   beforeEach(() => {
@@ -20,6 +22,13 @@ describe('board write IPC wrappers', () => {
     invokeMock.mockResolvedValue(result);
     await expect(compareLayoutToBoards('run-1')).resolves.toEqual(result);
     expect(invokeMock).toHaveBeenCalledWith('compare_layout_to_boards', { runId: 'run-1' });
+  });
+
+  it('writeLayoutToBoards sends the run id and returns the typed result', async () => {
+    const result = { kind: 'finished', boards: [{ nodeKey: '020157000001', total: 2, written: 1, failures: [{ path: ['A'], message: 'refused' }] }] };
+    invokeMock.mockResolvedValue(result);
+    await expect(writeLayoutToBoards('run-1')).resolves.toEqual(result);
+    expect(invokeMock).toHaveBeenCalledWith('write_layout_to_boards', { runId: 'run-1' });
   });
 
   it('listenBoardWriteProgress subscribes to board-write-progress and hands the payload to the handler', async () => {

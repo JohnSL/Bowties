@@ -1,5 +1,6 @@
-//! Sync Panel writer — classifies Pending Change rows against the bus and
-//! applies chosen rows, behind a [`MemoryPort`].
+//! The single configuration writer, behind a [`MemoryPort`]: classifies
+//! Pending Change rows against the bus, applies chosen rows, writes the rows a
+//! Save recorded, and writes a compared board's differences.
 //!
 //! Extracted from `app/src-tauri/src/commands/sync_panel.rs` so the decision
 //! logic (which rows are already applied, clean, conflicting or missing; which
@@ -15,7 +16,9 @@ use crate::field_codec;
 use crate::layout::node_snapshot::NodeSnapshot;
 use crate::memory_image::MemoryImage;
 use crate::layout::pending_changes::{PendingChange, PendingChangeKind, PendingChangeStatus};
-use crate::node_tree::ConfigValue;
+use crate::node_tree::{ConfigValue, LeafType};
+
+use crate::board_compare::FieldDifference;
 
 use super::classifier::{
     build_sync_row, classify_sync_row, ApplySyncFailure, ApplySyncResult, SyncClassification,
@@ -24,6 +27,7 @@ use super::classifier::{
 use super::field_meta::{
     fallback_field_label, field_meta_to_leaf, find_field_meta_in_cdi, find_snapshot_field_label,
     parse_offset, raw_bytes_to_value_string, resolve_snapshot_node_name, string_to_config_value,
+    FieldMeta,
 };
 use super::read_plan::{plan_reads, ReadItem};
 
@@ -44,6 +48,30 @@ pub enum BusNodeError {
 pub struct LayoutNodeResources {
     pub snapshot: NodeSnapshot,
     pub cdi: Cdi,
+}
+
+/// Why a board did not take a write, with the message to show for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WriteFailure {
+    /// The board refused because the address is read-only.
+    ReadOnly { message: String },
+    /// The board refused for another permanent reason.
+    Refused { message: String },
+    /// The write did not get through, or may succeed if sent again.
+    Other { message: String },
+}
+
+impl From<lcc_rs::PeerError> for WriteFailure {
+    fn from(error: lcc_rs::PeerError) -> Self {
+        let message = error.to_string();
+        if error.is_read_only_refusal() {
+            Self::ReadOnly { message }
+        } else if error.is_permanent_refusal() {
+            Self::Refused { message }
+        } else {
+            Self::Other { message }
+        }
+    }
 }
 
 /// Boundary to the live network and the layout files. The app adapts its peer
@@ -75,7 +103,7 @@ pub trait MemoryPort {
         address: u32,
         data: Vec<u8>,
         timeout_ms: u64,
-    ) -> Result<(), String>;
+    ) -> Result<(), WriteFailure>;
 }
 
 /// Result of classifying the pending rows against the bus.
@@ -210,8 +238,16 @@ pub async fn classify_session<P: MemoryPort>(
             continue;
         }
 
-        let space = change.space.unwrap_or(0);
-        let address = change.offset.as_deref().and_then(parse_offset).unwrap_or(0);
+        let Some((space, address)) = change_address(change) else {
+            node_missing_rows.push(sync_row(
+                change,
+                node_name,
+                field_label,
+                None,
+                Some(NO_ADDRESS.to_string()),
+            ));
+            continue;
+        };
 
         let cdi = match resources {
             Some(resources) => &resources.cdi,
@@ -332,7 +368,7 @@ pub async fn classify_session<P: MemoryPort>(
 pub enum LeafUpdate {
     /// The board took the value: commit it to the tree leaf.
     Commit { node_key: String, space: u8, address: u32, value: ConfigValue },
-    /// The board refused the write as read-only (0x1083): mark the leaf read-only.
+    /// The board refused the write as read-only: mark the leaf read-only.
     MarkReadOnly { node_key: String, space: u8, address: u32 },
 }
 
@@ -381,68 +417,128 @@ pub fn changed_node_keys(updates: &[LeafUpdate]) -> Vec<String> {
     keys
 }
 
-/// A Config row resolved to the bytes to write.
-struct PreparedWrite {
-    node_key: String,
+/// One field to write, with everything needed to send its value.
+struct ResolvedField<'a> {
+    node_key: &'a str,
     space: u8,
     address: u32,
-    config_val: ConfigValue,
-    bytes: Vec<u8>,
+    element_type: LeafType,
+    size: u32,
+    value: &'a str,
 }
 
-/// Resolve a Config row to its node, field metadata and bytes: the node must be
-/// on the bus with a peer session, and the planned value must convert.
-async fn prepare_write<P: MemoryPort>(
-    port: &P,
-    change: &PendingChange,
-    cdi_cache: &mut HashMap<String, Cdi>,
-) -> Result<PreparedWrite, String> {
-    let node_key = match &change.node_key {
-        Some(key) => key.clone(),
-        None => return Err("No node ID on change".to_string()),
-    };
+/// Why [`write_field`] did not write.
+enum FieldWriteError {
+    /// Nothing was sent: the board cannot be reached or the value does not convert.
+    NotSent(String),
+    Failed(WriteFailure),
+}
 
-    // Synthesized (placeholder) nodes cannot be written to the bus.
-    if let Err(e) = port.resolve_bus_node(&node_key).await {
+const NO_ADDRESS: &str = "Change has no memory space or address";
+
+/// Where a Config row's field is, or `None` when the row does not say.
+fn change_address(change: &PendingChange) -> Option<(u8, u32)> {
+    Some((change.space?, parse_offset(change.offset.as_deref()?)?))
+}
+
+/// Confirm the node is on the bus with a peer session. Synthesized
+/// (placeholder) nodes cannot be written to the bus.
+async fn check_reachable<P: MemoryPort>(port: &P, node_key: &str) -> Result<(), String> {
+    if let Err(e) = port.resolve_bus_node(node_key).await {
         return Err(match e {
             BusNodeError::NotOnBus => format!("Node not found on bus: {}", node_key),
             BusNodeError::InvalidNodeKey => format!("Invalid node key: {}", node_key),
         });
     }
-    port.peer_session_ready(&node_key).await?;
+    port.peer_session_ready(node_key).await
+}
 
-    let space = change.space.unwrap_or(0);
-    let address = change.offset.as_deref().and_then(parse_offset).unwrap_or(0);
+/// Find a Config row's field definition in the layout CDI.
+fn find_change_field<'a, P: MemoryPort>(
+    port: &P,
+    change: &'a PendingChange,
+    node_key: &'a str,
+    cdi_cache: &mut HashMap<String, Cdi>,
+) -> Result<ResolvedField<'a>, String> {
+    let (space, address) = change_address(change).ok_or_else(|| NO_ADDRESS.to_string())?;
 
-    // Resolve field metadata from layout CDI
-    if !cdi_cache.contains_key(&node_key) {
+    if !cdi_cache.contains_key(node_key) {
         let res = port
-            .load_layout_resources(&node_key)
+            .load_layout_resources(node_key)
             .map_err(|e| format!("CDI unavailable: {}", e))?;
-        cdi_cache.insert(node_key.clone(), res.cdi);
+        cdi_cache.insert(node_key.to_string(), res.cdi);
     }
-    let cdi = &cdi_cache[&node_key];
 
-    let meta = find_field_meta_in_cdi(cdi, space, address).ok_or_else(|| {
+    let meta = find_field_meta_in_cdi(&cdi_cache[node_key], space, address).ok_or_else(|| {
         format!("Field not found in CDI at space={} address={:#010x}", space, address)
     })?;
 
-    // Build a synthetic leaf for value conversion
-    let config_val = planned_config_value(&meta, space, address, &change.planned_value).ok_or_else(|| {
-        format!(
-            "Cannot convert planned value '{}' to bytes for leaf type {:?}",
-            change.planned_value, meta.leaf_type
-        )
-    })?;
-    let bytes = field_codec::encode(&config_val, meta.size);
+    Ok(ResolvedField {
+        node_key,
+        space,
+        address,
+        element_type: meta.leaf_type,
+        size: meta.size,
+        value: &change.planned_value,
+    })
+}
 
-    Ok(PreparedWrite { node_key, space, address, config_val, bytes })
+/// Resolve a Config row for Save and Sync to Bus. A board that cannot be
+/// reached is reported ahead of a field that cannot be resolved.
+async fn resolve_change<'a, P: MemoryPort>(
+    port: &P,
+    change: &'a PendingChange,
+    cdi_cache: &mut HashMap<String, Cdi>,
+) -> Result<ResolvedField<'a>, String> {
+    let node_key = change
+        .node_key
+        .as_deref()
+        .ok_or_else(|| "No node ID on change".to_string())?;
+    match find_change_field(port, change, node_key, cdi_cache) {
+        Ok(field) => Ok(field),
+        Err(reason) => {
+            check_reachable(port, node_key).await?;
+            Err(reason)
+        }
+    }
+}
+
+/// The one step that writes a configuration field: check the board can be
+/// reached, convert the value, encode it and send it. Returns the value written.
+async fn write_field<P: MemoryPort>(
+    port: &P,
+    field: &ResolvedField<'_>,
+) -> Result<ConfigValue, FieldWriteError> {
+    check_reachable(port, field.node_key)
+        .await
+        .map_err(FieldWriteError::NotSent)?;
+    let meta = FieldMeta {
+        leaf_type: field.element_type,
+        size: field.size,
+        field_label: String::new(),
+    };
+    let value = planned_config_value(&meta, field.space, field.address, field.value).ok_or_else(|| {
+        FieldWriteError::NotSent(format!(
+            "Cannot convert planned value '{}' to bytes for leaf type {:?}",
+            field.value, field.element_type
+        ))
+    })?;
+    port.write_memory(
+        field.node_key,
+        field.space,
+        field.address,
+        field_codec::encode(&value, field.size),
+        SYNC_MEMORY_TIMEOUT_MS,
+    )
+    .await
+    .map_err(FieldWriteError::Failed)?;
+    Ok(value)
 }
 
 /// The planned value as the typed config value its field holds, or `None` when
 /// it does not convert.
 fn planned_config_value(
-    meta: &crate::sync::field_meta::FieldMeta,
+    meta: &FieldMeta,
     space: u8,
     address: u32,
     planned_value: &str,
@@ -451,45 +547,29 @@ fn planned_config_value(
     string_to_config_value(planned_value, &leaf)
 }
 
-async fn write_prepared<P: MemoryPort>(port: &P, prepared: &PreparedWrite) -> Result<(), String> {
-    port.write_memory(
-        &prepared.node_key,
-        prepared.space,
-        prepared.address,
-        prepared.bytes.clone(),
-        SYNC_MEMORY_TIMEOUT_MS,
-    )
-    .await
-}
-
-/// Error 0x1083 = read-only field (FR-017b).
-fn is_read_only_error(err: &str) -> bool {
-    err.contains("1083")
-}
-
-fn baseline_update_for(change: &PendingChange, prepared: &PreparedWrite) -> Option<BaselineUpdate> {
+fn baseline_update_for(change: &PendingChange, field: &ResolvedField) -> Option<BaselineUpdate> {
     change.offset.as_ref().map(|offset| BaselineUpdate {
-        node_key: prepared.node_key.clone(),
-        space: prepared.space,
+        node_key: field.node_key.to_string(),
+        space: field.space,
         offset: offset.clone(),
         planned_value: change.planned_value.clone(),
     })
 }
 
-fn commit_update(prepared: PreparedWrite) -> LeafUpdate {
+fn commit_update(field: &ResolvedField, value: ConfigValue) -> LeafUpdate {
     LeafUpdate::Commit {
-        node_key: prepared.node_key,
-        space: prepared.space,
-        address: prepared.address,
-        value: prepared.config_val,
+        node_key: field.node_key.to_string(),
+        space: field.space,
+        address: field.address,
+        value,
     }
 }
 
-fn mark_read_only_update(prepared: &PreparedWrite) -> LeafUpdate {
+fn mark_read_only_update(field: &ResolvedField) -> LeafUpdate {
     LeafUpdate::MarkReadOnly {
-        node_key: prepared.node_key.clone(),
-        space: prepared.space,
-        address: prepared.address,
+        node_key: field.node_key.to_string(),
+        space: field.space,
+        address: field.address,
     }
 }
 
@@ -530,26 +610,31 @@ pub async fn apply_changes<P: MemoryPort>(
             continue;
         }
 
-        let prepared = match prepare_write(port, change, &mut cdi_cache).await {
-            Ok(p) => p,
+        let field = match resolve_change(port, change, &mut cdi_cache).await {
+            Ok(field) => field,
             Err(reason) => fail!(change_id, reason),
         };
 
-        match write_prepared(port, &prepared).await {
-            Ok(()) => {
+        match write_field(port, &field).await {
+            Ok(value) => {
                 applied.push(change_id.clone());
-                nodes_written.insert(prepared.node_key.clone());
-                baseline_updates.extend(baseline_update_for(change, &prepared));
-                leaf_updates.push(commit_update(prepared));
+                nodes_written.insert(field.node_key.to_string());
+                baseline_updates.extend(baseline_update_for(change, &field));
+                leaf_updates.push(commit_update(&field, value));
             }
-            Err(err_str) => {
-                // Error 0x1083 = read-only field (FR-017b)
-                if is_read_only_error(&err_str) {
-                    read_only_cleared.push(change_id.clone());
-                    leaf_updates.push(mark_read_only_update(&prepared));
-                } else {
-                    failed.push(ApplySyncFailure { change_id: change_id.clone(), reason: err_str });
-                }
+            // FR-017b: a read-only field is cleared and marked, not failed.
+            Err(FieldWriteError::Failed(WriteFailure::ReadOnly { .. })) => {
+                read_only_cleared.push(change_id.clone());
+                leaf_updates.push(mark_read_only_update(&field));
+            }
+            Err(
+                FieldWriteError::NotSent(reason)
+                | FieldWriteError::Failed(
+                    WriteFailure::Refused { message: reason }
+                    | WriteFailure::Other { message: reason },
+                ),
+            ) => {
+                failed.push(ApplySyncFailure { change_id: change_id.clone(), reason });
             }
         }
     }
@@ -614,29 +699,35 @@ pub async fn write_recorded_changes<P: MemoryPort>(
         .iter()
         .filter(|r| r.kind == PendingChangeKind::Config && recorded_ids.contains(&r.change_id))
     {
-        let prepared = match prepare_write(port, row, &mut cdi_cache).await {
-            Ok(prepared) => prepared,
+        let field = match resolve_change(port, row, &mut cdi_cache).await {
+            Ok(field) => field,
             Err(reason) => {
                 keep(&mut updated, row, reason);
                 out.counts.failed += 1;
                 continue;
             }
         };
-        match write_prepared(port, &prepared).await {
-            Ok(()) => {
-                out.nodes_written.insert(prepared.node_key.clone());
+        match write_field(port, &field).await {
+            Ok(value) => {
+                out.nodes_written.insert(field.node_key.to_string());
                 out.cleared_ids.insert(row.change_id.clone());
-                out.baseline_updates.extend(baseline_update_for(row, &prepared));
-                out.leaf_updates.push(commit_update(prepared));
+                out.baseline_updates.extend(baseline_update_for(row, &field));
+                out.leaf_updates.push(commit_update(&field, value));
                 out.counts.written += 1;
             }
-            Err(err) if is_read_only_error(&err) => {
+            Err(FieldWriteError::Failed(WriteFailure::ReadOnly { .. })) => {
                 out.cleared_ids.insert(row.change_id.clone());
-                out.leaf_updates.push(mark_read_only_update(&prepared));
+                out.leaf_updates.push(mark_read_only_update(&field));
                 out.counts.read_only += 1;
             }
-            Err(err) => {
-                keep(&mut updated, row, err);
+            Err(
+                FieldWriteError::NotSent(reason)
+                | FieldWriteError::Failed(
+                    WriteFailure::Refused { message: reason }
+                    | WriteFailure::Other { message: reason },
+                ),
+            ) => {
+                keep(&mut updated, row, reason);
                 out.counts.failed += 1;
             }
         }
@@ -652,6 +743,68 @@ pub async fn write_recorded_changes<P: MemoryPort>(
         .filter_map(|r| updated.remove(&r.change_id))
         .collect();
     out
+}
+
+/// A field [`write_board_fields`] could not write.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FieldFailure {
+    /// Snapshot named path, ending in the leaf name.
+    pub path: Vec<String>,
+    pub message: String,
+}
+
+/// What [`write_board_fields`] did. Fields left untried after the board ended
+/// are in neither count.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BoardWriteResult {
+    pub written: usize,
+    pub failures: Vec<FieldFailure>,
+}
+
+/// Write the layout value of each difference to one board, in the given
+/// order, using the field definition the comparison used. A permanently refused
+/// field is recorded and the next one is tried; any other failure ends the
+/// board. `on_progress` gets the fields attempted and the total, starting at 0.
+pub async fn write_board_fields<P: MemoryPort>(
+    port: &P,
+    node_key: &str,
+    differences: &[FieldDifference],
+    on_progress: impl Fn(usize, usize),
+) -> BoardWriteResult {
+    let total = differences.len();
+    let mut result = BoardWriteResult::default();
+    on_progress(0, total);
+    for (index, difference) in differences.iter().enumerate() {
+        let field = ResolvedField {
+            node_key,
+            space: difference.space,
+            address: difference.address,
+            element_type: difference.element_type,
+            size: difference.size,
+            value: &difference.layout_value,
+        };
+        let failure = match write_field(port, &field).await {
+            Ok(_) => {
+                result.written += 1;
+                None
+            }
+            Err(FieldWriteError::Failed(
+                WriteFailure::ReadOnly { message } | WriteFailure::Refused { message },
+            )) => Some((message, false)),
+            Err(
+                FieldWriteError::NotSent(message)
+                | FieldWriteError::Failed(WriteFailure::Other { message }),
+            ) => Some((message, true)),
+        };
+        on_progress(index + 1, total);
+        if let Some((message, ends_board)) = failure {
+            result.failures.push(FieldFailure { path: difference.path.clone(), message });
+            if ends_board {
+                break;
+            }
+        }
+    }
+    result
 }
 
 #[cfg(test)]
@@ -736,13 +889,15 @@ mod tests {
     struct FakePort {
         on_bus: bool,
         reads: HashMap<(u8, u32), Result<Vec<u8>, String>>,
-        write_results: HashMap<(u8, u32), Result<(), String>>,
+        write_results: HashMap<(u8, u32), Result<(), WriteFailure>>,
         cdi: Option<Cdi>,
         /// Contiguous node memory served by address: start, bytes, and the
         /// most bytes one reply carries.
         memory: Option<(u32, Vec<u8>, usize)>,
         read_calls: RefCell<Vec<(u8, u32, u8, u64)>>,
         write_calls: RefCell<Vec<(u8, u32, Vec<u8>, u64)>>,
+        resource_loads: std::cell::Cell<usize>,
+        session_error: Option<String>,
     }
 
     impl FakePort {
@@ -753,6 +908,7 @@ mod tests {
 
     impl MemoryPort for FakePort {
         fn load_layout_resources(&self, node_key: &str) -> Result<LayoutNodeResources, String> {
+            self.resource_loads.set(self.resource_loads.get() + 1);
             Ok(LayoutNodeResources {
                 snapshot: snapshot(node_key),
                 cdi: self.cdi.clone().unwrap_or_else(cdi),
@@ -764,7 +920,7 @@ mod tests {
         }
 
         async fn peer_session_ready(&self, _node_key: &str) -> Result<(), String> {
-            Ok(())
+            self.session_error.clone().map_or(Ok(()), Err)
         }
 
         async fn read_memory(
@@ -791,7 +947,7 @@ mod tests {
             address: u32,
             data: Vec<u8>,
             timeout_ms: u64,
-        ) -> Result<(), String> {
+        ) -> Result<(), WriteFailure> {
             self.write_calls.borrow_mut().push((space, address, data.clone(), timeout_ms));
             let result = self.write_results.get(&(space, address)).cloned().unwrap_or(Ok(()));
             result
@@ -1027,6 +1183,14 @@ mod tests {
         assert!(port.read_calls.borrow().is_empty());
     }
 
+    fn other(message: &str) -> Result<(), WriteFailure> {
+        Err(WriteFailure::Other { message: message.to_string() })
+    }
+
+    fn rejected(code: u16) -> Result<(), WriteFailure> {
+        Err(lcc_rs::PeerError::Rejected { mti: 0x19068, code }.into())
+    }
+
     fn apply_ids(ids: &[&str]) -> Vec<String> {
         ids.iter().map(|s| s.to_string()).collect()
     }
@@ -1113,7 +1277,7 @@ mod tests {
     #[tokio::test]
     async fn error_1083_clears_row_and_marks_field_read_only() {
         let mut port = FakePort::on_bus();
-        port.write_results.insert((253, 0x10), Err("Write rejected: error 0x1083".to_string()));
+        port.write_results.insert((253, 0x10), rejected(0x1083));
         let rows = [change("r1", "0x00000010", "10", "20")];
         let out = apply_changes(&port, &rows, &apply_ids(&["r1"]), &[]).await;
 
@@ -1132,7 +1296,7 @@ mod tests {
     #[tokio::test]
     async fn other_write_error_leaves_row_pending_and_counts_as_failed_with_reason() {
         let mut port = FakePort::on_bus();
-        port.write_results.insert((253, 0x10), Err("timeout".to_string()));
+        port.write_results.insert((253, 0x10), other("timeout"));
         let rows = [change("r1", "0x00000010", "10", "20")];
         let out = apply_changes(&port, &rows, &apply_ids(&["r1"]), &[]).await;
 
@@ -1164,6 +1328,57 @@ mod tests {
         assert_eq!(out.result.applied, vec!["r1".to_string()]);
         assert!(port.write_calls.borrow().is_empty());
         assert!(out.baseline_updates.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_failure_that_is_not_a_refusal_keeps_the_row_whatever_its_text_says() {
+        let message = "Node not on bus: 050201010830";
+        let mut port = FakePort::on_bus();
+        port.write_results.insert((253, 0x10), other(message));
+        let rows = [change("r1", "0x00000010", "10", "20")];
+
+        let saved = write_recorded_changes(&port, &rows, &ids(&["r1"])).await;
+        let synced = apply_changes(&port, &rows, &apply_ids(&["r1"]), &[]).await;
+
+        assert!(saved.cleared_ids.is_empty());
+        assert!(saved.leaf_updates.is_empty());
+        assert_eq!(saved.updated_rows[0].error.as_deref(), Some(message));
+        assert!(synced.cleared_ids().is_empty());
+        assert!(synced.leaf_updates.is_empty());
+        assert_eq!(synced.result.failed[0].reason, message);
+    }
+
+    #[tokio::test]
+    async fn a_change_without_a_memory_space_or_address_fails_instead_of_using_zero() {
+        const REASON: &str = "Change has no memory space or address";
+        let mut no_space = change("r1", "0x00000000", "0", "7");
+        no_space.space = None;
+        let mut no_offset = change("r2", "0x00000000", "0", "7");
+        no_offset.offset = None;
+        let bad_offset = change("r3", "soon", "0", "7");
+        let rows = [no_space, no_offset, bad_offset];
+        let mut port = FakePort::on_bus();
+        // A field at space 253, address 0.
+        port.cdi = Some(many_int_cdi(1));
+        port.reads.insert((253, 0), Ok(vec![0, 0]));
+
+        let saved = write_recorded_changes(&port, &rows, &ids(&["r1", "r2", "r3"])).await;
+        let synced = apply_changes(&port, &rows, &apply_ids(&["r1", "r2", "r3"]), &[]).await;
+        let session = classify_session(&port, &rows).await.session;
+
+        assert!(port.write_calls.borrow().is_empty());
+        assert!(port.read_calls.borrow().is_empty());
+        let reasons: Vec<_> = saved.updated_rows.iter().map(|r| r.error.as_deref()).collect();
+        assert_eq!(reasons, vec![Some(REASON); 3]);
+        let reasons: Vec<_> = synced.result.failed.iter().map(|f| f.reason.as_str()).collect();
+        assert_eq!(reasons, vec![REASON; 3]);
+        let reasons: Vec<_> = session.node_missing_rows.iter().map(|r| r.error.as_deref()).collect();
+        assert_eq!(reasons, vec![Some(REASON); 3]);
+
+        // A board that is not on the bus is still reported first.
+        port.on_bus = false;
+        let synced = apply_changes(&port, &rows, &apply_ids(&["r2"]), &[]).await;
+        assert_eq!(synced.result.failed[0].reason, format!("Node not found on bus: {NODE}"));
     }
 
     // ---- write_recorded_changes (Save path) ----
@@ -1215,7 +1430,7 @@ mod tests {
     #[tokio::test]
     async fn error_1083_clears_the_row_and_marks_the_field_read_only() {
         let mut port = FakePort::on_bus();
-        port.write_results.insert((253, 0x10), Err("Write rejected: error 0x1083".to_string()));
+        port.write_results.insert((253, 0x10), rejected(0x1083));
         let rows = [change("r1", "0x00000010", "10", "20")];
         let out = write_recorded_changes(&port, &rows, &ids(&["r1"])).await;
 
@@ -1231,7 +1446,7 @@ mod tests {
     #[tokio::test]
     async fn other_write_error_keeps_the_row_failed_with_the_reason() {
         let mut port = FakePort::on_bus();
-        port.write_results.insert((253, 0x10), Err("timeout".to_string()));
+        port.write_results.insert((253, 0x10), other("timeout"));
         let rows = [change("r1", "0x00000010", "10", "20")];
         let out = write_recorded_changes(&port, &rows, &ids(&["r1"])).await;
 
@@ -1242,6 +1457,121 @@ mod tests {
         assert!(out.baseline_updates.is_empty());
         assert_eq!(out.counts.failed, 1);
         assert_eq!(out.counts.waiting, 1);
+    }
+
+    // ---- write_board_fields (overwrite path) ----
+
+    fn difference(address: u32, element_type: LeafType, size: u32, value: &str) -> FieldDifference {
+        FieldDifference {
+            path: vec!["Config".to_string(), format!("F{address}")],
+            space: 253,
+            address,
+            element_type,
+            size,
+            board_value: "old".to_string(),
+            layout_value: value.to_string(),
+        }
+    }
+
+    fn failure(address: u32, message: &str) -> FieldFailure {
+        FieldFailure {
+            path: vec!["Config".to_string(), format!("F{address}")],
+            message: message.to_string(),
+        }
+    }
+
+    async fn overwrite(
+        port: &FakePort,
+        differences: &[FieldDifference],
+    ) -> (BoardWriteResult, Vec<(usize, usize)>) {
+        let progress = RefCell::new(Vec::new());
+        let result = write_board_fields(port, NODE, differences, |done, total| {
+            progress.borrow_mut().push((done, total))
+        })
+        .await;
+        (result, progress.into_inner())
+    }
+
+    #[tokio::test]
+    async fn an_overwrite_writes_the_listed_fields_in_order_as_each_difference_describes_them() {
+        let mut port = FakePort::on_bus();
+        // The CDI has a 2-byte integer at address 0; the difference says 4.
+        port.cdi = Some(many_int_cdi(4));
+        let differences = [
+            difference(6, LeafType::String, 4, "ab"),
+            difference(0, LeafType::Int, 4, "7"),
+        ];
+
+        let (result, progress) = overwrite(&port, &differences).await;
+
+        assert_eq!(result, BoardWriteResult { written: 2, failures: vec![] });
+        assert_eq!(
+            port.write_calls.borrow().as_slice(),
+            &[(253, 6, b"ab\0\0".to_vec(), 3000), (253, 0, vec![0, 0, 0, 7], 3000)]
+        );
+        assert_eq!(progress, vec![(0, 2), (1, 2), (2, 2)]);
+        assert_eq!(port.resource_loads.get(), 0);
+        assert!(port.read_calls.borrow().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_permanently_refused_field_does_not_stop_the_boards_other_fields() {
+        let mut port = FakePort::on_bus();
+        port.write_results.insert((253, 0), rejected(0x1083));
+        port.write_results.insert((253, 2), rejected(0x1081));
+        let differences = [0, 2, 4].map(|address| difference(address, LeafType::Int, 2, "7"));
+
+        let (result, progress) = overwrite(&port, &differences).await;
+
+        assert_eq!(result.written, 1);
+        assert_eq!(
+            result.failures,
+            vec![
+                failure(0, "peer rejected: mti=0x19068 code=0x1083"),
+                failure(2, "peer rejected: mti=0x19068 code=0x1081"),
+            ]
+        );
+        assert_eq!(progress, vec![(0, 3), (1, 3), (2, 3), (3, 3)]);
+    }
+
+    #[tokio::test]
+    async fn any_other_failure_ends_the_board() {
+        let timeout: Result<(), WriteFailure> = Err(lcc_rs::PeerError::Timeout {
+            operation: "write".to_string(),
+            elapsed_ms: 3000,
+        }
+        .into());
+        let off_bus = FakePort::default();
+        let mut no_session = FakePort::on_bus();
+        no_session.session_error = Some("no session".to_string());
+        let with_write = |result: Result<(), WriteFailure>| {
+            let mut port = FakePort::on_bus();
+            port.write_results.insert((253, 2), result);
+            port
+        };
+        let not_on_bus = format!("Node not found on bus: {NODE}");
+        let not_a_number =
+            "Cannot convert planned value 'soon' to bytes for leaf type Int".to_string();
+        // (port, second value, written, failing address, message)
+        let cases = [
+            (with_write(rejected(0x2000)), "7", 1, 2, "peer rejected: mti=0x19068 code=0x2000"),
+            (with_write(timeout), "7", 1, 2, "timeout during write after 3000ms"),
+            (FakePort::on_bus(), "soon", 1, 2, not_a_number.as_str()),
+            (off_bus, "7", 0, 0, not_on_bus.as_str()),
+            (no_session, "7", 0, 0, "no session"),
+        ];
+        for (port, second, written, address, message) in cases {
+            let differences = [(0, "7"), (2, second), (4, "7")]
+                .map(|(address, value)| difference(address, LeafType::Int, 2, value));
+
+            let (result, progress) = overwrite(&port, &differences).await;
+
+            let expected =
+                BoardWriteResult { written, failures: vec![failure(address, message)] };
+            assert_eq!(result, expected, "{message}");
+            assert_eq!(progress.last(), Some(&(written + 1, 3)), "{message}");
+            assert!(port.write_calls.borrow().iter().all(|call| call.1 != 4), "{message}");
+        }
     }
 
     fn many_int_cdi(n: usize) -> Cdi {

@@ -4,15 +4,16 @@
  *
  * Owner of the deterministic transitions only; the start check and the backend
  * calls belong to `boardWriteOrchestrator`. A result for a run id that is not
- * the current one is ignored, and a comparison cannot be closed while it runs.
+ * the current one is ignored, and a comparison or a write cannot be closed while
+ * it runs.
  *
  * Lifecycle: closed on `resetForNewLayout`, from any phase, so a late result is
  * dropped.
  */
 
-import type { BoardDto, BoardWriteProgress } from '$lib/api/boardWrite';
+import type { BoardDto, BoardWriteDto, BoardWriteProgress } from '$lib/api/boardWrite';
 
-/** How far one board's read has got. */
+/** How far one board's read or write has got. */
 export interface BoardProgress {
   nodeKey: string;
   /** Whole number, 0-100. */
@@ -27,6 +28,9 @@ export type BoardWriteState =
   /** `boards` is empty until the run says which boards it will read. */
   | { phase: 'comparing'; runId: string; boards: BoardProgress[] }
   | { phase: 'compared'; boards: BoardDto[] }
+  /** `boards` is empty until the run says which boards it will write. */
+  | { phase: 'writing'; runId: string; boards: BoardProgress[] }
+  | { phase: 'written'; boards: BoardWriteDto[] }
   | { phase: 'failed'; message: string };
 
 function applyProgress(boards: BoardProgress[], event: BoardWriteProgress): BoardProgress[] {
@@ -56,6 +60,23 @@ class BoardWriteStore {
     return this._state.phase !== 'closed';
   }
 
+  /** A comparison or a write is under way. */
+  get isRunning(): boolean {
+    return this._state.phase === 'comparing' || this._state.phase === 'writing';
+  }
+
+  /** How many compared boards have differences to overwrite. */
+  get overwriteCount(): number {
+    const state = this._state;
+    if (state.phase !== 'compared') return 0;
+    return state.boards.filter((b) => b.status === 'compared' && b.differences.length > 0).length;
+  }
+
+  isCurrentRun(runId: string): boolean {
+    const state = this._state;
+    return (state.phase === 'comparing' || state.phase === 'writing') && state.runId === runId;
+  }
+
   block(message: string): void {
     this._state = { phase: 'blocked', message };
   }
@@ -64,30 +85,40 @@ class BoardWriteStore {
     this._state = { phase: 'comparing', runId, boards: [] };
   }
 
+  startWrite(runId: string): void {
+    if (this._state.phase === 'compared') this._state = { phase: 'writing', runId, boards: [] };
+  }
+
   reportProgress(progress: BoardWriteProgress): void {
     const state = this._state;
-    if (state.phase !== 'comparing' || state.runId !== progress.runId) return;
+    if (state.phase !== 'comparing' && state.phase !== 'writing') return;
+    const stage = state.phase === 'comparing' ? 'reading' : 'writing';
+    if (state.runId !== progress.runId || progress.stage !== stage) return;
     this._state = { ...state, boards: applyProgress(state.boards, progress) };
   }
 
   complete(runId: string, boards: BoardDto[]): void {
-    if (this.#isCurrentRun(runId)) this._state = { phase: 'compared', boards };
+    if (this._state.phase === 'comparing' && this._state.runId === runId) {
+      this._state = { phase: 'compared', boards };
+    }
+  }
+
+  completeWrite(runId: string, boards: BoardWriteDto[]): void {
+    if (this._state.phase === 'writing' && this._state.runId === runId) {
+      this._state = { phase: 'written', boards };
+    }
   }
 
   fail(runId: string, message: string): void {
-    if (this.#isCurrentRun(runId)) this._state = { phase: 'failed', message };
+    if (this.isCurrentRun(runId)) this._state = { phase: 'failed', message };
   }
 
   close(): void {
-    if (this._state.phase !== 'comparing') this._state = { phase: 'closed' };
+    if (!this.isRunning) this._state = { phase: 'closed' };
   }
 
   resetForNewLayout(): void {
     this._state = { phase: 'closed' };
-  }
-
-  #isCurrentRun(runId: string): boolean {
-    return this._state.phase === 'comparing' && this._state.runId === runId;
   }
 }
 

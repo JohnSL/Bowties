@@ -9,7 +9,13 @@ import BoardWriteDialog from './BoardWriteDialog.svelte';
 import { boardWriteOrchestrator, BoardWriteOrchestrator } from '$lib/orchestration/boardWriteOrchestrator';
 import { boardWriteStore } from '$lib/stores/boardWrite.svelte';
 import { nodeInfoStore } from '$lib/stores/nodeInfo';
-import type { BoardDto, BoardWriteProgress, CompareResult, FieldDifferenceDto } from '$lib/api/boardWrite';
+import type {
+  BoardDto,
+  BoardWriteProgress,
+  CompareResult,
+  FieldDifferenceDto,
+  WriteResult,
+} from '$lib/api/boardWrite';
 
 const { invokeMock, listenMock } = vi.hoisted(() => ({ invokeMock: vi.fn(), listenMock: vi.fn() }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: invokeMock }));
@@ -23,6 +29,8 @@ const BOARDS: BoardDto[] = [
 
 /** Answers each comparison only when the test says so. */
 let answers: Array<(result: CompareResult) => void>;
+/** Answers each overwrite only when the test says so. */
+let writeAnswers: Array<(result: WriteResult) => void>;
 /** The backend's `board-write-progress` emitter. */
 let emit: (event: { payload: BoardWriteProgress }) => void;
 
@@ -30,14 +38,23 @@ function compareCalls() {
   return invokeMock.mock.calls.filter(([command]) => command === 'compare_layout_to_boards');
 }
 
+function writeCalls() {
+  return invokeMock.mock.calls.filter(([command]) => command === 'write_layout_to_boards');
+}
+
 beforeEach(() => {
   answers = [];
+  writeAnswers = [];
   invokeMock.mockReset();
-  invokeMock.mockImplementation((command: string) =>
-    command === 'compare_layout_to_boards'
-      ? new Promise<CompareResult>((resolve) => answers.push(resolve))
-      : Promise.resolve(),
-  );
+  invokeMock.mockImplementation((command: string) => {
+    if (command === 'compare_layout_to_boards') {
+      return new Promise<CompareResult>((resolve) => answers.push(resolve));
+    }
+    if (command === 'write_layout_to_boards') {
+      return new Promise<WriteResult>((resolve) => writeAnswers.push(resolve));
+    }
+    return Promise.resolve();
+  });
   listenMock.mockReset();
   listenMock.mockImplementation(async (_event: string, cb: typeof emit) => {
     emit = cb;
@@ -201,6 +218,7 @@ describe('BoardWriteDialog', () => {
     render(BoardWriteDialog, { props: { layoutName: 'Club Layout' } });
     await new BoardWriteOrchestrator({
       compareLayoutToBoards: vi.fn(),
+      writeLayoutToBoards: vi.fn(),
       cancelConfigReading: vi.fn(),
       listenBoardWriteProgress: vi.fn(),
       hasUnsavedChanges: () => true,
@@ -264,7 +282,6 @@ describe('BoardWriteDialog differences', () => {
       ['Port I/O › Line 1 › Delay', '1.001', '1.004'],
     ]);
     expect(screen.queryByText(/every compared board matches/i)).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /write|overwrite/i })).not.toBeInTheDocument();
   });
 
   it('counts one difference in the singular, and only boards with differences expand', async () => {
@@ -310,5 +327,122 @@ describe('BoardWriteDialog differences', () => {
   it('is wide enough for the table', async () => {
     await show([compared(EAST, differences)]);
     expect(screen.getByRole('dialog').style.width).toBe('720px');
+  });
+});
+
+describe('BoardWriteDialog overwrite', () => {
+  const EAST = '050101010101';
+  const WEST = '050101010102';
+  const WARNING = 'Overwriting changes only the listed fields. Their current values on the boards will be lost.';
+  const difference: FieldDifferenceDto = {
+    path: ['Port I/O', 'Delay'], space: 253, offset: '0x00000050',
+    elementType: 'int', boardValue: '1', layoutValue: '2',
+  };
+  const compared = (nodeKey: string, count = 1): BoardDto => ({
+    nodeKey, status: 'compared', differences: Array(count).fill(difference), notComparableCount: 0,
+  });
+
+  async function show(boards: BoardDto[]) {
+    await openDialog();
+    await answer({ kind: 'complete', boards });
+  }
+
+  async function overwrite() {
+    await fireEvent.click(button(/^Overwrite/));
+    await waitFor(() => expect(writeCalls()).toHaveLength(1));
+    await tick();
+  }
+
+  async function written(result: WriteResult) {
+    writeAnswers[0](result);
+    await waitFor(() => expect(screen.queryByText('Writing to boards…')).not.toBeInTheDocument());
+  }
+
+  it.each([
+    ['1 board', [compared(EAST), compared(WEST, 0)]],
+    ['3 boards', [compared(EAST), compared(WEST, 2), compared('050101010103'), compared('050101010104', 0)]],
+  ])('warns and offers to overwrite %s, writing nothing until asked', async (count, boards) => {
+    await show(boards);
+    expect(screen.getByText(WARNING)).toBeInTheDocument();
+    expect(button(`Overwrite ${count}`)).toHaveClass('fluent-btn--primary');
+    expect(button('Compare again')).toHaveClass('fluent-btn--secondary');
+    expect(writeCalls()).toHaveLength(0);
+  });
+
+  it('offers no overwrite when no board differs', async () => {
+    await show([compared(EAST, 0)]);
+    expect(screen.queryByText(WARNING)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /overwrite/i })).not.toBeInTheDocument();
+    expect(button('Compare again')).toHaveClass('fluent-btn--primary');
+  });
+
+  it('shows the writing progress and cannot be dismissed while writing', async () => {
+    await show([compared(EAST)]);
+    await overwrite();
+
+    expect(screen.getByRole('status')).toHaveTextContent('Writing to boards…');
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+    const runId = writeCalls()[0][1].runId;
+    emit({ payload: { runId, stage: 'writing', kind: 'started', nodeKeys: [EAST] } });
+    emit({ payload: { runId, stage: 'writing', kind: 'advanced', nodeKey: EAST, done: 1, total: 4 } });
+    await tick();
+    expect(screen.getByRole('progressbar', { name: 'East Panel' })).toHaveAttribute('aria-valuenow', '25');
+
+    expect(screen.queryByRole('button', { name: /cancel/i })).not.toBeInTheDocument();
+    // The footer Close is the only one: the header × is gone.
+    expect(button('Close')).toBeDisabled();
+    await fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+
+  it('shows what was written to each board, then compares again', async () => {
+    const boards = [EAST, WEST, '050101010103', '050101010104'];
+    await show(boards.map((key) => compared(key)));
+    await overwrite();
+    await written({
+      kind: 'finished',
+      boards: [
+        { nodeKey: EAST, total: 5, written: 5, failures: [] },
+        { nodeKey: WEST, total: 6, written: 3, failures: [{ path: ['Port I/O', 'Delay'], message: 'Read-only.' }] },
+        { nodeKey: boards[2], total: 1, written: 1, failures: [], updateCompleteError: 'No answer.' },
+        { nodeKey: boards[3], total: 2, written: 0, failures: [] },
+      ],
+    });
+
+    expect(screen.getByRole('dialog')).toHaveTextContent('Layout: Club Layout');
+    expect(
+      screen.getByText('Boards may be restarting. Wait a moment before comparing again.'),
+    ).toBeInTheDocument();
+    const rows = screen.getAllByRole('listitem');
+    expect(rows).toHaveLength(4);
+    expect(within(rows[0]).getByText('East Panel')).toBeInTheDocument();
+    expect(within(rows[0]).getByText('All 5 written')).toBeInTheDocument();
+    expect(within(rows[1]).getByText('3 written, 1 failed, 2 not attempted')).toBeInTheDocument();
+    expect(within(rows[2]).getByText('1 written')).toBeInTheDocument();
+    expect(rows[2]).toHaveTextContent('The board was not told that its update is complete: No answer.');
+    expect(within(rows[3]).getByText('2 not attempted')).toBeInTheDocument();
+
+    expect(rows[0].querySelector('details')).toBeNull();
+    await fireEvent.click(rows[1].querySelector('summary')!);
+    const table = within(rows[1]).getByRole('table');
+    expect(within(table).getAllByRole('columnheader').map((c) => c.textContent)).toEqual(['Field', 'Problem']);
+    expect(within(table).getAllByRole('cell').map((c) => c.textContent)).toEqual([
+      'Port I/O › Delay', 'Read-only.',
+    ]);
+
+    expect(footerClose()).toHaveClass('fluent-btn--secondary');
+    expect(screen.queryByRole('button', { name: /overwrite/i })).not.toBeInTheDocument();
+    expect(button('Compare again')).toHaveClass('fluent-btn--primary');
+    await fireEvent.click(button('Compare again'));
+    await waitFor(() => expect(compareCalls()).toHaveLength(2));
+    expect(screen.getByText('Checking boards…')).toBeInTheDocument();
+  });
+
+  it('shows a failed write as an alert', async () => {
+    await show([compared(EAST)]);
+    await overwrite();
+    await written({ kind: 'failed', message: 'A different layout is open.' });
+    expect(screen.getByRole('alert')).toHaveTextContent('A different layout is open.');
+    expect(button('Compare again')).toBeInTheDocument();
   });
 });

@@ -78,7 +78,7 @@ Action, blob and unknown elements are never read or written. Two CDI entries at 
 
 ## R6. Writing: a new entry point inside the one writer
 
-**Decision**: Add `write_board_fields` to `bowties_core::sync::writer`. It takes one board's node key, its field differences and a progress callback, and returns the written count and failures. `prepare_write` is refactored to take a field target (node, space, offset, value) instead of a `PendingChange`, so Save, the Sync Panel and this command share the same conversion and write step.
+**Decision**: Add `write_board_fields` to `bowties_core::sync::writer`. It takes one board's node key, its field differences and a progress callback, and returns the written count and failures. The shared conversion and write step takes a resolved field (node, space, address, type, size, value) instead of a `PendingChange`. Save and the Sync Panel find the type and size in the CDI. This command uses the ones it compared with, so a field cannot be compared one way and written another (S3 review, 2026-12-24).
 
 **Rationale**: ADR-0001 allows no second writer, and this command must not create Pending Changes (FR-020).
 
@@ -98,7 +98,9 @@ Action, blob and unknown elements are never read or written. Two CDI entries at 
 
 **Rationale**: FR-016. An unresponsive board costs one 3 s timeout instead of one per field. A lost connection needs no handling of its own: each remaining board fails at its first write.
 
-**For build**: `MemoryPort::write_memory` returns the error as text, and `is_read_only_error` already recognises 0x1083 by its text. The refusal is told apart at that same seam by a typed error, which replaces the text match (F4 in the [plan](plan.md#findings)).
+**How it is told apart**: `MemoryPort::write_memory` returns a typed failure: read-only, refused or other. `lcc-rs` says what an error code means. This replaces a search for "1083" in the error text (F4 in the [plan](plan.md#findings)).
+
+A field that cannot be sent at all, because the board is gone or the value does not convert, is not a refusal, so it ends the board.
 
 ## R9. Keeping other work out while it runs
 
@@ -132,4 +134,6 @@ A board that was seen and then unplugged still has a session. It is reported as 
 
 ## R14. Protocol behaviour
 
-**Decision**: No change to `lcc-rs`. Reads, writes, the identity request and Update Complete all use existing operations, so ADR-0019 needs no new JMRI citation.
+**Decision**: No new kind of message. Reads, writes, the identity request and Update Complete all use existing operations, so ADR-0019 needs no new JMRI citation.
+
+**Changed on 2026-12-24 (S3 review)**: `lcc-rs` misread the result of a write that a board answers later. That is fixed in its own commit and recorded in ADR-0018. `lcc-rs` also classifies refusals now.

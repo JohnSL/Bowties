@@ -29,6 +29,21 @@ export type CompareResult =
   | { kind: 'cancelled' }
   | { kind: 'failed'; message: string };
 
+/** What the overwrite did to one board. */
+export interface BoardWriteDto {
+  nodeKey: string;
+  /** Differences found by the comparison. */
+  total: number;
+  written: number;
+  failures: { path: string[]; message: string }[];
+  updateCompleteError?: string;
+}
+
+export type WriteResult =
+  | { kind: 'finished'; boards: BoardWriteDto[] }
+  /** Nothing was written. */
+  | { kind: 'failed'; message: string };
+
 /** `board-write-progress` payload. */
 export type BoardWriteProgress = { runId: string; stage: 'reading' | 'writing' } & (
   /** Once per stage, before any board: the boards that will be processed, in order. */
@@ -40,6 +55,11 @@ export type BoardWriteProgress = { runId: string; stage: 'reading' | 'writing' }
 /** Compare the open layout with its boards. `runId` is what `cancelConfigReading` accepts. */
 export function compareLayoutToBoards(runId: string): Promise<CompareResult> {
   return invoke<CompareResult>('compare_layout_to_boards', { runId });
+}
+
+/** Write the differences of the last comparison to the boards. Cannot be cancelled. */
+export function writeLayoutToBoards(runId: string): Promise<WriteResult> {
+  return invoke<WriteResult>('write_layout_to_boards', { runId });
 }
 
 /** Subscribe to `board-write-progress`. Resolves to the unlisten function. */

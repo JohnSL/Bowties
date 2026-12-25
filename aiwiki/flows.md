@@ -59,10 +59,10 @@ Which modules participate in each major workflow. For full ownership rules, see 
 ## Write Layout to Boards (Spec 023, only with `BOWTIES_ADVANCED=1`)
 - **Menu:** `menu.rs` optional Tools item → `menu-write-layout-to-boards` → `menuListeners.ts` → `+page.svelte`
 - **Component:** `BoardWrite/BoardWriteDialog.svelte`
-- **Orchestrator:** `boardWriteOrchestrator.ts` (unsaved-changes check, run id, cancel); `syncSessionOrchestrator.svelte.ts` starts no automatic session while the dialog is open
+- **Orchestrator:** `boardWriteOrchestrator.ts` (unsaved-changes check, run id, cancel, overwrite); `syncSessionOrchestrator.svelte.ts` starts no automatic session while the dialog is open
 - **Store:** `boardWrite.svelte.ts` (layout-scoped participant)
-- **API:** `api/boardWrite.ts` (`compareLayoutToBoards`, `listenBoardWriteProgress`), `api/cdi.ts` (`cancelConfigReading`)
-- **Backend:** `commands/board_write.rs` → `board_write/mod.rs` (identity check of every board, then `BoardRead` and `bowties_core::board_compare` for each ready one, emitting `board-write-progress`; holds `config_read_guard` for the whole run and never changes the layout)
+- **API:** `api/boardWrite.ts` (`compareLayoutToBoards`, `writeLayoutToBoards`, `listenBoardWriteProgress`), `api/cdi.ts` (`cancelConfigReading`)
+- **Backend:** `commands/board_write.rs` → `board_write/mod.rs` (identity check of every board, then `BoardRead` and `bowties_core::board_compare` for each ready one, emitting `board-write-progress`; holds `config_read_guard` for the whole run and never changes the layout; keeps the result as `LastComparison`). Overwrite: `write_layout` → `sync::writer::write_board_fields` per board → one Update Complete per written board (step shared with `apply_write_effects`)
 
 ## Profile Tree Annotation
 - **Bootstrap/refinement source:** `profile-extractions/<node>/event-roles.json` classifies exact EventId `childFields`; `.claude/skills/_lib/profile_tools.py assemble` validates capture-derived event roles and relevance rules into a `*.bootstrap.profile.yaml` candidate.

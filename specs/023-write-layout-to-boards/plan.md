@@ -41,7 +41,7 @@ No NEEDS CLARIFICATION remains.
 | I. Rust 2021+, typed errors | Pass | Pass. Board and run results are enums; reasons are text for now. |
 | II. Cargo environment | Pass | Pass. No new crate or dependency. |
 | III. TDD | Pass, required in build | Pass. The comparison, equality rule and writer entry point are testable without a bus. |
-| IV. Protocol correctness | Pass | Pass. `lcc-rs` is unchanged and there is no new kind of message (R14). |
+| IV. Protocol correctness | Pass | Pass. There is no new kind of message. `lcc-rs` gets a fix for delayed write replies (R14). |
 | V. UX first | Pass | Pass for an experimental tool: preview before writing, a button that states the action, and a reason for every layout board left out. |
 | VI. TCP-only | Pass | Pass. Transports are untouched. The principle is older than the transports already shipped. |
 | VII. Event management | Pass | Pass. Changes are previewed and confirmed. Event IDs are compared in canonical form. |
