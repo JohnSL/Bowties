@@ -189,6 +189,15 @@ describe('NodeOverview re-read controls (spec 022 S2)', () => {
     expect(screen.queryByRole('button', { name: /go to/i })).not.toBeInTheDocument();
   });
 
+  it('shows empty text as (empty) and a missing value as a dash', () => {
+    nodeTreeStore.reset();
+    setup({ rereadSession: changedSession([{ path: 'User Info/User Description', elementPath: ['User Description'], oldValue: '', newValue: null, treePath: [] }]) });
+
+    const cells = within(screen.getAllByRole('row')[1]).getAllByRole('cell');
+    expect(cells[1]).toHaveTextContent('(empty)');
+    expect(cells[2]).toHaveTextContent('—');
+  });
+
   it('shows the first 10 changes, then Show all N expands the rest', async () => {
     seedTree();
     setup({ rereadSession: changedSession(Array.from({ length: 12 }, (_, i) => change(i))) });

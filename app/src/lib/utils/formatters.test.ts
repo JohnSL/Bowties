@@ -147,6 +147,10 @@ describe('formatSnapshotValue (value string sent by a re-read)', () => {
 
   it('shows a dash for a missing value', () => {
     expect(formatSnapshotValue(null, 'int')).toBe('—');
-    expect(formatSnapshotValue('', 'string')).toBe('—');
+    expect(formatSnapshotValue('', 'int')).toBe('—');
+  });
+
+  it('shows empty text as (empty), so it does not look like a missing value', () => {
+    expect(formatSnapshotValue('', 'string')).toBe('(empty)');
   });
 });

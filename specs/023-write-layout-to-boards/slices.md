@@ -269,3 +269,4 @@ This slice affects every user, not only those in advanced mode. It covers every 
 
 <!-- Session: 2026-12-24 — Completed S1, S4 (S4 bench check partly done). Added S5. Next: S5 (HITL). -->
 <!-- Session: 2026-12-24 — Completed S5 (bench check done). Next: S2 (AFK). -->
+<!-- Session: 2026-12-24 — Between slices, two fixes found while checking S5, both confirmed by the user in the running app: fields are looked up by memory space and address, and empty text shows as "(empty)" in the re-read table. A Restore button for changes to unmanaged fields was considered and not added, to protect the mismatch Restore that facilities and channels use. Next: S2 (AFK). -->

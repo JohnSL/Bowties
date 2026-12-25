@@ -40,7 +40,7 @@
 
   import { syncReviewRequestStore } from '$lib/stores/syncReviewRequest.svelte';
   import { editKeyForLeaf } from '$lib/utils/editKey';
-  import { formatTreeConfigValue } from '$lib/utils/formatters';
+  import { EMPTY_TEXT, formatTreeConfigValue } from '$lib/utils/formatters';
   import { parseEventIdHex, formatEventIdHex, canonicalEventIdHex } from '$lib/utils/serialize';
   import {
     parseOfflineStoredValueForLeaf,
@@ -487,7 +487,7 @@
   function formatValue(v: TreeConfigValue | null): string {
     if (v === null) return '—';
     const formatted = formatTreeConfigValue(v, leaf.constraints?.mapEntries);
-    if (v.type === 'string' && formatted === '') return '(empty)';
+    if (v.type === 'string' && formatted === '') return EMPTY_TEXT;
     if (v.type === 'eventId' && v.bytes.every(b => b === 0)) return '(not set)';
     return formatted;
   }
