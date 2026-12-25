@@ -16,7 +16,7 @@
 use crate::datagram_reader::MemoryReadConfig;
 use crate::protocol::datagram::DatagramAssembler;
 use crate::protocol::frame::GridConnectFrame;
-use crate::protocol::memory_config::{AddressSpace, MemoryConfigCmd, ReadReply};
+use crate::protocol::memory_config::{AddressSpace, MemoryConfigCmd, ReadReply, WriteReply};
 use crate::protocol::mti::MTI;
 use crate::protocol::parse_oir_payload;
 use crate::transport_actor::{ReceivedMessage, TransportHandle, TransportHealth};
@@ -392,6 +392,8 @@ enum ActiveExchange {
         address: u32,
         /// Payload to write (1..=64 bytes).
         data: Vec<u8>,
+        /// Reassembler for the write-reply datagram (reply-pending path).
+        assembler: DatagramAssembler,
         /// Resend-OK DR retry counter.
         retry_count: u32,
         /// Cumulative inbound-lag recovery counter (S7 D2=C).
@@ -507,8 +509,7 @@ impl PeerSessionHandle {
     }
 
     /// Write `data` to `space` at `address`. Data longer than 64 bytes is
-    /// automatically chunked into sequential ≤64-byte single-datagram writes
-    /// (mirroring the legacy `LccConnection::write_memory` contract); each
+    /// automatically chunked into sequential ≤64-byte single-datagram writes; each
     /// chunk serialises through the actor's FIFO. Success requires every
     /// chunk to complete.
     pub async fn write_memory(
@@ -1809,6 +1810,7 @@ impl PeerSession {
             space,
             address,
             data,
+            assembler: DatagramAssembler::new(),
             retry_count: 0,
             lag_recovery_count: 0,
             timeout_ms,
@@ -1818,7 +1820,8 @@ impl PeerSession {
     }
 
     /// Build + send the write datagram for the active `MemoryWrite`. Refreshes
-    /// the deadline (used for the initial send and resend-OK retries).
+    /// the deadline and reassembler (used for the initial send, resend-OK
+    /// retries and lag recovery).
     async fn send_write_request(&mut self) {
         let (frames, timeout_ms) = match &self.active {
             Some(ActiveExchange::MemoryWrite { space, address, data, timeout_ms, .. }) => {
@@ -1844,8 +1847,9 @@ impl PeerSession {
             _ => return,
         };
 
-        if let Some(ActiveExchange::MemoryWrite { deadline, .. }) = &mut self.active {
+        if let Some(ActiveExchange::MemoryWrite { deadline, assembler, .. }) = &mut self.active {
             *deadline = TokioInstant::now() + Duration::from_millis(timeout_ms);
+            *assembler = DatagramAssembler::new();
         }
 
         for frame in &frames {
@@ -1928,29 +1932,71 @@ impl PeerSession {
             return;
         }
 
-        // Write-reply datagram (reply-pending path): command 0x20, reply byte;
-        // error bit 0x08 set → failure. ACK then complete.
-        if matches!(mti, MTI::DatagramOnly | MTI::DatagramFirst | MTI::DatagramMiddle | MTI::DatagramFinal) {
-            if frame.data.len() >= 2 && frame.data[0] == 0x20 {
-                let reply_cmd = frame.data[1];
-                if let Ok(ack) = DatagramAssembler::send_acknowledgment(self.our_alias, self.alias) {
-                    let _ = self.transport.send(&ack).await;
-                }
-                if reply_cmd & 0x08 != 0 {
-                    let error_code = if frame.data.len() >= 4 {
-                        ((frame.data[2] as u16) << 8) | frame.data[3] as u16
-                    } else {
-                        0
-                    };
-                    self.complete_memory_write(Err(PeerError::Rejected {
-                        mti: MTI::DatagramRejected.value(),
-                        code: error_code,
-                    })).await;
-                } else {
-                    self.complete_memory_write(Ok(())).await;
+        if !matches!(
+            mti,
+            MTI::DatagramOnly | MTI::DatagramFirst | MTI::DatagramMiddle | MTI::DatagramFinal
+        ) {
+            return;
+        }
+
+        // Write-reply datagram (reply-pending path).
+        let complete_data = match &mut self.active {
+            Some(ActiveExchange::MemoryWrite { assembler, .. }) => {
+                match assembler.handle_frame(frame) {
+                    Ok(Some(data)) => data,
+                    Ok(None) => return,
+                    Err(_) => {
+                        assembler.clear_source(self.alias);
+                        return;
+                    }
                 }
             }
+            _ => return,
+        };
+
+        // Sole ACK owner for this reply datagram.
+        if let Ok(ack) = DatagramAssembler::send_acknowledgment(self.our_alias, self.alias) {
+            let _ = self.transport.send(&ack).await;
         }
+
+        // Anything that is not a write reply (e.g. a late read reply) has been
+        // ACKed above; keep waiting.
+        if !matches!(complete_data.as_slice(), [0x20, command, ..] if command & 0xF0 == 0x10) {
+            return;
+        }
+
+        let reply = match MemoryConfigCmd::parse_write_reply(&complete_data) {
+            Ok(r) => r,
+            Err(e) => {
+                let err = PeerError::Protocol(format!("write reply parse failed: {}", e));
+                self.emit_terminate_due_to_error(0x0200).await;
+                self.complete_memory_write(Err(err)).await;
+                return;
+            }
+        };
+
+        let (reply_address, reply_space, result) = match reply {
+            WriteReply::Success { address, space } => (address, space, Ok(())),
+            // As for read failures (ADR-0019 Option B), no
+            // TerminateDueToError after a peer-reported failure.
+            WriteReply::Failed { address, space, error_code, .. } => (
+                address,
+                space,
+                Err(PeerError::Rejected {
+                    mti: MTI::DatagramRejected.value(),
+                    code: error_code,
+                }),
+            ),
+        };
+
+        // Reply-identity check. JMRI resends the request on a mismatched
+        // reply; Bowties discards it and keeps waiting (ADR-0018 policy).
+        match &self.active {
+            Some(ActiveExchange::MemoryWrite { address, space, .. })
+                if *address == reply_address && *space == reply_space.value() => {}
+            _ => return,
+        }
+        self.complete_memory_write(result).await;
     }
 
     /// Finalise a memory write exchange: deliver the terminal result and

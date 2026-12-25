@@ -46,7 +46,7 @@ pub mod peer_session_registry;
 
 // Re-export commonly used types
 pub use types::{NodeID, EventID, NodeAlias, DiscoveredNode, SNIPData, SNIPStatus, ConnectionStatus, CdiData, ProtocolFlags, PIPStatus};
-pub use protocol::{GridConnectFrame, MTI, DatagramAssembler, DatagramState, MemoryConfigCmd, AddressSpace, ReadReply};
+pub use protocol::{GridConnectFrame, MTI, DatagramAssembler, DatagramState, MemoryConfigCmd, AddressSpace, ReadReply, WriteReply};
 pub use transport::LccTransport;
 pub use transport::{GridConnectAsyncTransport, SlcanSerialTransport, FrameEncoding};
 /// Re-export `serialport::FlowControl` so callers can specify flow control

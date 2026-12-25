@@ -717,3 +717,250 @@ async fn read_memory_wedged_returns_transport_unhealthy_without_cleanup() {
 
     actor.shutdown().await;
 }
+
+// ── Long writes and resends ───────────────────────────────────────────────
+
+/// First data bytes of each write datagram we sent: command, then address.
+fn sent_write_commands(transport: &MockTransport) -> Vec<String> {
+    transport
+        .get_sent_frames()
+        .iter()
+        .filter_map(|f| {
+            let data = &f[f.find('N')? + 1..];
+            data.starts_with("2001").then(|| data[..12].to_string())
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn write_memory_sends_long_data_in_chunks_at_advancing_addresses() {
+    let node_alias: u16 = 0x3AE;
+    let transport = MockTransport::new();
+    let mut peer = transport.clone();
+    let (mut actor, handle) = make_actor(transport.clone());
+    let session = PeerSession::spawn(peer_node_id(0xB6), node_alias, our_alias(), handle);
+
+    // Acknowledge each chunk only once it has been sent.
+    let acknowledge = tokio::spawn(async move {
+        for chunk in 1..=2 {
+            while sent_write_commands(&peer).len() < chunk {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            peer.add_receive_frame(build_datagram_received_ok(node_alias, our_alias(), 0x00));
+        }
+    });
+    session
+        .write_memory(0xFD, 0x1000, vec![0xAB; 100], 1000)
+        .await
+        .expect("write ok");
+    acknowledge.await.unwrap();
+
+    assert_eq!(sent_write_commands(&transport), ["200100001000", "200100001040"]);
+    actor.shutdown().await;
+}
+
+#[tokio::test]
+async fn write_memory_resends_after_a_temporary_rejection() {
+    let node_alias: u16 = 0x3AE;
+    let mut transport = MockTransport::new();
+    transport.add_receive_frame(build_datagram_rejected(node_alias, our_alias(), 0x2000));
+    transport.add_receive_frame(build_datagram_received_ok(node_alias, our_alias(), 0x00));
+    let probe = transport.clone();
+    let (mut actor, handle) = make_actor(transport);
+    let session = PeerSession::spawn(peer_node_id(0xB7), node_alias, our_alias(), handle);
+
+    session
+        .write_memory(0xFD, 0x20, vec![0x01], 500)
+        .await
+        .expect("write ok after resend");
+
+    assert_eq!(sent_write_commands(&probe).len(), 2);
+    actor.shutdown().await;
+}
+
+// ── Write reply datagram after reply-pending (S-9.7.4.2 section 4.9) ──────
+
+/// DatagramReceivedOk flags with the reply-pending bit set.
+const REPLY_PENDING: u8 = 0x80;
+
+/// Frame a raw memory-config reply datagram from the peer as GridConnect wire
+/// strings.
+fn build_reply_datagram(from_alias: u16, to_alias: u16, data: &[u8]) -> Vec<String> {
+    GridConnectFrame::create_datagram_frames(from_alias, to_alias, data.to_vec())
+        .expect("build datagram frames")
+        .iter()
+        .map(|f| f.to_string())
+        .collect()
+}
+
+/// Run one write against a peer that answers with reply-pending followed by
+/// `replies`; returns the write result and the number of ACKs we sent.
+async fn write_with_replies(
+    space: u8,
+    address: u32,
+    replies: &[&[u8]],
+) -> (Result<(), PeerError>, usize) {
+    let node_alias: u16 = 0x3AE;
+
+    let mut transport = MockTransport::new();
+    transport.add_receive_frame(build_datagram_received_ok(node_alias, our_alias(), REPLY_PENDING));
+    for reply in replies {
+        for f in build_reply_datagram(node_alias, our_alias(), reply) {
+            transport.add_receive_frame(f);
+        }
+    }
+    let transport_probe = transport.clone();
+
+    let (mut actor, handle) = make_actor(transport);
+    let session = PeerSession::spawn(peer_node_id(0xB5), node_alias, our_alias(), handle);
+
+    let result = tokio::time::timeout(
+        Duration::from_secs(2),
+        session.write_memory(space, address, vec![0x01, 0x02], 300),
+    ).await.expect("write call returned within timeout");
+
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let acks = count_acks(&transport_probe, our_alias(), node_alias);
+    actor.shutdown().await;
+    (result, acks)
+}
+
+fn assert_rejected_with(result: Result<(), PeerError>, expected_code: u16) {
+    match result {
+        Err(PeerError::Rejected { code, .. }) => assert_eq!(code, expected_code),
+        other => panic!("expected Rejected 0x{:04X}, got {:?}", expected_code, other),
+    }
+}
+
+#[tokio::test]
+async fn write_memory_reply_failure_embedded_space_returns_peer_error_code() {
+    let reply: &[u8] = &[0x20, 0x19, 0x00, 0x00, 0x00, 0x20, 0x10, 0x83];
+    let (result, acks) = write_with_replies(0xFD, 0x20, &[reply]).await;
+
+    assert_rejected_with(result, 0x1083);
+    assert_eq!(acks, 1, "exactly one ACK for the reply datagram");
+}
+
+#[tokio::test]
+async fn write_memory_reply_failure_generic_space_spanning_two_frames_returns_peer_error_code() {
+    let reply: &[u8] = &[0x20, 0x18, 0x00, 0x00, 0x00, 0x20, 0xFB, 0x10, 0x83];
+    let (result, acks) = write_with_replies(0xFB, 0x20, &[reply]).await;
+
+    assert_rejected_with(result, 0x1083);
+    assert_eq!(acks, 1, "exactly one ACK for the two-frame reply datagram");
+}
+
+#[tokio::test]
+async fn write_memory_reply_success_after_reply_pending_returns_ok() {
+    let reply: &[u8] = &[0x20, 0x10, 0x00, 0x00, 0x00, 0x20, 0xFB];
+    let (result, acks) = write_with_replies(0xFB, 0x20, &[reply]).await;
+
+    assert!(result.is_ok(), "expected Ok, got {:?}", result);
+    assert_eq!(acks, 1);
+}
+
+#[tokio::test]
+async fn write_memory_reply_is_not_acked_before_its_final_frame() {
+    let node_alias: u16 = 0x3AE;
+    let reply: &[u8] = &[0x20, 0x18, 0x00, 0x00, 0x00, 0x20, 0xFB, 0x10, 0x83];
+
+    let mut transport = MockTransport::new();
+    transport.add_receive_frame(build_datagram_received_ok(node_alias, our_alias(), REPLY_PENDING));
+    // Deliver only the first frame of the two-frame reply.
+    transport.add_receive_frame(build_reply_datagram(node_alias, our_alias(), reply).remove(0));
+    let transport_probe = transport.clone();
+
+    let (mut actor, handle) = make_actor(transport);
+    let session = PeerSession::spawn(peer_node_id(0xB6), node_alias, our_alias(), handle);
+
+    let result = tokio::time::timeout(
+        Duration::from_secs(2),
+        session.write_memory(0xFB, 0x20, vec![0x01, 0x02], 200),
+    ).await.expect("write call returned within timeout");
+
+    assert!(matches!(result, Err(PeerError::Timeout { .. })), "got {:?}", result);
+    assert_eq!(count_acks(&transport_probe, our_alias(), node_alias), 0);
+    actor.shutdown().await;
+}
+
+// ── Write reply is matched to its request ─────────────────────────────────
+
+/// Success reply for the request used by the matching tests (0xFD, 0x20).
+const MATCHING_SUCCESS: &[u8] = &[0x20, 0x11, 0x00, 0x00, 0x00, 0x20];
+/// Failure reply (0x1083) for the same request.
+const MATCHING_FAILURE: &[u8] = &[0x20, 0x19, 0x00, 0x00, 0x00, 0x20, 0x10, 0x83];
+
+#[tokio::test]
+async fn write_memory_ignores_success_reply_for_another_address_or_space() {
+    let strays: [&[u8]; 2] = [
+        &[0x20, 0x11, 0x00, 0x00, 0x00, 0x40], // other address
+        &[0x20, 0x13, 0x00, 0x00, 0x00, 0x20], // other space
+    ];
+    for stray in strays {
+        let (result, acks) = write_with_replies(0xFD, 0x20, &[stray, MATCHING_FAILURE]).await;
+
+        assert_rejected_with(result, 0x1083);
+        assert_eq!(acks, 2, "stray and matching reply are each ACKed");
+    }
+}
+
+#[tokio::test]
+async fn write_memory_ignores_failure_reply_for_another_address_or_space() {
+    let strays: [&[u8]; 2] = [
+        &[0x20, 0x19, 0x00, 0x00, 0x00, 0x40, 0x10, 0x00], // other address
+        &[0x20, 0x1B, 0x00, 0x00, 0x00, 0x20, 0x10, 0x00], // other space
+    ];
+    for stray in strays {
+        let (result, acks) = write_with_replies(0xFD, 0x20, &[stray, MATCHING_SUCCESS]).await;
+
+        assert!(result.is_ok(), "expected Ok, got {:?}", result);
+        assert_eq!(acks, 2, "stray and matching reply are each ACKed");
+    }
+}
+
+#[tokio::test]
+async fn write_memory_ignores_late_read_reply() {
+    let read_reply: &[u8] = &[0x20, 0x51, 0x00, 0x00, 0x00, 0x20];
+    let (result, acks) = write_with_replies(0xFD, 0x20, &[read_reply, MATCHING_FAILURE]).await;
+
+    assert_rejected_with(result, 0x1083);
+    assert_eq!(acks, 2);
+}
+
+#[tokio::test]
+async fn write_memory_ignores_unrelated_datagram_command() {
+    let unrelated: &[u8] = &[0x30, 0x01, 0x00, 0x00, 0x00, 0x20];
+    let (result, acks) = write_with_replies(0xFD, 0x20, &[unrelated, MATCHING_FAILURE]).await;
+
+    assert_rejected_with(result, 0x1083);
+    assert_eq!(acks, 2);
+}
+
+#[tokio::test]
+async fn write_memory_malformed_write_reply_returns_protocol_error() {
+    let node_alias: u16 = 0x3AE;
+    // Failure reply truncated before its error code.
+    let malformed: &[u8] = &[0x20, 0x19, 0x00, 0x00, 0x00, 0x20];
+
+    let mut transport = MockTransport::new();
+    transport.add_receive_frame(build_datagram_received_ok(node_alias, our_alias(), REPLY_PENDING));
+    for f in build_reply_datagram(node_alias, our_alias(), malformed) {
+        transport.add_receive_frame(f);
+    }
+    let transport_probe = transport.clone();
+
+    let (mut actor, handle) = make_actor(transport);
+    let session = PeerSession::spawn(peer_node_id(0xB7), node_alias, our_alias(), handle);
+
+    let result = tokio::time::timeout(
+        Duration::from_secs(2),
+        session.write_memory(0xFD, 0x20, vec![0x01, 0x02], 300),
+    ).await.expect("write call returned within timeout");
+
+    assert!(matches!(result, Err(PeerError::Protocol(_))), "got {:?}", result);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(count_acks(&transport_probe, our_alias(), node_alias), 1);
+    // Same cleanup as an unparseable read reply.
+    assert_eq!(count_terminate_due_to_error(&transport_probe, our_alias(), node_alias), 1);
+    actor.shutdown().await;
+}

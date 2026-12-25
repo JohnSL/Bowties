@@ -574,3 +574,22 @@ without unwinding this decision.
 - Treating the tag as a blob: right address, but it labels the element as something it is not.
 
 **Protected by.** Parser placement tests in `lcc-rs`, tests that the config tree, read plan and Sync Panel lookup agree around an unknown element, and a `TreeLeafRow` test for the notice.
+
+## 2026-12-24 extension: Delayed write replies are decoded and matched
+
+**Problem.** A board may acknowledge a write with Reply Pending and send the result later, in a Write Reply datagram. The write exchange read the error code from the address bytes, so a read-only refusal (0x1083) arrived as code 0. It looked at one frame, although a reply for a space outside 0xFD-0xFF, or one with a message, takes several. It also took any memory-configuration datagram without the error bit as success, so a late read reply could report a write as done.
+
+**Decision.** `MemoryConfigCmd::parse_write_reply` is the only decoder of write replies (S-9.7.4.2 section 4.9; OpenLCB_Java `MemoryConfigurationService` reads the same offsets). The exchange reassembles the datagram and acknowledges it once. It accepts success or failure only from a write reply for the address and space it wrote. Anything else is acknowledged and discarded, and the exchange keeps waiting, as it already does for reads.
+
+**Difference from JMRI (ADR-0019).** On a mismatched reply JMRI sends the request again, up to 3 tries. We do not, because that can leave two replies outstanding for one write.
+
+**Legacy path removed.** The S4 extension above kept `LccConnection::write_memory`. Nothing called it, it had the same fault, and one of its tests asserted the wrong layout. It is deleted; `PeerSessionHandle::write_memory` is the only write.
+
+**Rejected.**
+
+- Correcting only the byte offsets: replies of several frames and replies to other requests stay wrong.
+- One shared reply check for reads, CDI downloads and writes: it would change how the other two exchanges behave, and they differ on purpose.
+
+**Not covered.** Reads and CDI downloads check the address of a successful reply, but not of a failed one.
+
+**Protected by.** Codec tests in `memory_config.rs` and delayed-reply tests in `lcc-rs/tests/peer_session_config.rs`.
