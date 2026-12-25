@@ -134,6 +134,8 @@ A failed layout Save is not successful persistence: resolve the error before clo
 
 Event IDs use `XX.XX.XX.XX.XX.XX.XX.XX` format. Fields marked **Read-only** can be selected and copied but cannot be changed. For example, the Signal-LCC mast Link Address is read-only; the separate Track Circuit Link Address is editable.
 
+Some fields only report what the board is doing, such as **Track Voltage** in the **Status** section of the TCS LT-50, CS-105 and B-106. Bowties shows these values after it reads the board, but does not save them in the layout. They disappear when you disconnect or the board stops responding.
+
 A field marked **Not supported by this version of Bowties** uses a kind of setting that Bowties does not know yet. Bowties does not read or change it, and the other fields on the board still work normally. Check for a newer version of Bowties.
 
 ### Select installed daughterboards

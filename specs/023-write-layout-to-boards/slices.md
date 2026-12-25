@@ -2,7 +2,7 @@
 
 Branch: 023-write-layout-to-boards
 Generated: 2026-12-24
-Status: 2/5 slices complete
+Status: 3/5 slices complete
 
 Slice IDs match the Architecture Assessment in [plan.md](plan.md), with two additions. S4 was split from the plan's S2 (finding F1) when the roadmap was reviewed. S5 (finding F10) was added after S4 was tried in the running app. The roadmap lists the slices in build order: S1, S4, S5, S2, S3. References to "slice 1", "slice 2" and "slice 3" in the other feature documents mean S1, S2 and S3; the TCS status field work they place in slice 2 is S4.
 
@@ -98,7 +98,7 @@ flowchart LR
 |---|---|---|---|---|
 | S1 | See which boards can be compared | HITL | None | done |
 | S4 | Protect the TCS live status fields | AFK | None | done |
-| S5 | Keep live status values out of the layout | HITL | S4 | sketched |
+| S5 | Keep live status values out of the layout | HITL | S4 | done |
 | S2 | See what differs | AFK | S1 + S4 + S5 | sketched |
 | S3 | Overwrite the boards | HITL | S2 | sketched |
 
@@ -178,27 +178,54 @@ This slice affects every user, not only those in advanced mode.
 **Intent**: Values a board only reports, such as Track Voltage, are shown live but are no longer saved in the layout, so re-reading a board does not leave unsaved changes for them.
 **Boundary**: Bundled profiles → `bowties-core` (profile, capture, re-read comparison) → Backend re-read, save and layout open → Store → Component
 **Blocked by**: S4
-**Status**: sketched
+**Status**: done
+**Complexity**: large
 **Plan findings**: F10
 
 This slice affects every user, not only those in advanced mode. It covers every field in the Status segment of the LT-50, CS-105 and B-106, including Mfg. Date, S/N and Software Version.
 
 **Acceptance criteria**:
-- [ ] Re-reading a board on which only Status values changed leaves nothing to save and shows no change markers.
-- [ ] After that re-read, the Status segment shows the values just read.
-- [ ] If a setting changed as well, only the setting is listed as a change.
-- [ ] Saving writes no Status values to the layout files.
-- [ ] In a layout opened offline, each Status field says that its value is live and is not saved in the layout.
-- [ ] A board with no saved Status values does not count as partly captured.
-- [ ] A layout that already holds Status values opens without unsaved changes and does not show the old values. They are removed the next time that board is saved.
+- [x] Re-reading a board on which only Status values changed leaves nothing to save and shows no change markers.
+- [x] After that re-read, the Status segment shows the values just read.
+- [x] If a setting changed as well, only the setting is listed as a change.
+- [x] Saving writes no Status values to the layout files.
+- [x] In a layout opened offline, each Status field says that its value is live and is not saved in the layout.
+- [x] A board with no saved Status values does not count as partly captured.
+- [x] A layout that already holds Status values opens without unsaved changes and does not show the old values. They are removed the next time the layout is saved, including for boards that are offline.
 - [x] A change in one segment shows a badge on that segment only, even when another segment starts at the same address.
-- [ ] Other read-only fields are saved and compared as before. Signal setup still works offline, because the Signal-LCC mast Link Address stays in the layout.
+- [x] Live values disappear when Bowties disconnects or the board stops responding.
+- [x] Other read-only fields are saved and compared as before. Signal setup still works offline, because the Signal-LCC mast Link Address stays in the layout.
 
 **Decision** *(product owner, 2026-12-24)*: "Read-only" and "not part of the layout" are separate facts, and the profile states each one. Leaving out every read-only field was rejected because signal setup needs the saved Link Address. Saving the values without counting them as changes was rejected because old readings would look current.
 
 **Build first: the segment badge fix (done 2026-12-24).** It gets its own regression test and commit, and does not wait for the design review. `getSegmentPendingState` in `configSidebarPresenter.ts` finds a segment by its start address (`origin`) alone, but segments in different memory spaces can share one. On the LT-50, Macros and Status both start at 0, so Status shows the badge state of Macros. The CS-105 (WiFi Settings, Macros, Status) and B-106 (Status, Utilities) are affected too. Match on memory space and start address.
 
 **Architecture note** *(HITL, changed seam)*: Adds a second kind of field mark to the profile, and one rule in `bowties-core` for which fields belong to the layout, used by capture, re-read, save and layout open. Review how the profile states the mark, and how fresh live values reach the editor without entering the saved or captured layers (ADR-0015).
+
+**Decisions** *(reviewed with the product owner, 2026-12-24)*:
+- **D1, the mark**: one `fieldAccess` entry states both facts (`readOnly`, `excludedFromLayout`) and may name a whole segment or group. Excluded without read-only, or a misspelled key, is a parse error. A device refusal (0x1083) never sets the exclusion.
+- **D2, live values**: they are held by the board's `LiveNodeProxy` and joined to the layout tree only in `get_node_tree`. `LayoutState` never holds them, and `effective_config_tree` never returns them.
+- **D3, the rule**: one projection module in `bowties-core` is the only source of layout values, for capture, comparison, dirty detection, save, open and offline display. S2 uses it too. Fields with no mark belong to the layout, so boards without a profile behave as before.
+- **D4, not responding**: the proxy clears a board's live values when the board is marked as not responding.
+
+**Expected**: connecting does not read saved boards, so Status fields stay empty after opening a layout until the board is re-read. If a board's marks cannot be known at save (no CDI or profile), its saved file is copied unchanged.
+
+**Tasks**:
+- [x] S5-T1: Integration tests: a Status-only re-read leaves nothing to save and serves the new values; a save writes no Status values
+- [x] S5-T2: Profile mark in `bowties-core`, and one `Status` entry in each TCS profile
+- [x] S5-T3: Projection module: values and missing fields from a tree, cleanup of a saved snapshot, and merge that skips excluded fields; capture uses it
+- [x] S5-T4: `LayoutState` splits live values off on entry, and dirty detection and the re-read comparison use the projection
+- [x] S5-T5: `LiveNodeProxy` holds live values; first read, re-read and `get_node_tree` use it
+- [x] S5-T6: Save, layout open and offline display drop old Status values
+- [x] S5-T7: `TreeLeafRow` says that the value is live and not saved, both offline and before a read
+- [x] S5-T8: Check whether a Pending Change staged on a Status field before S4 can still be discarded
+- [x] S5-T9: Refactor, then validate: Rust and frontend suites, type check, browser check of the field text, ADR-0015, ADR-0009, `aiwiki/`, glossary and backlog updates
+
+**Result** (2026-12-24): All suites pass (2392 frontend, 202 backend, 803 `bowties-core`, 465 `lcc-rs`) and the type check has 0 errors. The field was checked in a browser with sample data: offline, connected but not read, and read. There was no mockup to compare with. The Tauri commands that call the tested functions have no automated tests of their own.
+
+**S5-T8**: a change staged on a Status field before S4 can still be discarded with Revert on the field. Its planned value is no longer shown as if it were a reading.
+
+**Bench check**: on 2026-12-24 the user tested this with their LT-50 in the running app and confirmed that it works. After a re-read, the only change listed was the edited User Description; no Status values were listed.
 
 ### S2: See what differs [AFK]
 
@@ -212,7 +239,7 @@ This slice affects every user, not only those in advanced mode. It covers every 
 - [ ] After two fields are changed in JMRI, exactly those two are listed, each with its board value and layout value.
 - [ ] If every compared board matches, the dialog says so.
 - [ ] A field with a waiting Pending Change is compared with its planned value.
-- [ ] Read-only fields, action fields and TCS Status fields are never listed.
+- [ ] Read-only fields, action fields and fields excluded from the layout are never listed. Both sides of the comparison use `LayoutValues` (S5).
 - [ ] Rounded decimals and text cut to fit are not listed when the board already holds what a write would store.
 - [ ] Fields with no usable saved value, including misaddressed values from older layouts, are counted as not comparable.
 - [ ] A board unplugged during reading is "not read", and the others still have results.
@@ -241,3 +268,4 @@ This slice affects every user, not only those in advanced mode. It covers every 
 **Architecture note** *(HITL, changed seam)*: Adds a second entry point to the single configuration writer, and changes `MemoryPort`, which Save and Sync to Bus also use, to return typed failures. Review the typed failure and the `prepare_write` change before the overwrite is built on them.
 
 <!-- Session: 2026-12-24 — Completed S1, S4 (S4 bench check partly done). Added S5. Next: S5 (HITL). -->
+<!-- Session: 2026-12-24 — Completed S5 (bench check done). Next: S2 (AFK). -->

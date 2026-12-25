@@ -182,12 +182,47 @@ pub struct FieldPresentationDecl {
     pub control: FieldControl,
 }
 
-/// Explicit access metadata for an exact CDI leaf.
+/// How Bowties treats a field: whether it can be edited, and whether its value
+/// is part of the layout.
+///
+/// `field_path` names a leaf, or a segment or group, in which case the
+/// declaration applies to every leaf below it.
 #[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", try_from = "UncheckedFieldAccessDecl")]
 pub struct FieldAccessDecl {
     pub field_path: String,
     pub read_only: bool,
+    /// The board only reports the value, so it is not saved in the layout.
+    /// Requires `read_only`.
+    pub excluded_from_layout: bool,
+}
+
+/// `FieldAccessDecl` as written in the YAML, before validation.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct UncheckedFieldAccessDecl {
+    field_path: String,
+    read_only: bool,
+    #[serde(default)]
+    excluded_from_layout: bool,
+}
+
+impl TryFrom<UncheckedFieldAccessDecl> for FieldAccessDecl {
+    type Error = String;
+
+    fn try_from(decl: UncheckedFieldAccessDecl) -> Result<Self, Self::Error> {
+        if decl.excluded_from_layout && !decl.read_only {
+            return Err(format!(
+                "fieldAccess '{}': excludedFromLayout requires readOnly: true",
+                decl.field_path
+            ));
+        }
+        Ok(Self {
+            field_path: decl.field_path,
+            read_only: decl.read_only,
+            excluded_from_layout: decl.excluded_from_layout,
+        })
+    }
 }
 
 /// Supported profile-selected controls for CDI leaves.

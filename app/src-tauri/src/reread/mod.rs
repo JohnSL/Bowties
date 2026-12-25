@@ -7,13 +7,16 @@
 //! A read that differs is staged into the captured layer (ADR-0015); nothing
 //! is persisted until Save.
 
-use bowties_core::layout::capture::flatten_tree_leaves;
+use bowties_core::layout::layout_values::{
+    layout_values_from_snapshot, layout_values_from_tree, split_live_values, LiveValues,
+};
 use bowties_core::layout::node_snapshot::NodeSnapshot;
 use bowties_core::layout::pending_changes::DispositionStatus;
 use bowties_core::node_tree::{ConfigNode, NodeConfigTree};
 use bowties_core::layout::state::LayoutState;
 use bowties_core::signaling::compiler::FieldRole;
 use bowties_core::node_key::NodeKey;
+use bowties_core::node_registry::NodeRegistry;
 use bowties_core::facility_check::CannotCheckReason;
 use bowties_core::managed_fields::{
     check_expectations, derive_layout_mismatches, hidden_leaf_paths, layout_expectations, managed_field_summary,
@@ -450,6 +453,9 @@ fn outcome_dto(key: &NodeKey, outcome: RereadOutcome, fresh_tree: &NodeConfigTre
 /// for an unchanged complete read, record the new read time. A failed or
 /// cancelled buffer writes nothing; a read with changes stages the annotated
 /// fresh tree and its dispositions into the captured layer (not persisted).
+/// Only layout values are compared (spec 023, S5/D3).
+///
+/// A complete read also returns the values of excluded fields, staged or not.
 pub fn apply_reread_read(
     ls: &mut LayoutState,
     key: &NodeKey,
@@ -458,27 +464,26 @@ pub fn apply_reread_read(
     buffer: &ReadBuffer,
     profile_ctx: Option<ProfileContext<'_>>,
     now: &str,
-) -> RereadResult {
+) -> (RereadResult, Option<LiveValues>) {
     match &buffer.outcome {
-        ReadOutcome::Cancelled => return RereadResult::Cancelled,
+        ReadOutcome::Cancelled => return (RereadResult::Cancelled, None),
         ReadOutcome::Failed { reason, message } => {
             let reason = match reason {
                 ReadFailureReason::Timeout => RereadFailure::Timeout,
                 ReadFailureReason::Offline => RereadFailure::Offline,
                 ReadFailureReason::ReadError => RereadFailure::ReadError,
             };
-            return failed(reason, message);
+            return (failed(reason, message), None);
         }
         ReadOutcome::Complete => {}
     }
 
-    // Comparison uses the unannotated values; the tree is annotated and
-    // installed only when something changed.
-    let fresh_tree = bowties_core::node_tree::build_tree_from_values(node_id, cdi, &buffer.raw);
+    // Annotated before comparing: the profile says which fields are excluded.
+    let mut fresh_tree = crate::config_read::build_annotated_tree(node_id, cdi, &buffer.raw, profile_ctx);
     let saved = ls.saved_node(key);
     let previous = match saved {
-        Some(saved) => saved.snapshot.flattened_config_entries(),
-        None => ls.config_tree(key).map(flatten_tree_leaves).unwrap_or_default(),
+        Some(saved) => layout_values_from_snapshot(&saved.snapshot, &fresh_tree),
+        None => ls.config_tree(key).map(layout_values_from_tree).unwrap_or_default(),
     };
     let is_saved = saved.is_some();
     let node_pending: Vec<_> = ls
@@ -494,7 +499,7 @@ pub fn apply_reread_read(
     let mismatches = check_expectations(&expectations, &fresh_tree);
     let outcome = reconcile_reread(
         &previous,
-        &flatten_tree_leaves(&fresh_tree),
+        &layout_values_from_tree(&fresh_tree),
         &node_pending,
         &expectations,
         &mismatches,
@@ -502,15 +507,16 @@ pub fn apply_reread_read(
     );
 
     if outcome.has_layout_changes {
-        let annotated = crate::config_read::build_annotated_tree(node_id, cdi, &buffer.raw, profile_ctx);
-        let dto = outcome_dto(key, outcome.clone(), &annotated);
-        ls.install_reread(key, annotated, now, outcome.dispositions);
-        return RereadResult::Complete {
+        let mut dto = outcome_dto(key, outcome.clone(), &fresh_tree);
+        let live = ls.install_reread(key, fresh_tree, now, outcome.dispositions);
+        dto.values_read += live.len();
+        let result = RereadResult::Complete {
             outcome: dto,
             staged: true,
             captured_at_persisted: false,
             node_snapshot: None,
         };
+        return (result, Some(live));
     }
 
     let mut persisted: Option<NodeSnapshot> = None;
@@ -521,20 +527,40 @@ pub fn apply_reread_read(
                 persisted = Some(snapshot);
             }
             Err(e) => {
-                return failed(
+                let result = failed(
                     RereadFailure::ReadError,
                     &format!("Could not record the read time: {e}"),
                 );
+                return (result, None);
             }
         }
     }
     ls.set_captured_read_time(key, now);
-    RereadResult::Complete {
-        outcome: outcome_dto(key, outcome, &fresh_tree),
+    let live = split_live_values(&mut fresh_tree);
+    let mut dto = outcome_dto(key, outcome, &fresh_tree);
+    dto.values_read += live.len();
+    let result = RereadResult::Complete {
+        outcome: dto,
         staged: false,
         captured_at_persisted: persisted.is_some(),
         node_snapshot: persisted,
-    }
+    };
+    (result, Some(live))
+}
+
+/// Hand a re-read's live values to the board. True when the editor must reload
+/// the board's tree: a change was staged, or there are new live values.
+pub async fn deliver_reread(
+    registry: &NodeRegistry,
+    key: &NodeKey,
+    result: &RereadResult,
+    live: Option<LiveValues>,
+) -> bool {
+    let new_values = match live {
+        Some(live) => crate::live_values::store_live_values(registry, key, live).await,
+        None => false,
+    };
+    new_values || matches!(result, RereadResult::Complete { staged: true, .. })
 }
 
 /// Run a re-read of one node: eligibility, read stage with
@@ -617,7 +643,7 @@ pub async fn run_reread(
     // Profile inputs are resolved before taking the layout write lock.
     let profile_inputs = crate::commands::cdi::load_profile_inputs(&cdi, node_id, app_handle, state.inner()).await;
 
-    let result = {
+    let (result, live) = {
         let mut guard = state.layout_write().await;
         let Some(ls) = guard.as_mut() else {
             return failed(RereadFailure::NoLayout, "No layout is open.");
@@ -625,18 +651,13 @@ pub async fn run_reread(
         let ctx = profile_inputs
             .as_ref()
             .map(|(profile, selections, shared)| (profile, selections, shared.as_ref()));
-        let result = apply_reread_read(ls, &key, node_id, &cdi, &buffer, ctx, &chrono::Utc::now().to_rfc3339());
-        let leaf_count = match &result {
-            RereadResult::Complete { staged: true, .. } => ls.config_tree(&key).map(bowties_core::node_tree::count_leaves),
-            _ => None,
-        };
-        (result, leaf_count)
+        apply_reread_read(ls, &key, node_id, &cdi, &buffer, ctx, &chrono::Utc::now().to_rfc3339())
     };
-    // Tell the frontend after the lock is released so the element cards reload.
-    if let (RereadResult::Complete { staged: true, .. }, Some(leaf_count)) = (&result.0, result.1) {
-        crate::commands::cdi::emit_node_tree_updated(app_handle, node_id, leaf_count);
+    // Outside the lock: hand over the live values, then have the cards reload.
+    if deliver_reread(&state.node_registry, &key, &result, live).await {
+        crate::live_values::emit_board_tree_updated(app_handle, state.inner(), &key).await;
     }
-    result.0
+    result
 }
 
 #[cfg(test)]
@@ -644,6 +665,7 @@ mod tests {
     use super::*;
     use std::collections::{BTreeMap, HashMap};
     use std::path::{Path, PathBuf};
+    use bowties_core::layout::capture::flatten_tree_leaves;
     use bowties_core::memory_image::MemoryImage;
     use bowties_core::signaling::compiler::{SignalAspect, SignalLamp};
 
@@ -799,7 +821,7 @@ mod tests {
         let (dir, mut ls) = saved_layout("bowties_s2b4_identical");
         let before = files(&dir);
 
-        let result = apply_reread_read(&mut ls, &key(), NODE, &cdi(), &buffer(ReadOutcome::Complete, 1), None, NOW);
+        let (result, _) = apply_reread_read(&mut ls, &key(), NODE, &cdi(), &buffer(ReadOutcome::Complete, 1), None, NOW);
 
         match result {
             RereadResult::Complete { outcome, staged, captured_at_persisted, node_snapshot } => {
@@ -837,9 +859,9 @@ mod tests {
     fn unchanged_read_after_a_first_read_this_session_keeps_the_captured_time_in_step() {
         let (dir, mut ls) = saved_layout("bowties_s2b4_session");
         let tree = bowties_core::node_tree::build_tree_from_values(NODE, &cdi(), &raw(1));
-        ls.install_read_tree(&key(), tree, "2026-07-01T00:00:00Z");
+        let _ = ls.install_read_tree(&key(), tree, "2026-07-01T00:00:00Z");
 
-        let result = apply_reread_read(&mut ls, &key(), NODE, &cdi(), &buffer(ReadOutcome::Complete, 1), None, NOW);
+        let (result, _) = apply_reread_read(&mut ls, &key(), NODE, &cdi(), &buffer(ReadOutcome::Complete, 1), None, NOW);
 
         assert!(matches!(result, RereadResult::Complete { captured_at_persisted: true, .. }));
         assert_eq!(ls.captured_node(&key()).unwrap().captured_at.as_deref(), Some(NOW));
@@ -860,7 +882,7 @@ mod tests {
         let (dir, mut ls) = saved_layout("bowties_s4b1_differs");
         let before = files(&dir);
 
-        let result = apply_reread_read(&mut ls, &key(), NODE, &cdi(), &buffer(ReadOutcome::Complete, 9), None, NOW);
+        let (result, _) = apply_reread_read(&mut ls, &key(), NODE, &cdi(), &buffer(ReadOutcome::Complete, 9), None, NOW);
 
         match result {
             RereadResult::Complete { outcome, staged, captured_at_persisted, node_snapshot } => {
@@ -913,7 +935,7 @@ mod tests {
             origin: None,
         }]);
 
-        let result = apply_reread_read(&mut ls, &key(), NODE, &cdi(), &buffer(ReadOutcome::Complete, 9), None, NOW);
+        let (result, _) = apply_reread_read(&mut ls, &key(), NODE, &cdi(), &buffer(ReadOutcome::Complete, 9), None, NOW);
 
         let RereadResult::Complete { outcome, staged, .. } = result else { panic!("expected Complete") };
         assert!(staged);
@@ -939,7 +961,7 @@ mod tests {
             let (dir, mut ls) = saved_layout("bowties_s2b4_failed");
             let before = files(&dir);
 
-            let result = apply_reread_read(&mut ls, &key(), NODE, &cdi(), &buffer(outcome, 9), None, NOW);
+            let (result, _) = apply_reread_read(&mut ls, &key(), NODE, &cdi(), &buffer(outcome, 9), None, NOW);
 
             match (expected, result) {
                 (Some(reason), RereadResult::Failed { reason: got, .. }) => assert_eq!(got, reason),
@@ -958,10 +980,10 @@ mod tests {
         let (dir, mut ls) = saved_layout("bowties_s2b4_unsaved");
         let stranger = NodeKey::parse("05.02.01.02.03.07").unwrap();
         let tree = bowties_core::node_tree::build_tree_from_values("05.02.01.02.03.07", &cdi(), &raw(1));
-        ls.install_read_tree(&stranger, tree, THEN);
+        let _ = ls.install_read_tree(&stranger, tree, THEN);
         let before = files(&dir);
 
-        let result = apply_reread_read(&mut ls, &stranger, "05.02.01.02.03.07", &cdi(), &buffer(ReadOutcome::Complete, 1), None, NOW);
+        let (result, _) = apply_reread_read(&mut ls, &stranger, "05.02.01.02.03.07", &cdi(), &buffer(ReadOutcome::Complete, 1), None, NOW);
 
         assert!(matches!(
             result,
@@ -984,7 +1006,7 @@ mod tests {
         assert_eq!(check_eligibility(Some(&ls), NODE).unwrap(), key());
 
         let tree = bowties_core::node_tree::build_tree_from_values(NODE, &cdi(), &raw(9));
-        ls.install_read_tree(&key(), tree, NOW);
+        let _ = ls.install_read_tree(&key(), tree, NOW);
         assert!(ls.has_unsaved_capture(&key()));
         let err = check_eligibility(Some(&ls), NODE).unwrap_err();
         assert!(matches!(err, RereadResult::Failed { reason: RereadFailure::NotEligible, .. }));
@@ -1107,7 +1129,8 @@ mod tests {
         let mut ls = loaded_layout(dir, vec![], HashMap::new());
         assert!(crate::config_read::commit_first_read(
             &mut ls, &key(), NODE, cdi, buffer, None, NOW
-        ));
+        )
+        .is_some());
         ls
     }
 
@@ -1123,7 +1146,7 @@ mod tests {
             HashMap::from([(key(), saved_tree)]),
         );
 
-        let result = apply_reread_read(&mut ls, &key(), NODE, cdi, buffer, None, NOW);
+        let (result, _) = apply_reread_read(&mut ls, &key(), NODE, cdi, buffer, None, NOW);
 
         let RereadResult::Complete { outcome, staged: true, .. } = result else {
             panic!("expected a staged re-read, got {result:?}")
@@ -1228,7 +1251,7 @@ mod tests {
         assert_eq!(failed, serde_json::json!({ "kind": "failed", "reason": "cdiNotCached", "message": "m" }));
 
         let (dir, mut ls) = saved_layout("bowties_s2b4_ser");
-        let result = apply_reread_read(&mut ls, &key(), NODE, &cdi(), &buffer(ReadOutcome::Complete, 1), None, NOW);
+        let (result, _) = apply_reread_read(&mut ls, &key(), NODE, &cdi(), &buffer(ReadOutcome::Complete, 1), None, NOW);
         let v = serde_json::to_value(result).unwrap();
         assert_eq!(v["kind"], "complete");
         assert_eq!(v["staged"], false);
@@ -1443,6 +1466,243 @@ mod tests {
         let v = serde_json::to_value(&dto).unwrap();
         assert_eq!(v["changes"][0]["group"], "mismatch");
         assert_eq!(v["changes"][0]["owner"]["kind"], "channel");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ── Fields excluded from the layout (Spec 023 S5) ──────────────────────
+
+    const STATUS_CDI_XML: &str = r#"<cdi>
+        <segment space="253" origin="0">
+            <name>Config</name>
+            <int size="1"><name>Mode</name></int>
+            <int size="1"><name>Link</name></int>
+        </segment>
+        <segment space="249" origin="0">
+            <name>Status</name>
+            <int size="1"><name>Volts</name></int>
+        </segment>
+    </cdi>"#;
+
+    fn status_cdi() -> Cdi {
+        lcc_rs::cdi::parser::parse_cdi(STATUS_CDI_XML).unwrap()
+    }
+
+    /// `Status` is excluded from the layout; `Config/Link` is only read-only.
+    fn status_profile() -> crate::profile::StructureProfile {
+        serde_json::from_value(serde_json::json!({
+            "schemaVersion": "1.0",
+            "nodeType": { "manufacturer": "Acme", "model": "Widget" },
+            "fieldAccess": [
+                { "fieldPath": "Status", "readOnly": true, "excludedFromLayout": true },
+                { "fieldPath": "Config/Link", "readOnly": true }
+            ]
+        }))
+        .unwrap()
+    }
+
+    fn status_image(mode: u8, link: u8, volts: u8) -> MemoryImage {
+        let mut image = MemoryImage::default();
+        image.insert(253, 0, &[mode, link]);
+        image.insert(249, 0, &[volts]);
+        image
+    }
+
+    fn status_buffer(outcome: ReadOutcome, image: MemoryImage) -> ReadBuffer {
+        ReadBuffer { raw: image, total_elements: 3, successful_elements: 3, ..buffer(outcome, 0) }
+    }
+
+    /// A saved layout whose snapshot, as an older version wrote it, holds Mode=1,
+    /// Link=2 and the Status value Volts=14.
+    fn status_layout(name: &str) -> (PathBuf, LayoutState) {
+        let dir = std::env::temp_dir().join(name);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let manifest = LayoutManifest::new("id".into(), "t".into(), "t".into());
+        let old = bowties_core::node_tree::build_tree_from_values(NODE, &status_cdi(), &status_image(1, 2, 14));
+        let snap = snapshot_of(NODE, &old);
+        save_capture(
+            &dir,
+            &LayoutDirectoryWriteData {
+                manifest: manifest.clone(),
+                node_snapshots: vec![snap.clone()],
+                bowties: Default::default(),
+                pending_changes: Vec::new(),
+                cdi_files: Vec::new(),
+                channels: Default::default(),
+                facilities: Default::default(),
+            },
+        )
+        .unwrap();
+        let profile = status_profile();
+        let selections = BTreeMap::new();
+        let tree = crate::config_read::build_annotated_tree(
+            NODE, &status_cdi(), &status_image(1, 2, 14), Some((&profile, &selections, None)),
+        );
+        let ls = LayoutState::from_loaded(
+            dir.clone(),
+            LayoutDirectoryReadData {
+                manifest,
+                node_snapshots: vec![snap],
+                bowties: Default::default(),
+                pending_changes: vec![],
+                recovery_occurred: false,
+                channels: Default::default(),
+                facilities: Default::default(),
+                load_warnings: vec![],
+                panel_migration: None,
+            },
+            HashMap::new(),
+            HashMap::from([(key(), tree)]),
+        );
+        (dir, ls)
+    }
+
+    fn reread_status(
+        ls: &mut LayoutState,
+        buffer: &ReadBuffer,
+    ) -> (RereadResult, Option<LiveValues>) {
+        let profile = status_profile();
+        let selections = BTreeMap::new();
+        apply_reread_read(
+            ls, &key(), NODE, &status_cdi(), buffer, Some((&profile, &selections, None)), NOW,
+        )
+    }
+
+    fn live_volts(live: Option<LiveValues>) -> Option<i64> {
+        let profile = status_profile();
+        let selections = BTreeMap::new();
+        let mut tree = crate::config_read::build_annotated_tree(
+            NODE, &status_cdi(), &MemoryImage::default(), Some((&profile, &selections, None)),
+        );
+        bowties_core::layout::layout_values::overlay_live_values(&mut tree, &live?);
+        flatten_tree_leaves(&tree)
+            .into_iter()
+            .find(|e| e.path.join("/") == "Status/Volts")
+            .map(|e| e.leaf.value.parse().unwrap())
+    }
+
+    #[test]
+    fn a_reread_where_only_excluded_fields_differ_stages_nothing() {
+        let (dir, mut ls) = status_layout("bowties_s5b3_status_only");
+
+        let (result, live) = reread_status(&mut ls, &status_buffer(ReadOutcome::Complete, status_image(1, 2, 15)));
+
+        assert_eq!(live_volts(live), Some(15));
+        let RereadResult::Complete { outcome, staged, captured_at_persisted, .. } = result else {
+            panic!("expected Complete, got {result:?}")
+        };
+        assert!(outcome.changes.is_empty(), "{:?}", outcome.changes);
+        assert!(!outcome.has_layout_changes && !staged && captured_at_persisted);
+        assert_eq!(outcome.values_read, 3);
+        assert!(!ls.has_unsaved_capture(&key()));
+        assert_eq!(ls.saved_node(&key()).unwrap().snapshot.captured_at, NOW);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_reread_with_a_changed_setting_lists_only_the_setting() {
+        let (dir, mut ls) = status_layout("bowties_s5b3_setting");
+
+        let (result, live) = reread_status(&mut ls, &status_buffer(ReadOutcome::Complete, status_image(9, 2, 15)));
+
+        let RereadResult::Complete { outcome, staged: true, .. } = result else {
+            panic!("expected a staged re-read, got {result:?}")
+        };
+        let paths: Vec<_> = outcome.changes.iter().map(|c| c.path.as_str()).collect();
+        assert_eq!(paths, vec!["Config/Mode"]);
+        assert_eq!(outcome.values_read, 3);
+        assert_eq!(live_volts(live), Some(15));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_or_cancelled_reread_yields_no_live_values() {
+        for outcome in [
+            ReadOutcome::Failed { reason: ReadFailureReason::Timeout, message: "t".into() },
+            ReadOutcome::Cancelled,
+        ] {
+            let (dir, mut ls) = status_layout("bowties_s5b3_failed");
+            let (_, live) = reread_status(&mut ls, &status_buffer(outcome, status_image(1, 2, 15)));
+            assert!(live.is_none());
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn a_read_only_field_that_is_not_excluded_stays_part_of_the_layout() {
+        let (dir, mut ls) = status_layout("bowties_s5b3_read_only");
+        let link = |tree: &bowties_core::node_tree::NodeConfigTree| {
+            layout_values_from_tree(tree)
+                .entries()
+                .iter()
+                .find(|e| e.path.join("/") == "Config/Link")
+                .map(|e| e.leaf.value.clone())
+        };
+        let from_saved = ls.effective_config_tree(&key()).unwrap().into_owned();
+        assert_eq!(link(&from_saved).as_deref(), Some("2"));
+
+        let (result, _) = reread_status(&mut ls, &status_buffer(ReadOutcome::Complete, status_image(1, 3, 14)));
+
+        let RereadResult::Complete { outcome, staged: true, .. } = result else {
+            panic!("expected a staged re-read, got {result:?}")
+        };
+        let paths: Vec<_> = outcome.changes.iter().map(|c| c.path.as_str()).collect();
+        assert_eq!(paths, vec!["Config/Link"]);
+        assert_eq!(link(ls.config_tree(&key()).unwrap()).as_deref(), Some("3"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ---- delivering a re-read's live values (spec 023, S5-T1) ----
+
+    async fn served_volts(ls: &LayoutState, registry: &NodeRegistry) -> Option<i64> {
+        let layout_tree = ls.config_tree(&key()).unwrap().clone();
+        let proxy = registry.get_by_node_key(&key()).await;
+        let served = crate::live_values::with_live_values(layout_tree, proxy.as_ref()).await;
+        flatten_tree_leaves(&served)
+            .into_iter()
+            .find(|e| e.path.join("/") == "Status/Volts")
+            .map(|e| e.leaf.value.parse().unwrap())
+    }
+
+    #[tokio::test]
+    async fn a_status_only_reread_leaves_nothing_to_save_and_serves_the_new_values() {
+        let (dir, mut ls) = status_layout("bowties_s5b4_status_only");
+        let registry = NodeRegistry::new();
+        registry.insert(key(), crate::live_values::tests::live_proxy()).await;
+
+        let (result, live) = reread_status(&mut ls, &status_buffer(ReadOutcome::Complete, status_image(1, 2, 15)));
+        let reload = deliver_reread(&registry, &key(), &result, live).await;
+
+        assert!(reload, "nothing staged, but the editor has new values to show");
+        assert!(matches!(result, RereadResult::Complete { staged: false, .. }), "{result:?}");
+        assert!(!ls.has_unsaved_capture(&key()));
+        assert_eq!(served_volts(&ls, &registry).await, Some(15));
+        assert!(layout_values_from_tree(ls.config_tree(&key()).unwrap())
+            .entries()
+            .iter()
+            .all(|e| e.path[0] != "Status"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_reread_of_a_board_that_went_away_or_failed_delivers_nothing() {
+        let (dir, mut ls) = status_layout("bowties_s5b4_gone");
+        let registry = NodeRegistry::new();
+        registry.insert(key(), crate::live_values::tests::live_proxy()).await;
+
+        let (result, live) = reread_status(&mut ls, &status_buffer(ReadOutcome::Cancelled, status_image(1, 2, 15)));
+        assert!(!deliver_reread(&registry, &key(), &result, live).await);
+        assert_eq!(served_volts(&ls, &registry).await, None);
+
+        // Disconnected during the read: the values are dropped.
+        let (result, live) = reread_status(&mut ls, &status_buffer(ReadOutcome::Complete, status_image(1, 2, 15)));
+        registry.remove(&key().as_node_id().unwrap()).await;
+        assert!(!deliver_reread(&registry, &key(), &result, live).await);
+        assert_eq!(served_volts(&ls, &registry).await, None);
+
+        // A staged change still reloads the editor.
+        let (result, live) = reread_status(&mut ls, &status_buffer(ReadOutcome::Complete, status_image(9, 2, 15)));
+        assert!(deliver_reread(&registry, &key(), &result, live).await);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

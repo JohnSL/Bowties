@@ -1,10 +1,12 @@
 //! Re-read reconciliation (Spec 022): pure comparison of a node's saved
 //! snapshot values against freshly read values, keyed by CDI named path.
+//! Only layout values are compared (spec 023, S5/D3).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::layout::layout_values::LayoutValues;
 use crate::layout::node_snapshot::SnapshotValueEntry;
 use crate::layout::pending_changes::{
     DispositionStatus, PendingChange, PendingChangeDisposition, PendingChangeKind,
@@ -58,8 +60,8 @@ pub struct RereadOutcome {
 /// `check_expectations(expectations, fresh_tree)`: compliance has one input,
 /// the fresh tree's values and map labels, judged by `managed_fields`.
 pub fn reconcile_reread(
-    previous: &[SnapshotValueEntry],
-    fresh: &[SnapshotValueEntry],
+    previous: &LayoutValues,
+    fresh: &LayoutValues,
     pending: &[PendingChange],
     expectations: &[Expectation],
     mismatches: &[Mismatch],
@@ -68,8 +70,8 @@ pub fn reconcile_reread(
     let by_path = |entries: &[SnapshotValueEntry]| -> BTreeMap<String, SnapshotValueEntry> {
         entries.iter().map(|e| (e.path.join("/"), e.clone())).collect()
     };
-    let prev = by_path(previous);
-    let new = by_path(fresh);
+    let prev = by_path(previous.entries());
+    let new = by_path(fresh.entries());
 
     let change = |path: &str, space: Option<u8>, offset: Option<String>, old: Option<String>, new_value: Option<String>| {
         let (group, hidden, owner) = classify_change(path, new_value.as_deref(), expectations, mismatches, hidden_paths);
@@ -185,11 +187,15 @@ mod tests {
         }
     }
 
+    fn values(entries: &[SnapshotValueEntry]) -> LayoutValues {
+        LayoutValues::from_entries(entries.to_vec())
+    }
+
     #[test]
     fn identical_values_yield_no_changes() {
         let prev = vec![entry("Seg/A", "1", 0), entry("Seg/B", "2", 4)];
         let fresh = vec![entry("Seg/B", "2", 4), entry("Seg/A", "1", 0)];
-        let out = reconcile_reread(&prev, &fresh, &[], &[], &[], &BTreeSet::new());
+        let out = reconcile_reread(&values(&prev), &values(&fresh), &[], &[], &[], &BTreeSet::new());
         assert_eq!(out.values_read, 2);
         assert!(out.changes.is_empty());
         assert!(!out.has_layout_changes);
@@ -199,7 +205,7 @@ mod tests {
     fn differing_value_is_one_change_with_old_and_new() {
         let prev = vec![entry("Seg/A", "1", 0), entry("Seg/B", "2", 4)];
         let fresh = vec![entry("Seg/A", "1", 0), entry("Seg/B", "9", 4)];
-        let out = reconcile_reread(&prev, &fresh, &[], &[], &[], &BTreeSet::new());
+        let out = reconcile_reread(&values(&prev), &values(&fresh), &[], &[], &[], &BTreeSet::new());
         assert_eq!(out.values_read, 2);
         assert!(out.has_layout_changes);
         assert_eq!(
@@ -221,7 +227,7 @@ mod tests {
     fn path_on_one_side_only_is_a_change_with_none_on_the_missing_side() {
         let prev = vec![entry("Seg/Gone", "5", 0)];
         let fresh = vec![entry("Seg/New", "6", 8)];
-        let out = reconcile_reread(&prev, &fresh, &[], &[], &[], &BTreeSet::new());
+        let out = reconcile_reread(&values(&prev), &values(&fresh), &[], &[], &[], &BTreeSet::new());
         assert_eq!(out.values_read, 1);
         assert_eq!(out.changes.len(), 2);
         let gone = out.changes.iter().find(|c| c.path == "Seg/Gone").unwrap();
@@ -258,7 +264,7 @@ mod tests {
             let prev = vec![entry("Seg/A", "1", 16)];
             let fresh = vec![entry("Seg/A", bus, 16)];
             let rows = vec![pending("c1", 16, "1", "5")];
-            let out = reconcile_reread(&prev, &fresh, &rows, &[], &[], &BTreeSet::new());
+            let out = reconcile_reread(&values(&prev), &values(&fresh), &rows, &[], &[], &BTreeSet::new());
             let want: Vec<PendingChangeDisposition> = expected
                 .into_iter()
                 .map(|(status, reason)| PendingChangeDisposition {
@@ -281,7 +287,7 @@ mod tests {
         let missing = pending("c3", 99, "1", "5");
         let mut other_kind = pending("c4", 16, "0", "1");
         other_kind.kind = PendingChangeKind::BowtieMetadata;
-        let out = reconcile_reread(&prev, &fresh, &[applied, missing, other_kind], &[], &[], &BTreeSet::new());
+        let out = reconcile_reread(&values(&prev), &values(&fresh), &[applied, missing, other_kind], &[], &[], &BTreeSet::new());
         assert!(out.dispositions.is_empty());
         assert!(!out.has_layout_changes);
     }
@@ -330,7 +336,7 @@ mod tests {
             entry("Seg/Hid", "5", 8),
             entry("Seg/Other", "6", 12),
         ];
-        let out = reconcile_reread(&prev, &fresh, &[], &expectations, &mismatches, &hidden);
+        let out = reconcile_reread(&values(&prev), &values(&fresh), &[], &expectations, &mismatches, &hidden);
         let got: Vec<(&str, ChangeGroup, bool, bool)> = out
             .changes
             .iter()
@@ -352,7 +358,7 @@ mod tests {
         use crate::node_tree::ConnectorScalarValue::Integer;
         let expectations = vec![expectation("Seg/Mode", ExpectationRule::Fixed(Integer(1)))];
         let prev = vec![entry("Seg/Mode", "1", 0)];
-        let out = reconcile_reread(&prev, &[], &[], &expectations, &[], &BTreeSet::new());
+        let out = reconcile_reread(&values(&prev), &values(&[]), &[], &expectations, &[], &BTreeSet::new());
         assert_eq!(out.changes.len(), 1);
         assert_eq!(out.changes[0].group, ChangeGroup::Mismatch);
         assert!(out.changes[0].owner.is_some());

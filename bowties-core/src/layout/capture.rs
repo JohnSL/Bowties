@@ -9,6 +9,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::layout::layout_values::layout_values_from_tree;
 use crate::layout::node_snapshot::{
     capture_status_from_missing, missing_detail, CaptureStatus, CdiReference, NodeSnapshot,
     NodeSnapshotLifecycle, SnapshotLeafValue, SnapshotValueEntry, SnipSnapshot,
@@ -72,7 +73,7 @@ pub fn group_key(group: &GroupNode) -> Option<String> {
 ///
 /// This is the single owner of the tree→snapshot path form; both snapshot
 /// capture and re-read comparison derive paths through it.
-fn walk_leaf_paths(
+pub(crate) fn walk_leaf_paths(
     nodes: &[ConfigNode],
     hierarchy: &mut Vec<String>,
     visit: &mut dyn FnMut(&[String], &LeafNode),
@@ -101,65 +102,30 @@ fn walk_leaf_paths(
 
 /// Flatten a tree into snapshot-form path/value entries (only leaves that
 /// have a value), in the same path form as `NodeSnapshot::flattened_config_entries`.
+///
+/// Includes fields excluded from the layout, so it is not for layout
+/// comparison; use [`crate::layout::layout_values`] for that.
 pub fn flatten_tree_leaves(tree: &NodeConfigTree) -> Vec<SnapshotValueEntry> {
     let mut out = Vec::new();
     for segment in &tree.segments {
         let mut hierarchy = vec![segment.name.clone()];
         walk_leaf_paths(&segment.children, &mut hierarchy, &mut |path, leaf| {
-            if let Some(v) = &leaf.value {
-                out.push(SnapshotValueEntry {
-                    path: path.to_vec(),
-                    leaf: SnapshotLeafValue {
-                        value: config_value_to_string(v),
-                        space: Some(leaf.space),
-                        offset: Some(format!("0x{:08X}", leaf.address)),
-                    },
-                });
-            }
+            out.extend(leaf_entry(path, leaf));
         });
     }
     out
 }
 
-/// Recursively walk config tree nodes, collecting leaf values into the snapshot
-/// and recording missing values.
-///
-/// `hierarchy` tracks the current named path. The caller seeds it with the
-/// segment name before calling.
-pub fn collect_leaf_values(
-    nodes: &[ConfigNode],
-    hierarchy: &mut Vec<String>,
-    snapshot: &mut NodeSnapshot,
-    missing: &mut Vec<String>,
-    node_id_for_log: &str,
-) -> Vec<String> {
-    let mut log_messages = Vec::new();
-    walk_leaf_paths(nodes, hierarchy, &mut |named_path, leaf| {
-        let offset_key = format!("0x{:08X}", leaf.address);
-        if let Some(v) = &leaf.value {
-            snapshot.add_config_leaf(
-                named_path,
-                SnapshotLeafValue {
-                    value: config_value_to_string(v),
-                    space: Some(leaf.space),
-                    offset: Some(offset_key),
-                },
-            );
-        } else {
-            log_messages.push(format!(
-                "[layout capture] missing value: node={} leaf={} hierarchy={} cdi_path={} space={} offset={} type={:?}",
-                node_id_for_log,
-                leaf.name,
-                named_path[..named_path.len() - 1].join(" / "),
-                leaf.path.join("/"),
-                leaf.space,
-                offset_key,
-                leaf.element_type,
-            ));
-            missing.push(missing_detail(leaf.space, &offset_key, &leaf.path));
-        }
-    });
-    log_messages
+/// The snapshot-form entry for a leaf, or `None` when it has no value.
+pub(crate) fn leaf_entry(path: &[String], leaf: &LeafNode) -> Option<SnapshotValueEntry> {
+    leaf.value.as_ref().map(|v| SnapshotValueEntry {
+        path: path.to_vec(),
+        leaf: SnapshotLeafValue {
+            value: config_value_to_string(v),
+            space: Some(leaf.space),
+            offset: Some(format!("0x{:08X}", leaf.address)),
+        },
+    })
 }
 
 /// Build a `NodeSnapshot` from pre-fetched proxy data.
@@ -262,16 +228,23 @@ pub fn build_node_snapshot(
 
     let mut missing = Vec::new();
     if let Some(tree) = &data.config_tree {
-        for segment in &tree.segments {
-            let mut hierarchy = vec![segment.name.clone()];
-            let seg_logs = collect_leaf_values(
-                &segment.children,
-                &mut hierarchy,
-                &mut snapshot,
-                &mut missing,
-                &node_key,
-            );
-            log_messages.extend(seg_logs);
+        let values = layout_values_from_tree(tree);
+        for entry in values.entries() {
+            snapshot.add_config_leaf(&entry.path, entry.leaf.clone());
+        }
+        for field in values.missing() {
+            let offset_key = format!("0x{:08X}", field.address);
+            log_messages.push(format!(
+                "[layout capture] missing value: node={} leaf={} hierarchy={} cdi_path={} space={} offset={} type={:?}",
+                node_key,
+                field.named_path.last().map(String::as_str).unwrap_or_default(),
+                field.named_path[..field.named_path.len() - 1].join(" / "),
+                field.cdi_path.join("/"),
+                field.space,
+                offset_key,
+                field.element_type,
+            ));
+            missing.push(missing_detail(field.space, &offset_key, &field.cdi_path));
         }
     } else {
         log_messages.push(format!(
@@ -372,6 +345,7 @@ mod tests {
                     hint_slider: None,
                     hint_radio: false,
                     read_only: false,
+                    excluded_from_layout: false,
                 })],
             }],
         }
@@ -555,5 +529,38 @@ mod tests {
         // produce `"missing"` after slice 2 lands. Save-time logging in
         // `save_layout_directory` flags this and does not persist.
         assert_eq!(snap.cdi_ref.fingerprint, "missing");
+    }
+
+    #[test]
+    fn excluded_fields_are_not_captured_and_do_not_make_a_capture_partial() {
+        use crate::layout::layout_values::tests::{set_int, status_tree};
+        let capture = |tree: NodeConfigTree| {
+            build_node_snapshot(&make_live_proxy_data(Some(tree)), "2026-06-01T00:00:00Z", vec![])
+                .unwrap()
+                .0
+        };
+        let paths = |snap: &NodeSnapshot| {
+            snap.flattened_config_entries()
+                .iter()
+                .map(|e| e.path.join("/"))
+                .collect::<Vec<_>>()
+        };
+
+        let mut tree = status_tree();
+        set_int(&mut tree, "Mode", 1);
+        set_int(&mut tree, "Version", 2);
+        let mut live = tree.clone();
+        set_int(&mut live, "Volts", 14);
+        set_int(&mut live, "Amps", 1);
+
+        for snap in [capture(live), capture(tree)] {
+            assert_eq!(paths(&snap), vec!["Config/Mode", "Config/Version"]);
+            assert_eq!(snap.capture_status, CaptureStatus::Complete);
+            assert!(snap.missing.is_empty());
+        }
+
+        let unread_ordinary = capture(status_tree());
+        assert_eq!(unread_ordinary.capture_status, CaptureStatus::Partial);
+        assert_eq!(unread_ordinary.missing.len(), 2, "Mode and read-only Version");
     }
 }

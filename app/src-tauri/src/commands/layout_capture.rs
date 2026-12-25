@@ -7,6 +7,7 @@ use tauri::{Emitter, Manager};
 use crate::layout::node_snapshot::{
     CaptureStatus, NodeSnapshot,
 };
+use crate::commands::cdi::ProfileInputs;
 use crate::layout::pending_changes::PendingChange;
 use crate::layout::types::LayoutFile;
 use crate::state::{ActiveLayoutContext, ActiveLayoutMode, AppState};
@@ -187,6 +188,60 @@ async fn build_node_snapshot(
         crate::bwlog!(state, "{}", msg);
     }
     Ok(snapshot)
+}
+
+/// The tree a saved snapshot of a board describes. The profile is applied
+/// before the values, so the fields it excludes from the layout get none, not
+/// even a CDI default or a value an older version saved.
+fn saved_tree(
+    node_id: &str,
+    cdi: &lcc_rs::cdi::Cdi,
+    snapshot: &NodeSnapshot,
+    profile_inputs: Option<&ProfileInputs>,
+) -> (crate::node_tree::NodeConfigTree, Option<crate::profile::AnnotationReport>) {
+    let mut tree = crate::node_tree::build_node_config_tree(node_id, cdi);
+    let report = profile_inputs.map(|(profile, selections, shared_daughterboards)| {
+        crate::commands::cdi::apply_profile_metadata_to_tree(
+            &mut tree,
+            node_id,
+            profile,
+            shared_daughterboards.as_ref(),
+            cdi,
+            selections,
+        )
+    });
+    // CDI defaults are the only values here so far.
+    let _ = bowties_core::layout::layout_values::split_live_values(&mut tree);
+    crate::node_tree::merge_snapshot_path_values(&mut tree, &snapshot.config);
+    (tree, report)
+}
+
+/// Leave the fields each board's tree excludes from the layout out of its
+/// snapshot. Without a profile-annotated tree a snapshot stays as it is.
+fn without_excluded_values<'a>(
+    snapshots: &mut [NodeSnapshot],
+    tree_of: impl Fn(&crate::node_key::NodeKey) -> Option<&'a crate::node_tree::NodeConfigTree>,
+) {
+    for snapshot in snapshots {
+        let tree = crate::node_key::NodeKey::parse(&snapshot.node_key)
+            .ok()
+            .and_then(|key| tree_of(&key))
+            .filter(|tree| tree.profile_applied);
+        if let Some(tree) = tree {
+            *snapshot = bowties_core::layout::layout_values::layout_snapshot(snapshot, tree);
+        }
+    }
+}
+
+/// Save writes no values for excluded fields, including in snapshots copied
+/// from the previous save. `layout_state` is the layout being saved.
+fn leave_excluded_values_unsaved(
+    snapshots: &mut [NodeSnapshot],
+    layout_state: Option<&LayoutState>,
+) {
+    if let Some(layout_state) = layout_state {
+        without_excluded_values(snapshots, |key| layout_state.config_tree(key));
+    }
 }
 
 #[tauri::command]
@@ -446,6 +501,8 @@ pub async fn save_layout_directory(
         s.cdi_ref.fingerprint != "not_supported" && s.cdi_ref.fingerprint != "missing"
     });
 
+    leave_excluded_values_unsaved(&mut snapshots, layout_state_snapshot.as_ref());
+
     let partial_nodes: Vec<String> = snapshots
         .iter()
         .filter(|s| s.capture_status == CaptureStatus::Partial)
@@ -684,6 +741,192 @@ mod tests {
 
     use super::*;
 
+    const STATUS_NODE: &str = "05.02.01.02.03.00";
+
+    fn status_cdi() -> lcc_rs::cdi::Cdi {
+        lcc_rs::cdi::parser::parse_cdi(
+            r#"<cdi>
+                <segment space="253" origin="0"><name>Config</name>
+                    <int size="1"><name>Mode</name></int>
+                    <int size="1"><name>Version</name></int>
+                </segment>
+                <segment space="249" origin="0"><name>Status</name>
+                    <int size="1"><name>Volts</name></int>
+                    <int size="1"><name>Amps</name><default>7</default></int>
+                </segment>
+            </cdi>"#,
+        )
+        .unwrap()
+    }
+
+    fn status_profile() -> ProfileInputs {
+        let profile = serde_yaml_ng::from_str(concat!(
+            "schemaVersion: \"2.0\"\n",
+            "nodeType: { manufacturer: Test, model: Test }\n",
+            "fieldAccess:\n",
+            "  - { fieldPath: Config/Version, readOnly: true }\n",
+            "  - { fieldPath: Status, readOnly: true, excludedFromLayout: true }\n",
+        ))
+        .unwrap();
+        (profile, BTreeMap::new(), None)
+    }
+
+    /// A snapshot as an older version saved it, Status values included, with
+    /// one Status field noted as unread.
+    fn old_status_snapshot() -> NodeSnapshot {
+        let tree = crate::node_tree::build_node_config_tree(STATUS_NODE, &status_cdi());
+        let amps = match &tree.segments[1].children[1] {
+            crate::node_tree::ConfigNode::Leaf(leaf) => leaf.clone(),
+            _ => panic!("leaf"),
+        };
+        serde_json::from_value(serde_json::json!({
+            "nodeId": STATUS_NODE,
+            "capturedAt": "2026-06-01T00:00:00Z",
+            "captureStatus": "partial",
+            "missing": [crate::layout::node_snapshot::missing_detail(249, "0x00000001", &amps.path)],
+            "snip": {
+                "userName": "u", "userDescription": "d",
+                "manufacturerName": "Test", "modelName": "Test"
+            },
+            "cdiRef": { "cacheKey": "k", "version": "1", "fingerprint": "len:1" },
+            "config": {
+                "Config": {
+                    "Mode": { "value": "2", "space": 253, "offset": "0x00000000" },
+                    "Version": { "value": "3", "space": 253, "offset": "0x00000001" }
+                },
+                "Status": {
+                    "Volts": { "value": "14", "space": 249, "offset": "0x00000000" }
+                }
+            }
+        }))
+        .unwrap()
+    }
+
+    fn tree_values(tree: &crate::node_tree::NodeConfigTree) -> Vec<(String, Option<i64>)> {
+        tree.segments
+            .iter()
+            .flat_map(|segment| &segment.children)
+            .map(|node| match node {
+                crate::node_tree::ConfigNode::Leaf(leaf) => (
+                    leaf.name.clone(),
+                    match leaf.value {
+                        Some(crate::node_tree::ConfigValue::Int { value }) => Some(value),
+                        _ => None,
+                    },
+                ),
+                _ => panic!("leaf"),
+            })
+            .collect()
+    }
+
+    fn named(values: [(&str, Option<i64>); 4]) -> Vec<(String, Option<i64>)> {
+        values.map(|(name, value)| (name.to_string(), value)).to_vec()
+    }
+
+    #[test]
+    fn an_opened_board_has_no_old_values_for_fields_excluded_from_the_layout() {
+        let cdi = status_cdi();
+        let mut snapshots = vec![old_status_snapshot()];
+        let key = crate::node_key::NodeKey::parse(&snapshots[0].node_key).unwrap();
+
+        // No profile: the snapshot is used as it is.
+        let (plain, _) = saved_tree(STATUS_NODE, &cdi, &snapshots[0], None);
+        assert_eq!(
+            tree_values(&plain),
+            named([("Mode", Some(2)), ("Version", Some(3)), ("Volts", Some(14)), ("Amps", Some(7))])
+        );
+        without_excluded_values(&mut snapshots, |_| Some(&plain));
+        assert!(snapshots[0].config.contains_key("Status"));
+
+        let (tree, _) = saved_tree(STATUS_NODE, &cdi, &snapshots[0], Some(&status_profile()));
+        assert!(tree.profile_applied);
+        assert_eq!(
+            tree_values(&tree),
+            named([("Mode", Some(2)), ("Version", Some(3)), ("Volts", None), ("Amps", None)])
+        );
+
+        without_excluded_values(&mut snapshots, |k| (*k == key).then_some(&tree));
+        assert!(!snapshots[0].config.contains_key("Status"));
+        assert!(snapshots[0].config.contains_key("Config"));
+        assert_eq!(snapshots[0].capture_status, CaptureStatus::Complete);
+    }
+
+    #[test]
+    fn saving_a_layout_that_holds_excluded_values_removes_only_those() {
+        let dir = std::env::temp_dir()
+            .join(format!("bowties_s5_save_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut write_data = crate::layout::LayoutDirectoryWriteData {
+            manifest: crate::layout::manifest::LayoutManifest::new(
+                "id".into(),
+                "t".into(),
+                "t".into(),
+            ),
+            node_snapshots: vec![old_status_snapshot()],
+            bowties: Default::default(),
+            pending_changes: Vec::new(),
+            cdi_files: Vec::new(),
+            channels: Default::default(),
+            facilities: Default::default(),
+        };
+        crate::layout::save_capture(&dir, &write_data).unwrap();
+
+        // Open.
+        let loaded = crate::layout::read_capture(&dir).unwrap();
+        let key = crate::node_key::NodeKey::parse(STATUS_NODE).unwrap();
+        let (tree, _) = saved_tree(
+            STATUS_NODE,
+            &status_cdi(),
+            &loaded.node_snapshots[0],
+            Some(&status_profile()),
+        );
+        // Save copies the previous snapshot as it is on disk.
+        write_data.node_snapshots = loaded.node_snapshots.clone();
+        let layout_state = LayoutState::from_loaded(
+            dir.clone(),
+            loaded,
+            Default::default(),
+            [(key, tree)].into_iter().collect(),
+        );
+        let node_files = || -> Vec<String> {
+            std::fs::read_dir(dir.join(crate::layout::io::NODES_DIR))
+                .unwrap()
+                .map(|entry| std::fs::read_to_string(entry.unwrap().path()).unwrap())
+                .collect()
+        };
+        assert!(node_files()[0].contains("\n  Status:"));
+
+        // A board whose tree is unknown is copied unchanged.
+        leave_excluded_values_unsaved(&mut write_data.node_snapshots, None);
+        assert!(write_data.node_snapshots[0].config.contains_key("Status"));
+
+        leave_excluded_values_unsaved(&mut write_data.node_snapshots, Some(&layout_state));
+        crate::layout::save_capture(&dir, &write_data).unwrap();
+
+        let saved = node_files();
+        assert_eq!(saved.len(), 1);
+        assert!(!saved[0].contains("\n  Status:"), "{}", saved[0]);
+        let reread = crate::layout::read_capture(&dir).unwrap().node_snapshots;
+        let settings: Vec<_> = reread[0]
+            .flattened_config_entries()
+            .iter()
+            .map(|e| (e.path.join("/"), e.leaf.value.clone()))
+            .collect();
+        assert_eq!(
+            settings,
+            vec![
+                ("Config/Mode".to_string(), "2".to_string()),
+                ("Config/Version".to_string(), "3".to_string()),
+            ]
+        );
+        assert_eq!(reread[0].captured_at, "2026-06-01T00:00:00Z");
+
+        leave_excluded_values_unsaved(&mut write_data.node_snapshots, Some(&layout_state));
+        crate::layout::save_capture(&dir, &write_data).unwrap();
+        assert_eq!(node_files(), saved);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn saved_node_captured_at_is_read_time_then_previous_then_save_time() {
         let save = "2026-12-13T12:00:00Z";
@@ -845,6 +1088,7 @@ mod tests {
                     hint_slider: None,
                     hint_radio: false,
                     read_only: false,
+                    excluded_from_layout: false,
                 })],
             }],
         };
@@ -892,15 +1136,8 @@ pub async fn open_layout_directory(
     state: tauri::State<'_, AppState>,
 ) -> Result<OpenLayoutResult, String> {
     let input_path = std::path::Path::new(&path);
-    let loaded = crate::layout::read_capture(input_path)?;
+    let mut loaded = crate::layout::read_capture(input_path)?;
     let recent_path = input_path.to_string_lossy().to_string();
-
-    let partial_nodes: Vec<String> = loaded
-        .node_snapshots
-        .iter()
-        .filter(|n| n.capture_status == CaptureStatus::Partial)
-        .map(|n| n.node_key.clone())
-        .collect();
 
     let _ = crate::commands::bowties::set_recent_layout(recent_path.clone(), app.clone()).await;
 
@@ -949,14 +1186,11 @@ pub async fn open_layout_directory(
             };
             cdi_xml_by_key.insert(nk, xml.clone());
 
-            // Parse CDI, build minimal tree, merge snapshot values, extract event ID leaves
+            // Parse CDI, then build the annotated tree holding the snapshot values
             let cdi = match lcc_rs::cdi::parser::parse_cdi(&xml) {
                 Ok(cdi) => cdi,
                 Err(_) => continue,
             };
-            let mut tree = crate::node_tree::build_node_config_tree(&dotted_id, &cdi);
-            crate::node_tree::merge_snapshot_path_values(&mut tree, &snapshot.config);
-
             // Spec 017 / S3: apply profile annotations so the seeded saved tree
             // carries `event_role` on producer leaves + `profile_applied = true`.
             // Without this, `bowties_core::channel_events::resolve_channel_event_ids`
@@ -965,36 +1199,26 @@ pub async fn open_layout_directory(
             // until the user forces a CDI read on the node. Mode selections come
             // from `loaded.bowties` directly because `state.active_layout` is not
             // yet set at this point in the open flow.
-            if let Some(identity) = &cdi.identification {
-                let manufacturer = identity.manufacturer.as_deref().unwrap_or("");
-                let model = identity.model.as_deref().unwrap_or("");
-                if !manufacturer.is_empty() || !model.is_empty() {
-                    if let Some(profile) = crate::profile::load_profile(
-                        manufacturer,
-                        model,
-                        &cdi,
-                        &app,
-                        &state.profiles,
-                    ).await {
-                        let shared_daughterboards = crate::profile::load_shared_daughterboards(&app).await;
-                        let selections = loaded.bowties.selections_for_node(&snapshot.node_key);
-                        crate::commands::cdi::apply_profile_metadata_to_tree(
-                            &mut tree,
-                            &dotted_id,
-                            &profile,
-                            shared_daughterboards.as_ref(),
-                            &cdi,
-                            &selections,
-                        );
-                    }
-                }
-            }
+            let selections = async { loaded.bowties.selections_for_node(&snapshot.node_key) };
+            let profile_inputs =
+                crate::commands::cdi::load_profile_inputs_with(&cdi, selections, &app, &state).await;
+            let (tree, _) = saved_tree(&dotted_id, &cdi, snapshot, profile_inputs.as_ref());
 
             // Cache the fully-populated tree so it can seed the live proxy
             // when this node is rediscovered on the bus.
             saved_trees_for_state.insert(nk, tree);
         }
     }
+
+    // Older layouts hold values for fields excluded from the layout. Drop
+    // them in memory only; the next save drops them from disk.
+    without_excluded_values(&mut loaded.node_snapshots, |key| saved_trees_for_state.get(key));
+    let partial_nodes: Vec<String> = loaded
+        .node_snapshots
+        .iter()
+        .filter(|n| n.capture_status == CaptureStatus::Partial)
+        .map(|n| n.node_key.clone())
+        .collect();
 
     // Build the single-owner `LayoutState` from the same loaded data + per-node
     // CDI/tree maps assembled above. This is the in-memory home consulted by
@@ -1293,35 +1517,17 @@ pub async fn build_offline_node_tree(
     let parsed_nid = lcc_rs::NodeID::from_hex_string(&node_id)
         .map_err(|e| format!("Invalid node ID '{}': {}", node_id, e))?;
     let dotted_id = parsed_nid.to_hex_string();
-    let mut tree = crate::node_tree::build_node_config_tree(&dotted_id, &cdi);
-    crate::node_tree::merge_snapshot_path_values(&mut tree, &snapshot.config);
-
-    if let Some(identity) = &cdi.identification {
-        let manufacturer = identity.manufacturer.as_deref().unwrap_or("");
-        let model = identity.model.as_deref().unwrap_or("");
-        if !manufacturer.is_empty() || !model.is_empty() {
-            if let Some(profile) = crate::profile::load_profile(manufacturer, model, &cdi, &app, &state.profiles).await {
-                let selections = crate::commands::cdi::active_node_mode_selections(&state, &node_id).await;
-                let report = crate::profile::annotate_tree(&mut tree, &profile, &selections, &cdi);
-                let shared_daughterboards = crate::profile::load_shared_daughterboards(&app).await;
-                let connector_profile_outcome = crate::profile::build_connector_profile_with_diagnostics(
-                    &dotted_id,
-                    &profile,
-                    shared_daughterboards.as_ref(),
-                    &cdi,
-                );
-                tree.connector_profile = connector_profile_outcome.profile;
-                tree.connector_profile_warning = connector_profile_outcome.warning;
-                tree.unknown_variants = report.unknown_variants.clone();
-                eprintln!(
-                    "[offline profile] {} - {} event roles, {} rules applied, {} warnings",
-                    node_id,
-                    report.event_roles_applied,
-                    report.rules_applied,
-                    report.warnings.len()
-                );
-            }
-        }
+    let profile_inputs =
+        crate::commands::cdi::load_profile_inputs(&cdi, &node_id, &app, &state).await;
+    let (tree, report) = saved_tree(&dotted_id, &cdi, &snapshot, profile_inputs.as_ref());
+    if let Some(report) = report {
+        eprintln!(
+            "[offline profile] {} - {} event roles, {} rules applied, {} warnings",
+            node_id,
+            report.event_roles_applied,
+            report.rules_applied,
+            report.warnings.len()
+        );
     }
 
     Ok(tree)

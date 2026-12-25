@@ -193,6 +193,8 @@ export interface LeafConfigNode extends ConfigNodeBase {
    * (address is read-only). Disables the control for the rest of the session.
    */
   readOnly?: boolean;
+  /** Set by a profile: the value is not saved in the layout. */
+  excludedFromLayout?: boolean;
   /**
    * Backend-only: set to true when a persisted pending change is pending.
    * The frontend derives pending state from configChangesStore layers

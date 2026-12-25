@@ -1528,3 +1528,40 @@ describe('TreeLeafRow — unknown CDI element', () => {
     expect(screen.queryByText('—')).not.toBeInTheDocument();
   });
 });
+
+describe('value kept out of the layout, with no reading', () => {
+  const NODE_ID = '05.01.01.01.03.00';
+  const mapEntries = { min: null, max: null, defaultValue: null, mapEntries: [{ value: 0, label: 'Off' }, { value: 1, label: 'On' }] };
+  const kinds: [string, Partial<LeafConfigNode>][] = [
+    ['int', { elementType: 'int' }],
+    ['float', { elementType: 'float', size: 4 }],
+    ['string', { elementType: 'string', size: 32 }],
+    ['map-entry int', { elementType: 'int', constraints: mapEntries }],
+    ['eventId', { elementType: 'eventId', size: 8 }],
+  ];
+
+  it.each(kinds)('shows only a short text for an unread %s field', (_kind, overrides) => {
+    const leaf = makeLeaf({ ...overrides, name: 'Track Voltage', description: 'Voltage on the track', readOnly: true, excludedFromLayout: true });
+    render(TreeLeafRow, { props: { leaf, nodeId: NODE_ID } });
+    const row = screen.getByRole('listitem');
+    expect(row.querySelector('input, textarea, select, .field-value')).toBeNull();
+    expect(screen.getByText('Live value, not saved in the layout. Read the board to see it.')).toBeInTheDocument();
+    expect(screen.getByText('Track Voltage')).toBeInTheDocument();
+    expect(screen.getByText('Voltage on the track')).toBeInTheDocument();
+  });
+
+  it('does not ask for a read while the board is offline', () => {
+    const leaf = makeLeaf({ readOnly: true, excludedFromLayout: true });
+    render(TreeLeafRow, { props: { leaf, nodeId: NODE_ID, isNodeOffline: true } });
+    expect(screen.getByText('Live value, not saved in the layout')).toBeInTheDocument();
+    expect(screen.getByRole('listitem').querySelector('input')).toBeNull();
+  });
+
+  it('renders the reading as a read-only field when there is one', () => {
+    const leaf = makeLeaf({ readOnly: true, excludedFromLayout: true, value: { type: 'int', value: 14 } });
+    render(TreeLeafRow, { props: { leaf, nodeId: NODE_ID } });
+    expect(screen.getByRole('spinbutton')).toHaveValue(14);
+    expect(screen.getByRole('spinbutton')).toBeDisabled();
+    expect(screen.queryByText(/Live value/)).not.toBeInTheDocument();
+  });
+});

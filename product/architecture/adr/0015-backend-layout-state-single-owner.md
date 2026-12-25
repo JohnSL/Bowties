@@ -419,11 +419,11 @@ Any `LayoutEditDelta` variant that removes a key from a `LayoutFile` map
 is now the final word — no subsequent merge can contradict it.
 
 **Future direction.** The `discovered_roles` layer establishes the pattern
-for accumulating protocol-discovered data with clear provenance. Future
-roadmap items (drift detection, paging fields like LT-50 macros, status
-values like track current/voltage) will add a `live` layer to `LayoutState`
-following the same pattern: explicit recording at discovery time, clean
-separation from the saved layer, no save-time side-channel merges.
+for accumulating protocol-discovered data with clear provenance: explicit
+recording at discovery time, clean separation from the saved layer, no
+save-time side-channel merges. This note once proposed a `live` layer here for
+status values. The 2026-12-24 extension below rejected that. Paging fields
+(such as LT-50 macros) remain undecided.
 
 ## 2026-07-04 extension: config_tree ownership moved to LayoutState (Option C adopted)
 
@@ -685,3 +685,39 @@ re-read and Pending Change edits each calling a refresh), which leaves freshness
 to a per-workflow convention. Also rejected: a closure helper
 `with_layout_mut(FnOnce)`. It cannot cover the write sites in `commands/cdi.rs`
 that hold the lock across `.await`, so the guard announces on drop instead.
+
+## 2026-12-24 extension: live values are not layout data (Spec 023 S5)
+
+**Problem.** Some fields only report what the board measures, such as Track
+Voltage. They were captured, compared and saved like settings, so a re-read left
+unsaved changes in fields nobody can edit, and an old reading could look current.
+
+**Decision.**
+
+- A profile marks such fields with `excludedFromLayout` (`LeafNode.excluded_from_layout`).
+  This is separate from read-only: the Signal-LCC mast Link Address is read-only
+  and stays in the layout, because signal setup needs it offline. A field with no
+  mark belongs to the layout.
+- `bowties_core::layout::layout_values` is the only place that applies the rule.
+  Capture, partial-capture detection, `has_unsaved_capture`, the re-read
+  comparison, save, layout open and the offline tree all go through it.
+  `reconcile_reread` accepts only its `LayoutValues` type.
+- `LayoutState` never holds a value for an excluded field. Every way in splits
+  those values off, and `install_read_tree` / `install_reread` return them as
+  `LiveValues`. The board's `LiveNodeProxy` holds them (ADR-0009), and
+  `get_node_tree` is the only place that joins them to the layout tree.
+- Open drops excluded values saved by older versions in memory only. Save drops
+  them from every snapshot it writes, including ones copied for boards that are
+  offline. If a board's annotated tree is not known, its snapshot is unchanged.
+
+**Consequence.** Connecting does not read saved boards, so these fields have no
+value until the board is read in that session.
+
+**Rejected.**
+
+- A `live` layer in `LayoutState`: its values would outlive the connection unless
+  three separate rules cleared them, and each new reading would announce a layout
+  change.
+- Keeping the values in the trees and skipping them when comparing or saving:
+  every present and future reader would have to remember the exception.
+- Excluding every read-only field: signal setup would lose the Link Address.

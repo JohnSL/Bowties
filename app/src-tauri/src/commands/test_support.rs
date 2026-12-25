@@ -54,7 +54,7 @@ pub(crate) fn state_with_unsaved_reread() -> (LayoutState, NodeKey) {
         HashMap::new(),
         HashMap::new(),
     );
-    ls.install_reread(
+    let _ = ls.install_reread(
         &key,
         tree,
         "2026-12-16T00:00:00Z",

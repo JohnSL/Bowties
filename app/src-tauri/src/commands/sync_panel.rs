@@ -489,7 +489,7 @@ mod tests {
             Default::default(),
             [(key, write_tree(1))].into_iter().collect(),
         );
-        ls.install_read_tree(&key, write_tree(1), "2026-12-13T10:00:00Z");
+        let _ = ls.install_read_tree(&key, write_tree(1), "2026-12-13T10:00:00Z");
 
         let changed = fold_leaf_and_baseline_updates(
             &mut ls,

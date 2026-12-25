@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 
+use bowties_core::layout::layout_values::LiveValues;
 use bowties_core::memory_image::MemoryImage;
 use bowties_core::layout::state::LayoutState;
 use bowties_core::node_key::NodeKey;
@@ -125,7 +126,8 @@ pub fn build_annotated_tree(
 }
 
 /// Commit a first read into the layout. Only a `Complete` buffer changes
-/// anything; returns whether a tree was installed.
+/// anything. `Some` means a tree was installed, and holds the values it read
+/// for fields excluded from the layout.
 pub fn commit_first_read(
     ls: &mut LayoutState,
     key: &NodeKey,
@@ -134,16 +136,15 @@ pub fn commit_first_read(
     buffer: &ReadBuffer,
     profile_ctx: Option<ProfileContext<'_>>,
     read_at: &str,
-) -> bool {
+) -> Option<LiveValues> {
     if buffer.outcome != ReadOutcome::Complete {
-        return false;
+        return None;
     }
     // Build values-only, then apply the full profile metadata (roles, connector
     // profile, unknown variants) exactly as `get_node_tree` does, so a tree
     // installed here is already `profile_applied` and needs no second pass.
     let tree = build_annotated_tree(node_id, cdi, &buffer.raw, profile_ctx);
-    ls.install_read_tree(key, tree, read_at);
-    true
+    Some(ls.install_read_tree(key, tree, read_at))
 }
 
 #[cfg(test)]
@@ -342,7 +343,7 @@ mod tests {
             Some((&profile, &selections, None)), "2026-12-13T10:00:00Z",
         );
 
-        assert!(committed);
+        assert!(committed.is_some());
         let tree = ls.config_tree(&key()).expect("tree installed");
         assert_eq!(event_role(tree), Some(EventRole::Producer));
         assert!(matches!(mode_of(tree), Some(bowties_core::node_tree::ConfigValue::Int { value: 7 })));
@@ -365,7 +366,7 @@ mod tests {
                 &mut ls, &key(), NODE, &cdi(), &buffer(outcome, 9), None, "2026-12-13T10:00:00Z",
             );
 
-            assert!(!committed);
+            assert!(committed.is_none());
             assert!(!ls.has_unsaved_capture(&key()));
             assert!(ls.captured_node(&key()).map_or(true, |c| c.tree.is_none() && c.captured_at.is_none()));
             assert!(matches!(
@@ -387,7 +388,7 @@ mod tests {
                 &mut ls, &key(), NODE, &cdi(), &buffer(outcome, 9), None, "2026-12-13T10:00:00Z",
             );
 
-            assert!(!committed);
+            assert!(committed.is_none());
             assert!(ls.config_tree(&key()).is_none());
             assert!(ls.captured_node(&key()).map_or(true, |c| c.captured_at.is_none()));
         }

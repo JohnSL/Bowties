@@ -2,8 +2,10 @@
 //!
 //! The shipping profiles are the production input under test. They are
 //! evaluated against test-owned CDI structure fixtures: every field in the
-//! board's `Status` segment is updated by the board itself and must be
-//! read-only, and every other field must stay editable.
+//! board's `Status` segment is updated by the board itself, so it must be
+//! read-only and excluded from the layout, and every other field must stay
+//! editable and part of the layout. A field added to `Status` by other
+//! firmware must be covered without a profile change.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -22,8 +24,16 @@ fn leaves<'a>(children: &'a [ConfigNode], found: &mut Vec<&'a LeafNode>) {
     }
 }
 
-fn assert_only_status_fields_are_read_only(profile_stem: &str, cdi_xml: &str) {
-    let cdi = parse_cdi(cdi_xml).expect("TCS test CDI must parse");
+fn assert_exactly_the_status_fields_are_live(profile_stem: &str, cdi_xml: &str) {
+    const STATUS_NAME: &str = "<name>Status</name>";
+    assert!(cdi_xml.contains(STATUS_NAME), "TCS test CDI must have a Status segment");
+    // Stands in for a field that only some other firmware reports.
+    let cdi_xml = cdi_xml.replacen(
+        STATUS_NAME,
+        &format!(r#"{STATUS_NAME}<int size="1"><name>Added By Firmware</name></int>"#),
+        1,
+    );
+    let cdi = parse_cdi(&cdi_xml).expect("TCS test CDI must parse");
 
     let profile_path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../app/src-tauri/profiles")
@@ -54,54 +64,57 @@ fn assert_only_status_fields_are_read_only(profile_stem: &str, cdi_xml: &str) {
         report.warnings
     );
 
-    let mut status_leaf_count = 0;
-    let mut editable_status_fields = Vec::new();
-    let mut locked_other_fields = Vec::new();
+    let mut status_fields = Vec::new();
+    let mut unmarked_status_fields = Vec::new();
+    let mut marked_other_fields = Vec::new();
     for segment in &tree.segments {
         let mut segment_leaves = Vec::new();
         leaves(&segment.children, &mut segment_leaves);
         for leaf in segment_leaves {
             if segment.name == "Status" {
-                status_leaf_count += 1;
-                if !leaf.read_only {
-                    editable_status_fields.push(leaf.name.clone());
+                status_fields.push(leaf.name.clone());
+                if !(leaf.read_only && leaf.excluded_from_layout) {
+                    unmarked_status_fields.push(leaf.name.clone());
                 }
-            } else if leaf.read_only {
-                locked_other_fields.push(format!("{}/{}", segment.name, leaf.name));
+            } else if leaf.read_only || leaf.excluded_from_layout {
+                marked_other_fields.push(format!("{}/{}", segment.name, leaf.name));
             }
         }
     }
 
-    assert!(status_leaf_count > 0, "the Status segment must have fields");
     assert!(
-        editable_status_fields.is_empty(),
-        "Status fields that are not read-only: {editable_status_fields:?}"
+        status_fields.iter().any(|name| name == "Added By Firmware") && status_fields.len() > 1,
+        "the Status segment must hold its own fields and the added one"
     );
     assert!(
-        locked_other_fields.is_empty(),
-        "fields outside Status that are read-only: {locked_other_fields:?}"
+        unmarked_status_fields.is_empty(),
+        "Status fields that are not read-only and excluded from the layout: {unmarked_status_fields:?}"
+    );
+    assert!(
+        marked_other_fields.is_empty(),
+        "fields outside Status that are read-only or excluded: {marked_other_fields:?}"
     );
 }
 
 #[test]
-fn shipping_tcs_lt_50_profile_locks_exactly_the_status_fields() {
-    assert_only_status_fields_are_read_only(
+fn shipping_tcs_lt_50_profile_marks_exactly_the_status_fields_as_live() {
+    assert_exactly_the_status_fields_are_live(
         "Train-Control-Systems-(TCS)_LT-50",
         include_str!("fixtures/cdi/tcs-lt-50-2.4-structure.xml"),
     );
 }
 
 #[test]
-fn shipping_tcs_cs_105_profile_locks_exactly_the_status_fields() {
-    assert_only_status_fields_are_read_only(
+fn shipping_tcs_cs_105_profile_marks_exactly_the_status_fields_as_live() {
+    assert_exactly_the_status_fields_are_live(
         "Train-Control-Systems-(TCS)_CS-105",
         include_str!("fixtures/cdi/tcs-cs-105-2.2.1-structure.xml"),
     );
 }
 
 #[test]
-fn shipping_tcs_b_106_profile_locks_exactly_the_status_fields() {
-    assert_only_status_fields_are_read_only(
+fn shipping_tcs_b_106_profile_marks_exactly_the_status_fields_as_live() {
+    assert_exactly_the_status_fields_are_live(
         "Train-Control-Systems-(TCS)_B-106",
         include_str!("fixtures/cdi/tcs-b-106-1.0-structure.xml"),
     );

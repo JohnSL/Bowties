@@ -53,6 +53,7 @@ Which modules participate in each major workflow. For full ownership rules, see 
 - **Store:** `nodeReread.svelte.ts` (session state per node, change list, `anyReading`; layout-scoped participant). `SyncPanel.svelte` disables Apply while `anyReading` ("Configuration re-read in progress"), `capturedChanges.svelte.ts` (dirty bucket; Discard → `discard_captured_changes`)
 - **API:** `api/reread.ts` (`rereadNodeConfig`, `listenRereadProgress`)
 - **Backend:** `commands/reread.rs` → `reread/mod.rs` (eligibility, offline/CDI checks, `config_read_guard`, `read_config_stage` emitting `node-reread-progress`, `apply_reread_read`)
+- **Live values (Spec 023 S5):** values of fields excluded from the layout are never compared or staged. After the layout lock is released, `deliver_reread` stores them on the board's proxy and `node-tree-updated` is sent, even when nothing was staged. `get_node_tree` overlays them.
 - **Core:** `reread::reconcile_reread` (saved snapshot leaves vs fresh tree by path; S6: groups each change Unmanaged / ManagedCompatible / Mismatch from `managed_fields::check_expectations` against the fresh tree, and sets `hidden`), `layout::update_node_captured_at` (no changes: journaled `capturedAt` write), `LayoutState::install_reread` / `effective_pending_changes` / `pending_changes_to_save` / `commit_dispositions` / `discard_unsaved_captures` (changes: staged in captured, committed on Save, dropped on Discard)
 
 ## Write Layout to Boards (Spec 023, only with `BOWTIES_ADVANCED=1`)

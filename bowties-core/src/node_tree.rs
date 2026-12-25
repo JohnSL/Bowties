@@ -24,6 +24,7 @@ use std::collections::{BTreeMap, HashMap};
 use lcc_rs::cdi::{
     place_elements, Cdi, DataElement, EventRole, Identification, SliderHints,
 };
+use crate::layout::layout_values::for_each_layout_leaf_mut;
 use crate::layout::node_snapshot::SnapshotValueNode;
 use crate::node_key::NodeKey;
 
@@ -284,8 +285,13 @@ pub struct LeafNode {
     pub hint_radio: bool,
     /// Set to true at runtime when the device rejects a write with a read-only
     /// error (0x1083).  Disables the control for the rest of the session.
+    /// A profile can also declare it.
     #[serde(default)]
     pub read_only: bool,
+    /// Profile-declared: the value is not saved in the layout. Independent of
+    /// `read_only`.
+    #[serde(default)]
+    pub excluded_from_layout: bool,
 }
 
 /// Discriminator for leaf element types.
@@ -546,6 +552,7 @@ fn build_children(
                     hint_slider: e.hints.as_ref().and_then(|h| h.slider.clone()),
                     hint_radio: e.hints.as_ref().map(|h| h.radiobutton).unwrap_or(false),
                     read_only: false,
+                    excluded_from_layout: false,
                 }));
             }
             DataElement::String(s) => {
@@ -568,6 +575,7 @@ fn build_children(
                     hint_slider: None,
                     hint_radio: false,
                     read_only: false,
+                    excluded_from_layout: false,
                 }));
             }
             DataElement::EventId(e) => {
@@ -590,6 +598,7 @@ fn build_children(
                     hint_slider: None,
                     hint_radio: false,
                     read_only: false,
+                    excluded_from_layout: false,
                 }));
             }
             DataElement::Float(e) => {
@@ -617,6 +626,7 @@ fn build_children(
                     hint_slider: None,
                     hint_radio: false,
                     read_only: false,
+                    excluded_from_layout: false,
                 }));
             }
             DataElement::Action(e) => {
@@ -639,6 +649,7 @@ fn build_children(
                     hint_slider: None,
                     hint_radio: false,
                     read_only: false,
+                    excluded_from_layout: false,
                 }));
             }
             DataElement::Blob(b) => {
@@ -661,6 +672,7 @@ fn build_children(
                     hint_slider: None,
                     hint_radio: false,
                     read_only: false,
+                    excluded_from_layout: false,
                 }));
             }
             DataElement::Unknown(u) => {
@@ -683,6 +695,7 @@ fn build_children(
                     hint_slider: None,
                     hint_radio: false,
                     read_only: true,
+                    excluded_from_layout: false,
                 }));
             }
         }
@@ -867,6 +880,7 @@ fn canonical_offset_key(offset: &str) -> String {
 
 ///
 /// Values are matched by exact CDI path first, then by space+offset metadata.
+/// Fields excluded from the layout are skipped.
 pub fn merge_snapshot_path_values(
     tree: &mut NodeConfigTree,
     config: &BTreeMap<String, SnapshotValueNode>,
@@ -875,9 +889,15 @@ pub fn merge_snapshot_path_values(
     let mut addr_values: HashMap<(u8, String), String> = HashMap::new();
     flatten_snapshot_config(config, &mut Vec::new(), &mut path_values, &mut addr_values);
 
-    for segment in &mut tree.segments {
-        merge_children_snapshot_path(&mut segment.children, &path_values, &addr_values);
-    }
+    for_each_layout_leaf_mut(tree, &mut |leaf| {
+        let value = path_values.get(&leaf.path.join("/")).or_else(|| {
+            let offset_key = canonical_offset_key(&format!("0x{:08X}", leaf.address));
+            addr_values.get(&(leaf.space, offset_key))
+        });
+        if let Some(s) = value {
+            leaf.value = parse_snapshot_value(leaf.element_type, s);
+        }
+    });
 }
 
 fn flatten_snapshot_config(
@@ -900,31 +920,6 @@ fn flatten_snapshot_config(
             }
         }
         let _ = path.pop();
-    }
-}
-
-fn merge_children_snapshot_path(
-    children: &mut [ConfigNode],
-    path_values: &HashMap<String, String>,
-    addr_values: &HashMap<(u8, String), String>,
-) {
-    for child in children.iter_mut() {
-        match child {
-            ConfigNode::Group(g) => {
-                merge_children_snapshot_path(&mut g.children, path_values, addr_values);
-            }
-            ConfigNode::Leaf(leaf) => {
-                let path_key = leaf.path.join("/");
-                if let Some(s) = path_values.get(&path_key) {
-                    leaf.value = parse_snapshot_value(leaf.element_type, s);
-                    continue;
-                }
-                let offset_key = canonical_offset_key(&format!("0x{:08X}", leaf.address));
-                if let Some(s) = addr_values.get(&(leaf.space, offset_key)) {
-                    leaf.value = parse_snapshot_value(leaf.element_type, s);
-                }
-            }
-        }
     }
 }
 
@@ -1180,6 +1175,23 @@ mod tests {
     fn tree_from_xml(xml: &str) -> NodeConfigTree {
         let cdi = parse_cdi(xml).expect("CDI parse failed");
         build_node_config_tree("05.02.01.02.03.00", &cdi)
+    }
+
+    #[test]
+    fn a_device_write_refusal_does_not_exclude_the_field_from_the_layout() {
+        let mut tree = tree_from_xml(
+            r#"<cdi><segment space="253" origin="0"><name>Config</name>
+                <int size="1"><name>Speed</name></int>
+            </segment></cdi>"#,
+        );
+
+        assert!(revert_and_mark_leaf_read_only(&mut tree, 253, 0));
+
+        let ConfigNode::Leaf(leaf) = &tree.segments[0].children[0] else {
+            panic!("expected a leaf");
+        };
+        assert!(leaf.read_only);
+        assert!(!leaf.excluded_from_layout);
     }
 
     // ── Basic tree construction ─────────────────────────────────────────
@@ -3098,6 +3110,35 @@ mod tests {
             ConfigNode::Leaf(l) => assert_eq!(l.value, Some(ConfigValue::Int { value: 3 })),
             _ => panic!("Expected leaf"),
         }
+    }
+
+    #[test]
+    fn merge_snapshot_skips_fields_excluded_from_the_layout() {
+        use crate::layout::layout_values::tests::{leaf_mut, status_tree};
+        use crate::layout::node_snapshot::{insert_config_leaf, SnapshotLeafValue};
+
+        let mut tree = status_tree();
+        let mut config = BTreeMap::new();
+        for name in ["Mode", "Volts"] {
+            let leaf = leaf_mut(&mut tree, name);
+            // Both merge routes: by CDI path and by address.
+            for key in [leaf.path.clone(), vec!["older".to_string(), name.to_string()]] {
+                insert_config_leaf(
+                    &mut config,
+                    &key,
+                    SnapshotLeafValue {
+                        value: "5".into(),
+                        space: Some(leaf.space),
+                        offset: Some(format!("0x{:08X}", leaf.address)),
+                    },
+                );
+            }
+        }
+
+        merge_snapshot_path_values(&mut tree, &config);
+
+        assert_eq!(leaf_mut(&mut tree, "Mode").value, Some(ConfigValue::Int { value: 5 }));
+        assert_eq!(leaf_mut(&mut tree, "Volts").value, None);
     }
 
     // ── replication_instances ───────────────────────────────────────────────

@@ -186,6 +186,7 @@ mod tests {
             hint_slider: None,
             hint_radio: false,
             read_only: false,
+            excluded_from_layout: false,
         })
     }
 

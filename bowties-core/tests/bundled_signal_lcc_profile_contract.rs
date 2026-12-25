@@ -283,6 +283,10 @@ fn shipping_signal_lcc_profile_locks_only_mast_link_addresses() {
                     let path = strip_instance_steps(&leaf.path);
                     if path == mast_link_path {
                         assert!(leaf.read_only, "Mast Link Address must be read-only");
+                        assert!(
+                            !leaf.excluded_from_layout,
+                            "Mast Link Address must stay part of the layout"
+                        );
                         *mast_count += 1;
                     }
                     if path == circuit_link_path {

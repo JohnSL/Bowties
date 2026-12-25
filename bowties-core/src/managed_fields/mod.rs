@@ -545,6 +545,7 @@ mod tests {
             hint_slider: None,
             hint_radio: false,
             read_only: false,
+            excluded_from_layout: false,
         })
     }
 
@@ -1004,7 +1005,7 @@ mod tests {
 
     #[test]
     fn reread_and_check_expectations_agree_on_a_value_allowed_by_its_map_label() {
-        use crate::layout::capture::flatten_tree_leaves;
+        use crate::layout::layout_values::layout_values_from_tree;
         use crate::node_tree::{LeafConstraints, MapEntry};
         use crate::reread::{reconcile_reread, ChangeGroup};
 
@@ -1044,8 +1045,8 @@ mod tests {
 
         assert!(check_expectations(&exps, &after).is_empty());
         let out = reconcile_reread(
-            &flatten_tree_leaves(&before),
-            &flatten_tree_leaves(&after),
+            &layout_values_from_tree(&before),
+            &layout_values_from_tree(&after),
             &[],
             &exps,
             &check_expectations(&exps, &after),

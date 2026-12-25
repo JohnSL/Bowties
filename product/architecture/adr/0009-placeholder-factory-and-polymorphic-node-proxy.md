@@ -330,6 +330,14 @@ Rejected: a key in the profile that declares it is not a placeholder (a second s
 of what the bundled files already say); bundling the TCS CDIs (offers placeholders nobody
 asked for, each tied to one firmware version).
 
+## 2026-12-24 extension: the live proxy holds a board's live values (Spec 023 S5)
+
+Values of fields that a profile excludes from the layout are bus-session state, so
+`LiveNodeProxy` holds them (`LiveValues`). A complete read replaces them whole. They are
+cleared when the board is marked not responding or restarts, and they end with the proxy on
+disconnect or when Refresh removes the board. A synthesized proxy has none. ADR-0015
+(2026-12-24 extension) has the rule for which fields these are and the rejected alternatives.
+
 ## Invariants
 
 Structured testable rules for the `/design` audit. Each invariant resolves to
