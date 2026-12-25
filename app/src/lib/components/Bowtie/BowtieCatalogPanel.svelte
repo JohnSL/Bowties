@@ -35,7 +35,7 @@
   import RoleClassifyPrompt from '$lib/components/Bowtie/RoleClassifyPrompt.svelte';
   import type { ElementSelection, EventIdResolution, PreviewBowtieCard } from '$lib/types/bowtie';
   import type { BowtieCard as BowtieCardType, EventSlotEntry } from '$lib/api/tauri';
-  import { findLeafByAddress, findLeafByPath } from '$lib/types/nodeTree';
+  import { findLeafByLocation, findLeafByPath } from '$lib/types/nodeTree';
   import { generateFreshEventIdForNode } from '$lib/utils/eventIds';
   import { parseEventIdHex, canonicalEventIdHex } from '$lib/utils/serialize';
   import { displayEventIdHex } from '$lib/utils/formatters';
@@ -205,9 +205,9 @@
       return;
     }
 
-    const leaf = findLeafByAddress(tree, element.address);
+    const leaf = findLeafByLocation(tree, element.space, element.address);
     if (!leaf) {
-      console.warn('[BowtieCatalogPanel] setEventIdOnLeaf: leaf not found at address', element.address, 'in node', element.nodeId);
+      console.warn('[BowtieCatalogPanel] setEventIdOnLeaf: leaf not found at space', element.space, 'address', element.address, 'in node', element.nodeId);
       return;
     }
 

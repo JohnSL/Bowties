@@ -566,6 +566,13 @@ second constraint-source contract.
 - `parseEditKey(key)` — inverse
 - Used by: `configChanges.svelte.ts`, `pendingChanges.svelte.ts`
 
+### Finding a Field in a Node Tree
+**Canonical implementation:** `findLeafByLocation(tree, space, address)` in `app/src/lib/types/nodeTree.ts`; `nodeTreeStore.getLeafByLocation(nodeId, space, address)` wraps it.
+- A field is identified by memory space **and** address. Segments in different spaces can hold the same address (Macros and Status on the TCS LT-50), so there is deliberately no address-only lookup.
+- `configChanges.svelte.ts` keeps its own cached index with the same key, for speed.
+- `buildElementLabel` finds a leaf's groups by the same pair.
+- Tests: `nodeTree.test.ts`, `configChanges.test.ts`, `configDraftOrchestrator.test.ts`, `mismatchResolutionOrchestrator.test.ts`.
+
 ### Slot Key Generation
 **Canonical pattern (not a factory function):** `"${entry.node_key}:${entry.element_path.join('/')}"`
 - Identifies a unique event slot across the frontend layers (bowtie, config sidebar, element picker)

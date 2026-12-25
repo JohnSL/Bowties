@@ -22,7 +22,7 @@ import {
   configValueToOfflineString,
 } from '$lib/utils/editKey';
 import { nodeTreeStore } from '$lib/stores/nodeTree.svelte';
-import { findLeafByAddress } from '$lib/types/nodeTree';
+import { findLeafByLocation } from '$lib/types/nodeTree';
 import { normalizeNodeId } from '$lib/utils/nodeId';
 
 /**
@@ -49,7 +49,7 @@ export function stageConfigDraftsAsPendingChanges(): void {
     const existingPersisted = pendingChangesStore.findPersistedConfigChange(normalizedNodeId, space, offset);
     let baselineValue = existingDraft?.baselineValue ?? existingPersisted?.baselineValue;
     if (!baselineValue) {
-      const leaf = findLeafInTree(normalizedNodeId, address);
+      const leaf = findLeafInTree(normalizedNodeId, space, address);
       baselineValue = leaf?.value ? configValueToOfflineString(leaf.value) : '';
     }
 
@@ -90,10 +90,10 @@ function findDottedNodeId(normalizedId: string): string | null {
   return null;
 }
 
-function findLeafInTree(normalizedNodeId: string, address: number) {
+function findLeafInTree(normalizedNodeId: string, space: number, address: number) {
   for (const [treeKey, tree] of nodeTreeStore.trees.entries()) {
     if (normalizeNodeId(treeKey) !== normalizedNodeId) continue;
-    return findLeafByAddress(tree, address);
+    return findLeafByLocation(tree, space, address);
   }
   return null;
 }

@@ -23,7 +23,7 @@ import type {
   LeafConfigNode,
   SegmentNode,
 } from '$lib/types/nodeTree';
-import { isGroup, isLeaf, getChildrenAtPath } from '$lib/types/nodeTree';
+import { isGroup, isLeaf, getChildrenAtPath, findLeafByLocation } from '$lib/types/nodeTree';
 import { toCanonicalNodeKey, type NodeKeyInput } from '$lib/utils/nodeKey';
 
 export type { NodeKeyInput };
@@ -100,29 +100,10 @@ class NodeTreeStore {
     return getChildrenAtPath(tree, pathKey);
   }
 
-  /** Find a leaf by address across a node's tree. */
-  getLeaf(nodeId: NodeKeyInput, address: number): LeafConfigNode | null {
-    const tree = this._trees.get(toCanonical(nodeId));
-    if (!tree) return null;
-
-    for (const seg of tree.segments) {
-      const found = findLeafInChildren(seg.children, address);
-      if (found) return found;
-    }
-    return null;
-  }
-
   /** Find a leaf by space and address across a node's tree. */
   getLeafByLocation(nodeId: NodeKeyInput, space: number, address: number): LeafConfigNode | null {
     const tree = this._trees.get(toCanonical(nodeId));
-    if (!tree) return null;
-
-    for (const seg of tree.segments) {
-      const found = findLeafInChildrenByLocation(seg.children, space, address);
-      if (found) return found;
-    }
-
-    return null;
+    return tree ? findLeafByLocation(tree, space, address) : null;
   }
 
   // ── Tree loading ──────────────────────────────────────────────────────────
@@ -283,37 +264,6 @@ class NodeTreeStore {
   resetForFreshLiveSession(): void {
     this.reset();
   }
-}
-
-// ─── Internal helper ─────────────────────────────────────────────────────────
-
-function findLeafInChildren(
-  children: ConfigNode[],
-  address: number,
-): LeafConfigNode | null {
-  for (const child of children) {
-    if (isLeaf(child) && child.address === address) return child;
-    if (isGroup(child)) {
-      const found = findLeafInChildren(child.children, address);
-      if (found) return found;
-    }
-  }
-  return null;
-}
-
-function findLeafInChildrenByLocation(
-  children: ConfigNode[],
-  space: number,
-  address: number,
-): LeafConfigNode | null {
-  for (const child of children) {
-    if (isLeaf(child) && child.space === space && child.address === address) return child;
-    if (isGroup(child)) {
-      const found = findLeafInChildrenByLocation(child.children, space, address);
-      if (found) return found;
-    }
-  }
-  return null;
 }
 
 // ─── Singleton export ────────────────────────────────────────────────────────
