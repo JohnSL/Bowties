@@ -2,9 +2,9 @@
 
 Branch: 023-write-layout-to-boards
 Generated: 2026-12-24
-Status: 3/5 slices complete
+Status: 5/6 slices complete
 
-Slice IDs match the Architecture Assessment in [plan.md](plan.md), with two additions. S4 was split from the plan's S2 (finding F1) when the roadmap was reviewed. S5 (finding F10) was added after S4 was tried in the running app. The roadmap lists the slices in build order: S1, S4, S5, S2, S3. References to "slice 1", "slice 2" and "slice 3" in the other feature documents mean S1, S2 and S3; the TCS status field work they place in slice 2 is S4.
+Slice IDs match the Architecture Assessment in [plan.md](plan.md), with three additions. S4 was split from the plan's S2 (finding F1) when the roadmap was reviewed. S5 (finding F10) was added after S4 was tried in the running app. S6 was added after S2 was tried in the running app. The roadmap lists the slices in build order: S1, S4, S5, S2, S6, S3. References to "slice 1", "slice 2" and "slice 3" in the other feature documents mean S1, S2 and S3; the TCS status field work they place in slice 2 is S4.
 
 ## Architecture
 
@@ -88,6 +88,7 @@ flowchart LR
 | S4: Protect the TCS live status fields | Status fields on three TCS boards are read-only in the editor | Yes |
 | S5: Keep live status values out of the layout | Re-reading a board no longer leaves unsaved changes for its Status fields | Yes |
 | S2: See what differs | Each ready board shows its differences from the layout | Yes |
+| S6: Show every board's progress | While comparing, every board being read is listed with its own progress, as on first connect | Yes |
 | S3: Overwrite the boards | One button makes the boards match the layout | Yes |
 
 ---
@@ -99,8 +100,9 @@ flowchart LR
 | S1 | See which boards can be compared | HITL | None | done |
 | S4 | Protect the TCS live status fields | AFK | None | done |
 | S5 | Keep live status values out of the layout | HITL | S4 | done |
-| S2 | See what differs | AFK | S1 + S4 + S5 | sketched |
-| S3 | Overwrite the boards | HITL | S2 | sketched |
+| S2 | See what differs | AFK | S1 + S4 + S5 | done |
+| S6 | Show every board's progress | AFK | S2 | done |
+| S3 | Overwrite the boards | HITL | S6 | sketched |
 
 ### S1: See which boards can be compared [HITL]
 
@@ -232,28 +234,83 @@ This slice affects every user, not only those in advanced mode. It covers every 
 **Intent**: Each ready board is read, and its differences from the layout are listed.
 **Boundary**: Component → Orchestrator → Store → API → Command → Backend workflow → `bowties-core`
 **Blocked by**: S1 + S4 + S5
-**Status**: sketched
+**Status**: done
+**Complexity**: large
+**User stories**: US1
 **Plan findings**: F3
 
 **Acceptance criteria**:
-- [ ] After two fields are changed in JMRI, exactly those two are listed, each with its board value and layout value.
-- [ ] If every compared board matches, the dialog says so.
-- [ ] A field with a waiting Pending Change is compared with its planned value.
-- [ ] Read-only fields, action fields and fields excluded from the layout are never listed. Both sides of the comparison use `LayoutValues` (S5).
-- [ ] Rounded decimals and text cut to fit are not listed when the board already holds what a write would store.
-- [ ] Fields with no usable saved value, including misaddressed values from older layouts, are counted as not comparable.
-- [ ] A board unplugged during reading is "not read", and the others still have results.
-- [ ] Progress is visible within 1 second, and Cancel stops the reading.
-- [ ] After a finished or cancelled comparison, the Save toolbar, close prompt, Pending Changes and file hashes are unchanged.
-- [ ] First read and Re-read Configuration behave as before, since they now share the board-read code.
+- [x] After two fields are changed in JMRI, exactly those two are listed, each with its board value and layout value.
+- [x] If every compared board matches, the dialog says so.
+- [x] A field with a waiting Pending Change is compared with its planned value.
+- [x] Read-only fields, action fields and fields excluded from the layout are never listed. Both sides of the comparison use `LayoutValues` (S5).
+- [x] Rounded decimals and text cut to fit are not listed when the board already holds what a write would store.
+- [x] Fields with no usable saved value, including misaddressed values from older layouts, are counted as not comparable.
+- [x] A board unplugged during reading is "not read", and the others still have results.
+- [x] Progress is visible within 1 second, and Cancel stops the reading.
+- [x] After a finished or cancelled comparison, the Save toolbar, close prompt, Pending Changes and file hashes are unchanged.
+- [x] First read and Re-read Configuration behave as before, since they now share the board-read code.
+
+**Adjusted when tasked** (2026-12-24):
+- The backend keeps no comparison yet. `LastComparison` moves to S3, its only reader.
+- Each difference also carries the field's type, so that the dialog can show event IDs in dotted form and empty text as "(empty)". Decimals are shown in full, because rounding could make two different values look the same.
+- All boards are checked first and then the ready ones are read, so progress counts only the boards being read.
+- An integer fits its field if it fits as a signed or an unsigned number of that size.
+
+**Tasks**:
+- [x] S2-T1: Integration tests: a workflow test lists exactly the changed fields and leaves the layout unchanged, and a dialog test shows them to the tester
+- [x] S2-T2: `field_codec`: the rule for whether a board already holds a value
+- [x] S2-T3: `board_compare`: writable fields, layout values, differences and the not-comparable count
+- [x] S2-T4: One "read this board" entry, used by first read and re-read
+- [x] S2-T5: `board_write` workflow and command: read the ready boards, compare, report progress, cancel, and "not read"
+- [x] S2-T6: API, store and orchestrator: compared boards and progress
+- [x] S2-T7: `BoardWriteDialog`: progress, difference counts, expandable differences, not-comparable counts, and the "everything matches" message
+- [x] S2-T8: Refactor, then validate: Rust and frontend suites, type check, browser check of the dialog, `aiwiki/`, glossary and IPC contract updates
+
+**Result** (2026-12-24): All suites pass (2427 frontend, 209 backend, 809 `bowties-core`, 465 `lcc-rs`) and the type check passes. The dialog was checked in a browser with sample data: progress, expanded differences, long text, an 80-row table that scrolls with the buttons in view, a narrow window, and "everything matches". There was no mockup to compare with. The adapter that reads a real board (`LiveBoards::read_board`) has no automated test of its own.
+
+A board with fields that could not be compared says "No differences" instead of "Matches", so that the dialog never claims more than it checked.
+
+**Bench check**: on 2026-12-24 the user tried this in the running app and confirmed that it works as expected.
+
+### S6: Show every board's progress [AFK]
+
+**Intent**: While comparing, the dialog lists every board being read with its own progress, using the same list as the dialog shown when a new layout is first connected.
+**Boundary**: Component → Store → API → Command → Backend workflow
+**Blocked by**: S2
+**Status**: done
+**Complexity**: small
+**User stories**: US1
+
+**Approved approach** (user, 2026-12-24): share the board list, not the whole first-connect dialog. That dialog also covers node discovery and building the event catalog, and is not on the shared Dialog shell. The comparison keeps its progress and results in one window.
+
+**Acceptance criteria**:
+- [x] Once the boards have been checked, every board to be read is listed as Waiting. Each then shows a percentage while it is read, and ends as ✓ or Failed.
+- [x] A board that fails is marked Failed right away, while the others are still being read.
+- [x] Skipped boards, and boards that did not answer the identity request, appear only in the results.
+- [x] Cancel and the results work as before.
+- [x] The first-connect dialog looks and behaves as before.
+
+**Tasks**:
+- [x] S6-T1: Integration test: the comparison dialog lists every board and its state as progress events arrive
+- [x] S6-T2: Backend: progress says which boards will be read, how far the current one is, and how each one ended
+- [x] S6-T3: API and store: per-board progress
+- [x] S6-T4: Extract the list from `DiscoveryProgressModal` and use it in both dialogs
+- [x] S6-T5: Validate: suites, type check, browser check of both dialogs, `aiwiki/` and IPC contract updates
+
+**Result** (2026-12-24): All frontend (2430) and backend (209) tests pass, and the type check has 0 errors. `bowties-core` and `lcc-rs` were not changed. Both dialogs were checked in a browser with sample data: every board state, a long name, and a 25-board list that scrolls with Cancel in view. The first-connect list had no tests, so one was written before the list was extracted.
+
+**Bench check**: on 2026-12-24 the user tried this in the running app and confirmed that it works correctly.
 
 ### S3: Overwrite the boards [HITL]
 
 **Intent**: One button sends the listed differences to the boards, shows the results and offers Compare again.
 **Boundary**: Component → Orchestrator → Store → API → Command → Backend workflow → `bowties-core`
-**Blocked by**: S2
+**Blocked by**: S6
 **Status**: sketched
 **Plan findings**: F4, F6
+**Moved here from S2**: the backend keeps the last comparison (`LastComparison`, research R10).
+**Already in place from S2 and S6**: the `board-write-progress` event has a `writing` stage and reports each board's start, progress and end. `NodeProgressList` can show the writing progress. Each difference already holds its space, address, type and layout value, which is what a write needs.
 
 **Acceptance criteria**:
 - [ ] The button names the action and the board count ("Overwrite 3 boards"). The dialog warns that current values will be lost, and nothing is written before the button is pressed.
@@ -270,3 +327,4 @@ This slice affects every user, not only those in advanced mode. It covers every 
 <!-- Session: 2026-12-24 — Completed S1, S4 (S4 bench check partly done). Added S5. Next: S5 (HITL). -->
 <!-- Session: 2026-12-24 — Completed S5 (bench check done). Next: S2 (AFK). -->
 <!-- Session: 2026-12-24 — Between slices, two fixes found while checking S5, both confirmed by the user in the running app: fields are looked up by memory space and address, and empty text shows as "(empty)" in the re-read table. A Restore button for changes to unmanaged fields was considered and not added, to protect the mismatch Restore that facilities and channels use. Next: S2 (AFK). -->
+<!-- Session: 2026-12-24 — Completed S2 (bench check done). Added and completed S6 (bench check done). Next: S3 (HITL). -->

@@ -1,5 +1,5 @@
 /**
- * Integration tests for BoardWriteDialog (Spec 023 / S1): the real store and
+ * Integration tests for BoardWriteDialog (Spec 023): the real store and
  * orchestrator, with only the IPC boundary mocked.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -9,19 +9,22 @@ import BoardWriteDialog from './BoardWriteDialog.svelte';
 import { boardWriteOrchestrator, BoardWriteOrchestrator } from '$lib/orchestration/boardWriteOrchestrator';
 import { boardWriteStore } from '$lib/stores/boardWrite.svelte';
 import { nodeInfoStore } from '$lib/stores/nodeInfo';
-import type { BoardDto, CompareResult } from '$lib/api/boardWrite';
+import type { BoardDto, BoardWriteProgress, CompareResult, FieldDifferenceDto } from '$lib/api/boardWrite';
 
-const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
+const { invokeMock, listenMock } = vi.hoisted(() => ({ invokeMock: vi.fn(), listenMock: vi.fn() }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: invokeMock }));
+vi.mock('@tauri-apps/api/event', () => ({ listen: listenMock }));
 
 const BOARDS: BoardDto[] = [
-  { nodeKey: '050101010101', status: 'ready' },
+  { nodeKey: '050101010101', status: 'compared', differences: [], notComparableCount: 0 },
   { nodeKey: '050101010102', status: 'skipped', reason: 'The board is offline.' },
   { nodeKey: '050101010103', status: 'notRead', reason: 'The identity could not be read.' },
 ];
 
 /** Answers each comparison only when the test says so. */
 let answers: Array<(result: CompareResult) => void>;
+/** The backend's `board-write-progress` emitter. */
+let emit: (event: { payload: BoardWriteProgress }) => void;
 
 function compareCalls() {
   return invokeMock.mock.calls.filter(([command]) => command === 'compare_layout_to_boards');
@@ -35,6 +38,11 @@ beforeEach(() => {
       ? new Promise<CompareResult>((resolve) => answers.push(resolve))
       : Promise.resolve(),
   );
+  listenMock.mockReset();
+  listenMock.mockImplementation(async (_event: string, cb: typeof emit) => {
+    emit = cb;
+    return () => {};
+  });
   boardWriteStore.resetForNewLayout();
   nodeInfoStore.set(
     new Map([['050101010101', { snip_data: { user_name: 'East Panel' } } as never]]),
@@ -44,12 +52,25 @@ beforeEach(() => {
 async function openDialog() {
   render(BoardWriteDialog, { props: { layoutName: 'Club Layout' } });
   void boardWriteOrchestrator.start();
+  await waitFor(() => expect(compareCalls()).toHaveLength(1));
+  await tick();
+}
+
+type ProgressEvent = BoardWriteProgress extends infer E
+  ? E extends BoardWriteProgress
+    ? Omit<E, 'runId' | 'stage'>
+    : never
+  : never;
+
+async function progress(event: ProgressEvent) {
+  const runId = compareCalls().at(-1)![1].runId;
+  emit({ payload: { runId, stage: 'reading', ...event } as BoardWriteProgress });
   await tick();
 }
 
 async function answer(result: CompareResult) {
   answers[answers.length - 1](result);
-  await waitFor(() => expect(screen.queryByText(/checking boards/i)).not.toBeInTheDocument());
+  await waitFor(() => expect(screen.queryByText(/(checking|reading) boards/i)).not.toBeInTheDocument());
 }
 
 const button = (name: RegExp | string) => screen.getByRole('button', { name });
@@ -74,7 +95,7 @@ describe('BoardWriteDialog', () => {
     const rows = screen.getAllByRole('listitem');
     expect(rows).toHaveLength(3);
     expect(within(rows[0]).getByText('East Panel')).toBeInTheDocument();
-    expect(within(rows[0]).getByText('Ready')).toBeInTheDocument();
+    expect(within(rows[0]).getByText('Matches')).toBeInTheDocument();
     expect(rows[1]).toHaveTextContent('Skipped');
     expect(rows[1]).toHaveTextContent('The board is offline.');
     expect(rows[2]).toHaveTextContent('Not read');
@@ -82,6 +103,44 @@ describe('BoardWriteDialog', () => {
 
     await fireEvent.click(footerClose());
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('lists every board being read with its own progress, until the results replace the list', async () => {
+    const EAST = '050101010101';
+    const WEST = '050101010102';
+    await openDialog();
+    expect(screen.getByRole('status')).toHaveTextContent('Checking boards…');
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+
+    await progress({ kind: 'started', nodeKeys: [EAST, WEST] });
+
+    expect(screen.getByRole('status')).toHaveTextContent('Reading boards…');
+    const bars = () => screen.getAllByRole('progressbar');
+    const rows = () => bars().map((bar) => bar.parentElement!.textContent!.replace(/\s+/g, ' ').trim());
+    expect(bars()).toHaveLength(2);
+    const west = bars()[1].getAttribute('aria-label')!;
+    expect(rows()).toEqual(['East Panel Waiting', `${west} Waiting`]);
+    // Only the text line is announced; the bars tick silently.
+    expect(bars()[0].closest('[aria-live], [role="status"], [role="alert"]')).toBeNull();
+
+    await progress({ kind: 'advanced', nodeKey: EAST, done: 5, total: 20 });
+    expect(rows()).toEqual(['East Panel 25%', `${west} Waiting`]);
+    expect(screen.getByRole('progressbar', { name: 'East Panel' })).toHaveAttribute('aria-valuenow', '25');
+
+    await progress({ kind: 'finished', nodeKey: EAST, succeeded: false });
+    await progress({ kind: 'advanced', nodeKey: WEST, done: 1, total: 2 });
+    expect(rows()).toEqual(['East Panel Failed', `${west} 50%`]);
+
+    await progress({ kind: 'finished', nodeKey: WEST, succeeded: true });
+    expect(rows()).toEqual(['East Panel Failed', `${west} ✓`]);
+
+    await fireEvent.click(button('Cancel'));
+    expect(button('Cancelling…')).toBeDisabled();
+    expect(bars()).toHaveLength(2);
+
+    await answer({ kind: 'complete', boards: BOARDS });
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+    expect(screen.getAllByRole('listitem')).toHaveLength(3);
   });
 
   it('says so when the layout has no boards', async () => {
@@ -102,7 +161,7 @@ describe('BoardWriteDialog', () => {
     await answer({ kind: 'complete', boards: BOARDS });
     await fireEvent.click(button('Compare again'));
     expect(screen.getByText('Checking boards…')).toBeInTheDocument();
-    expect(compareCalls()).toHaveLength(2);
+    await waitFor(() => expect(compareCalls()).toHaveLength(2));
     expect(button('Cancel')).toBeEnabled();
   });
 
@@ -143,6 +202,7 @@ describe('BoardWriteDialog', () => {
     await new BoardWriteOrchestrator({
       compareLayoutToBoards: vi.fn(),
       cancelConfigReading: vi.fn(),
+      listenBoardWriteProgress: vi.fn(),
       hasUnsavedChanges: () => true,
       newRunId: () => 'unused',
     }).start();
@@ -153,5 +213,102 @@ describe('BoardWriteDialog', () => {
     expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
     await fireEvent.click(footerClose());
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+});
+
+describe('BoardWriteDialog differences', () => {
+  const EAST = '050101010101';
+  const differences: FieldDifferenceDto[] = [
+    {
+      path: ['Port I/O', 'Line 1', 'Description'], space: 253, offset: '0x00000010',
+      elementType: 'string', boardValue: 'Yard  lamp ', layoutValue: '',
+    },
+    {
+      path: ['Port I/O', 'Line 1', 'Delay'], space: 253, offset: '0x00000050',
+      elementType: 'float', boardValue: '1.001', layoutValue: '1.004',
+    },
+  ];
+  const compared = (nodeKey: string, diffs: FieldDifferenceDto[], notComparableCount = 0): BoardDto => ({
+    nodeKey, status: 'compared', differences: diffs, notComparableCount,
+  });
+
+  async function show(boards: BoardDto[]) {
+    await openDialog();
+    await progress({ kind: 'started', nodeKeys: [EAST] });
+    await answer({ kind: 'complete', boards });
+    await waitFor(() => expect(screen.queryByRole('progressbar')).not.toBeInTheDocument());
+  }
+
+  it('expands a board to exactly its changed fields with both values', async () => {
+    await show([compared(EAST, differences)]);
+
+    const row = screen.getByRole('listitem');
+    expect(row).toHaveTextContent('2 differences');
+    const details = row.querySelector('details')!;
+    expect(details.open).toBe(false);
+    expect(within(row).getByRole('table', { hidden: true })).not.toBeVisible();
+
+    await fireEvent.click(row.querySelector('summary')!);
+    expect(details.open).toBe(true);
+    const table = within(row).getByRole('table');
+    expect(table).toBeVisible();
+    expect(within(table).getAllByRole('columnheader').map((c) => c.textContent)).toEqual([
+      'Field', 'On the board', 'In the layout',
+    ]);
+    const cells = within(table)
+      .getAllByRole('row')
+      .slice(1)
+      .map((r) => within(r).getAllByRole('cell').map((c) => c.textContent));
+    expect(cells).toEqual([
+      ['Port I/O › Line 1 › Description', 'Yard  lamp ', '(empty)'],
+      ['Port I/O › Line 1 › Delay', '1.001', '1.004'],
+    ]);
+    expect(screen.queryByText(/every compared board matches/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /write|overwrite/i })).not.toBeInTheDocument();
+  });
+
+  it('counts one difference in the singular, and only boards with differences expand', async () => {
+    await show([compared(EAST, [differences[0]]), compared('050101010102', [])]);
+    const [changed, same] = screen.getAllByRole('listitem');
+    expect(within(changed).getByText('1 difference')).toBeInTheDocument();
+    expect(changed.querySelector('details')).not.toBeNull();
+    expect(within(same).getByText('Matches')).toBeInTheDocument();
+    expect(same.querySelector('details')).toBeNull();
+  });
+
+  it.each([
+    [1, 0, '1 field could not be compared'],
+    [3, 2, '3 fields could not be compared'],
+  ])('notes %i field(s) that could not be compared, with %i differences', async (count, diffs, line) => {
+    await show([compared(EAST, differences.slice(0, diffs), count)]);
+    expect(within(screen.getByRole('listitem')).getByText(line)).toBeInTheDocument();
+  });
+
+  it('says every compared board matches when none differs, even if others were skipped', async () => {
+    await show([compared(EAST, []), { nodeKey: '050101010102', status: 'skipped', reason: 'Offline.' }]);
+    expect(screen.getByText('Every compared board matches the layout.')).toBeInTheDocument();
+    expect(screen.queryByText('No board could be compared.')).not.toBeInTheDocument();
+  });
+
+  it('does not claim a match when some fields could not be compared', async () => {
+    await show([compared(EAST, [], 2), compared('050101010102', [])]);
+    expect(screen.queryByText(/every compared board matches/i)).not.toBeInTheDocument();
+    expect(
+      screen.getByText('No differences were found, but some fields could not be compared.'),
+    ).toBeInTheDocument();
+    const [partly, same] = screen.getAllByRole('listitem');
+    expect(within(partly).getByText('No differences')).toBeInTheDocument();
+    expect(within(same).getByText('Matches')).toBeInTheDocument();
+  });
+
+  it('says so when no board could be compared', async () => {
+    await show([{ nodeKey: EAST, status: 'notRead', reason: 'No answer.' }]);
+    expect(screen.getByText('No board could be compared.')).toBeInTheDocument();
+    expect(screen.queryByText(/every compared board matches/i)).not.toBeInTheDocument();
+  });
+
+  it('is wide enough for the table', async () => {
+    await show([compared(EAST, differences)]);
+    expect(screen.getByRole('dialog').style.width).toBe('720px');
   });
 });

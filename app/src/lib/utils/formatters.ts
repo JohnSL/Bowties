@@ -190,3 +190,12 @@ export function formatSnapshotValue(
   }
   return value ? formatTreeConfigValue(value, mapEntries) : raw;
 }
+
+/**
+ * A value in a board-versus-layout difference. Numbers are shown exactly as
+ * received: rounding could make two different values look the same.
+ */
+export function formatDifferenceValue(raw: string, elementType: LeafType): string {
+  if (raw !== '' && (elementType === 'int' || elementType === 'float')) return raw;
+  return formatSnapshotValue(raw, elementType);
+}

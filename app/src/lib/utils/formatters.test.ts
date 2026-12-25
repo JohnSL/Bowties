@@ -8,7 +8,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { formatTreeConfigValue, formatSnapshotValue } from '$lib/utils/formatters';
+import { formatTreeConfigValue, formatSnapshotValue, formatDifferenceValue } from '$lib/utils/formatters';
 import type { TreeConfigValue, TreeMapEntry } from '$lib/types/nodeTree';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -152,5 +152,19 @@ describe('formatSnapshotValue (value string sent by a re-read)', () => {
 
   it('shows empty text as (empty), so it does not look like a missing value', () => {
     expect(formatSnapshotValue('', 'string')).toBe('(empty)');
+  });
+});
+
+describe('formatDifferenceValue', () => {
+  it.each([
+    ['eventId', '0501010103010000', '05.01.01.01.03.01.00.00'],
+    ['string', '', '(empty)'],
+    ['string', '  two  spaces  ', '  two  spaces  '],
+    ['int', '42', '42'],
+    ['int', '18446744073709551615', '18446744073709551615'],
+    ['float', '1.001', '1.001'],
+    ['float', '1.004', '1.004'],
+  ] as const)('shows a %s value %j as %j', (type, raw, shown) => {
+    expect(formatDifferenceValue(raw, type)).toBe(shown);
   });
 });

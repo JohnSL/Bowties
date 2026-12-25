@@ -5,6 +5,7 @@
 //! unit-tested with plain `cargo test`.
 
 pub mod behavior_templates;
+pub mod board_compare;
 pub mod bowtie;
 pub mod channel_events;
 pub mod facility_check;

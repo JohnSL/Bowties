@@ -13,7 +13,6 @@ type CompareResult =
   | { kind: 'failed'; message: string };       // no layout, not connected, or another read is running
 
 type BoardDto = { nodeKey: string } & (
-  | { status: 'ready' }                        // slice 1 only; slice 2 replaces it with the next line
   | { status: 'compared'; differences: FieldDifferenceDto[]; notComparableCount: number }
   | { status: 'skipped'; reason: string }
   | { status: 'notRead'; reason: string }
@@ -23,6 +22,7 @@ interface FieldDifferenceDto {
   path: string[];
   space: number;
   offset: string;                  // "0x00000010"
+  elementType: LeafType;           // for display only
   boardValue: string;
   layoutValue: string;
 }
@@ -62,16 +62,14 @@ interface BoardWriteDto {
 ## Event: `board-write-progress`
 
 ```ts
-interface BoardWriteProgress {
-  runId: string;
-  stage: 'reading' | 'writing';
-  nodeKey: string;
-  boardIndex: number;              // 1-based
-  boardCount: number;
-  done: number;                    // fields within this board
-  total: number;
-}
+type BoardWriteProgress = { runId: string; stage: 'reading' | 'writing' } & (
+  | { kind: 'started'; nodeKeys: string[] }                              // the boards about to be read or written, in order
+  | { kind: 'advanced'; nodeKey: string; done: number; total: number }   // fields within this board; 0 when it starts
+  | { kind: 'finished'; nodeKey: string; succeeded: boolean }
+);
 ```
+
+`started` is sent once per stage, after skipped boards have been left out. A cancelled run sends no `finished` for the board it stopped on.
 
 ## Menu
 

@@ -278,6 +278,14 @@ _Avoid_: refresh, sync, reload, reconcile (as the action name)
 A multi-step orchestrated process that sequentially reads CDI and PIP from each discovered node, updates the node tree, and signals completion.
 _Avoid_: config read (alone), CDI read (CDI read is one step), configuration sync
 
+**Layout value**:
+The value a configuration field should have according to the open layout: the planned value of its waiting **Pending Change** if there is one, otherwise its saved value.
+_Avoid_: expected value (that is a **Managed field**'s rule)
+
+**Difference**:
+A field whose value on the board is not its **Layout value**. A value the board already stores as closely as it can (a rounded decimal, text cut to fit) is not a difference.
+_Avoid_: conflict (a **Pending Change** status), mismatch (a **Managed field** that breaks its rule)
+
 ## Profile System
 
 **Profile**:

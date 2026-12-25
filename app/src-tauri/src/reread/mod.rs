@@ -3,7 +3,7 @@
 //!
 //! Owner of the rule "a failed or cancelled re-read changes nothing" and of
 //! the post-read decision for an unchanged read. The read stage itself is
-//! `commands::cdi::read_config_stage`; the IPC boundary is `commands::reread`.
+//! `commands::cdi::BoardRead`; the IPC boundary is `commands::reread`.
 //! A read that differs is staged into the captured layer (ADR-0015); nothing
 //! is persisted until Save.
 
@@ -574,8 +574,7 @@ pub async fn run_reread(
     timeout_ms: Option<u64>,
 ) -> RereadResult {
     use crate::commands::cdi::{
-        build_read_plan, extract_all_elements_with_addresses, get_cdi_from_cache,
-        get_node_display_name, has_cdi_available, read_config_stage,
+        get_cdi_from_cache, get_node_display_name, has_cdi_available, BoardRead,
     };
     use tauri::Emitter;
 
@@ -614,17 +613,14 @@ pub async fn run_reread(
     };
 
     let node_name = get_node_display_name(&node);
-    let all_elements = extract_all_elements_with_addresses(&cdi);
-    let total = all_elements.len();
-    let plan = build_read_plan(&all_elements);
+    let board_read = BoardRead::new(&cdi);
+    let total = board_read.total_elements();
     let timeout = timeout_ms.unwrap_or(lcc_rs::constants::READ_MEMORY_TIMEOUT_MS);
-    let buffer = read_config_stage(
+    let buffer = board_read.run(
         state.inner(),
         &session,
         &token,
         &node_name,
-        &all_elements,
-        plan,
         timeout,
         |elements_read, _failed, percentage, _status| {
             let _ = app_handle.emit(
@@ -661,7 +657,7 @@ pub async fn run_reread(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::collections::{BTreeMap, HashMap};
     use std::path::{Path, PathBuf};
@@ -793,7 +789,7 @@ mod tests {
         (dir, ls)
     }
 
-    fn files(dir: &Path) -> BTreeMap<String, String> {
+    pub(crate) fn files(dir: &Path) -> BTreeMap<String, String> {
         let mut out = BTreeMap::new();
         let mut stack = vec![dir.to_path_buf()];
         while let Some(d) = stack.pop() {
@@ -1062,21 +1058,12 @@ mod tests {
             OUR_ALIAS,
             actor.handle(),
         );
-        let elements = crate::commands::cdi::extract_all_elements_with_addresses(cdi);
         let token = crate::config_read_guard::ConfigReadGuard::new()
             .try_acquire("test".to_string())
             .unwrap();
-        let buffer = crate::commands::cdi::read_config_stage(
-            &crate::state::AppState::new(),
-            &session,
-            &token,
-            "Fake",
-            &elements,
-            crate::commands::cdi::build_read_plan(&elements),
-            2000,
-            |_, _, _, _| {},
-        )
-        .await;
+        let buffer = crate::commands::cdi::BoardRead::new(cdi)
+            .run(&crate::state::AppState::new(), &session, &token, "Fake", 2000, |_, _, _, _| {})
+            .await;
         responder.abort();
         actor.shutdown().await;
         buffer

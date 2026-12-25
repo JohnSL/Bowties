@@ -648,10 +648,10 @@ S7 (2026-07-18) added, in `lcc-rs/tests/peer_session_cdi.rs`: `cdi_mid_download_
 - **Governing ADR(s)**: ADR-0018 (2026-12-23 extension); ADR-0019 (JMRI `MemorySpaceCache` is the model)
 - **Owner**: `bowties_core::memory_image::MemoryImage` ([bowties-core/src/memory_image.rs](../bowties-core/src/memory_image.rs)). `read(space, address, len)` returns the whole range or `None`.
 - **Contributors** (insert bytes, in any chunk size):
-  - [app/src-tauri/src/commands/cdi.rs](../app/src-tauri/src/commands/cdi.rs) `read_config_stage`, shared by the first read and the re-read.
+  - [app/src-tauri/src/commands/cdi.rs](../app/src-tauri/src/commands/cdi.rs) `read_config_stage`, reached only through `BoardRead`, which the first read, the re-read and the layout comparison (Spec 023 S2) share.
   - [bowties-core/src/sync/writer.rs](../bowties-core/src/sync/writer.rs) `read_field`, for Sync Panel classification.
 - **Consumers** (ask for a field's full declared size):
-  - [bowties-core/src/node_tree.rs](../bowties-core/src/node_tree.rs) `merge_config_values_by_space`, through `build_tree_from_values`.
+  - [bowties-core/src/node_tree.rs](../bowties-core/src/node_tree.rs) `merge_config_values_by_space`, through `build_tree_from_values`. The layout comparison compares the resulting tree with `field_codec::compare_stored`.
   - [bowties-core/src/sync/writer.rs](../bowties-core/src/sync/writer.rs) `classify_session`.
 - **Per-slice plumbing rule**:
   - A read's chunk boundaries never reach a consumer. Do not pass raw bytes on as a map keyed by read address: that is how strings over 64 bytes were once cut to their first chunk.

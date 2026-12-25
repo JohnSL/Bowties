@@ -1472,7 +1472,7 @@ pub(crate) fn get_node_display_name(node: &lcc_rs::DiscoveredNode) -> String {
 
 /// A configurable CDI element together with its resolved absolute memory location.
 /// Produced by [`extract_all_elements_with_addresses`].
-pub(crate) struct ElementWithAddress<'a> {
+struct ElementWithAddress<'a> {
     /// Absolute byte address to use in a `read_memory` call.
     address: u32,
     /// Declared size of the element in bytes.
@@ -1533,7 +1533,7 @@ fn process_elements<'a>(
 
 /// Recursively extract all configurable elements from CDI with their absolute
 /// memory addresses (T050).
-pub(crate) fn extract_all_elements_with_addresses<'a>(
+fn extract_all_elements_with_addresses<'a>(
     cdi: &'a lcc_rs::cdi::Cdi,
 ) -> Vec<ElementWithAddress<'a>> {
     let mut results = Vec::new();
@@ -1860,7 +1860,7 @@ struct ReadItem {
 }
 
 /// Output of [`build_read_plan`].
-pub(crate) struct ReadPlan {
+struct ReadPlan {
     /// Flat list of read-ready items (large elements split into 64-byte chunks).
     items: Vec<ReadItem>,
     /// Groups of `items` indices to read in a single session `read_memory` call.
@@ -1876,7 +1876,7 @@ pub(crate) struct ReadPlan {
 /// planner (`bowties_core::sync::read_plan`): items in one address space with a
 /// gap of 8 bytes or less, whose combined span fits within 64 bytes, share a
 /// batch read (gap bytes are read and discarded).
-pub(crate) fn build_read_plan(all_elements: &[ElementWithAddress<'_>]) -> ReadPlan {
+fn build_read_plan(all_elements: &[ElementWithAddress<'_>]) -> ReadPlan {
     let mut multi_chunk_indices = std::collections::BTreeSet::new();
     let mut items: Vec<ReadItem> = Vec::new();
 
@@ -2015,7 +2015,7 @@ async fn read_memory_with_retry(
 /// short reply and no missing chunk. A decode failure does not make the read
 /// incomplete because the tree is built from the raw bytes.
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn read_config_stage(
+async fn read_config_stage(
     state: &AppState,
     session_handle: &lcc_rs::PeerSessionHandle,
     token: &crate::config_read_guard::ConfigReadToken,
@@ -2305,6 +2305,43 @@ pub(crate) async fn read_config_stage(
     }
 }
 
+/// One board's configuration read: what the CDI says to read and how. The only
+/// way into the read stage, shared by the first read, the re-read and the
+/// layout comparison. Two steps, so a caller can see the element count before
+/// anything is read.
+pub(crate) struct BoardRead<'a> {
+    elements: Vec<ElementWithAddress<'a>>,
+    plan: ReadPlan,
+}
+
+impl<'a> BoardRead<'a> {
+    pub(crate) fn new(cdi: &'a lcc_rs::cdi::Cdi) -> Self {
+        let elements = extract_all_elements_with_addresses(cdi);
+        let plan = build_read_plan(&elements);
+        BoardRead { elements, plan }
+    }
+
+    pub(crate) fn total_elements(&self) -> usize {
+        self.elements.len()
+    }
+
+    /// Run the read stage (see [`read_config_stage`]).
+    pub(crate) async fn run(
+        self,
+        state: &AppState,
+        session: &lcc_rs::PeerSessionHandle,
+        token: &crate::config_read_guard::ConfigReadToken,
+        node_name: &str,
+        timeout: u64,
+        on_progress: impl Fn(usize, usize, u8, ProgressStatus),
+    ) -> crate::config_read::ReadBuffer {
+        read_config_stage(
+            state, session, token, node_name, &self.elements, self.plan, timeout, on_progress,
+        )
+        .await
+    }
+}
+
 /// Read all configuration values from a node with progress tracking (T051)
 #[tauri::command]
 pub async fn read_all_config_values(
@@ -2345,9 +2382,9 @@ pub async fn read_all_config_values(
     // Get CDI from cache
     let cdi = get_cdi_from_cache(&node_id, &app_handle, &state).await?;
     
-    // Extract all elements with addresses (T050)
-    let all_elements = extract_all_elements_with_addresses(&cdi);
-    let total_count = all_elements.len();
+    // Plan the read (T050)
+    let board_read = BoardRead::new(&cdi);
+    let total_count = board_read.total_elements();
     
     if total_count == 0 {
         return Ok(ReadAllConfigValuesResponse {
@@ -2378,14 +2415,11 @@ pub async fn read_all_config_values(
     let session_handle = state.peer_session(parsed_node_id).await?;
 
     // READ STAGE: no layout writes, no tree events.
-    let plan = build_read_plan(&all_elements);
-    let mut buffer = read_config_stage(
+    let mut buffer = board_read.run(
         state.inner(),
         &session_handle,
         &read_guard,
         &node_name,
-        &all_elements,
-        plan,
         timeout,
         |elements_read, elements_failed, percentage, status| {
             let _ = app_handle.emit("config-read-progress", ReadProgressUpdate {

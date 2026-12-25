@@ -149,6 +149,56 @@ pub fn encode(value: &ConfigValue, size: u32) -> Vec<u8> {
     }
 }
 
+// ── Comparing ───────────────────────────────────────────────────────────────
+
+/// Whether writing a layout value would change what a field holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StoredMatch {
+    Same,
+    Different,
+    /// The field cannot hold the layout value.
+    CannotHold,
+}
+
+/// Would writing `layout` leave the board's stored value unchanged?
+pub fn compare_stored(
+    leaf_type: LeafType,
+    size: u32,
+    board: &ConfigValue,
+    layout: &ConfigValue,
+) -> StoredMatch {
+    // An integer fits as a signed or an unsigned number of `size` bytes.
+    if let ConfigValue::Int { value } = layout {
+        let fits = match size {
+            1 | 2 | 4 => {
+                let bits = 8 * size;
+                (-(1i64 << (bits - 1))..(1i64 << bits)).contains(value)
+            }
+            8 => true,
+            _ => false,
+        };
+        if !fits {
+            return StoredMatch::CannotHold;
+        }
+    }
+    let Some(stored) = decode(leaf_type, size, &encode(layout, size)) else {
+        return StoredMatch::CannotHold;
+    };
+    // The board's value is never encoded: that would cut text that fills its
+    // field without a terminator.
+    let same = |other: &ConfigValue| match (board, other) {
+        (ConfigValue::Float { value: a }, ConfigValue::Float { value: b }) => {
+            a == b || (a.is_nan() && b.is_nan())
+        }
+        _ => board == other,
+    };
+    if same(layout) || same(&stored) {
+        StoredMatch::Same
+    } else {
+        StoredMatch::Different
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -498,5 +548,59 @@ mod tests {
     fn test_serialize_int_4_bytes() {
         let val = ConfigValue::Int { value: 0x01020304 };
         assert_eq!(encode(&val, 4), vec![0x01u8, 0x02, 0x03, 0x04]);
+    }
+
+    // ── comparing ───────────────────────────────────────────────────────────
+
+    #[test]
+    fn a_layout_value_is_the_same_when_writing_it_would_change_nothing() {
+        use StoredMatch::{CannotHold, Different, Same};
+        let int = |value| ConfigValue::Int { value };
+        let float = |value| ConfigValue::Float { value };
+        let text = |value: &str| ConfigValue::String { value: value.to_string() };
+        let event = |last| {
+            let bytes = [5, 2, 1, 2, 3, 0, 0, last];
+            ConfigValue::EventId { bytes, hex: lcc_rs::EventID::new(bytes).to_canonical() }
+        };
+        // What a board holding `raw` reads as.
+        let read = |leaf_type, size, raw: &[u8]| decode(leaf_type, size, raw).unwrap();
+        let stored = |leaf_type, size, value: ConfigValue| {
+            read(leaf_type, size, &encode(&value, size))
+        };
+        use LeafType::{EventId, Float, Int, String as Text};
+
+        // (type, size, board value, layout value, expected)
+        let cases = [
+            (Int, 1, int(5), int(5), Same),
+            (Int, 1, int(5), int(6), Different),
+            (Float, 2, stored(Float, 2, float(0.1)), float(0.1), Same),
+            (Float, 4, stored(Float, 4, float(0.1)), float(0.1), Same),
+            (Float, 4, stored(Float, 4, float(0.1)), float(0.2), Different),
+            (Float, 2, float(f64::NAN), float(f64::NAN), Same),
+            (Float, 8, float(f64::NAN), float(f64::NAN), Same),
+            (Float, 4, float(1.0), float(f64::NAN), Different),
+            (Text, 8, text("abcdefg"), text("abcdefghij"), Same),
+            (Text, 8, read(Text, 8, b"abcdefgh"), text("abcdefgh"), Same),
+            (Text, 8, read(Text, 8, b"abcdefgh"), text("abcdefg"), Different),
+            (EventId, 8, event(1), event(1), Same),
+            (EventId, 8, event(1), event(2), Different),
+            (Int, 1, int(255), int(-1), Same),
+            (Int, 2, int(-25536), int(40000), Same),
+            (Int, 4, int(-1), int(u32::MAX as i64), Same),
+            (Int, 8, int(-1), int(-1), Same),
+            (Int, 1, int(44), int(300), CannotHold),
+            (Int, 1, int(127), int(-129), CannotHold),
+            (Int, 2, int(0), int(65536), CannotHold),
+            (Int, 4, int(0), int(1 << 32), CannotHold),
+            (Int, 3, int(1), int(1), CannotHold),
+            (Float, 3, float(1.0), float(1.0), CannotHold),
+        ];
+        for (leaf_type, size, board, layout, expected) in cases {
+            assert_eq!(
+                compare_stored(leaf_type, size, &board, &layout),
+                expected,
+                "{leaf_type:?}{size}: board {board:?}, layout {layout:?}"
+            );
+        }
     }
 }
