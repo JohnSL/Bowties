@@ -82,5 +82,11 @@
       <eventid><name>Compile Succeeded</name></eventid>
       <eventid><name>Compile Failed</name></eventid>
     </group>
+    <group>
+      <name>Syntax Messages</name>
+      <string size="64"><name>Message 1</name></string>
+      <string size="64"><name>Message 2</name></string>
+      <string size="64"><name>Message 3</name></string>
+    </group>
   </segment>
 </cdi>
