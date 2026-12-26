@@ -19,6 +19,8 @@ import { cancelBlockSignalsEditor } from '$lib/orchestration/blockSignalsEditorO
 import { effectiveNodeStore } from '$lib/layout';
 import type { ComposeBlockSignalsRequest } from '$lib/api/signaling';
 import SaveControls from '../ElementCardDeck/SaveControls.svelte';
+import NodeOverview from '../NodeOverview/NodeOverview.svelte';
+import { wiringFacts } from '../Panel/panelEditorTestSupport';
 import {
   addBlock,
   chooseWiringNode,
@@ -27,6 +29,8 @@ import {
   openEditor,
   releaseOutsideIpc,
   removalIpc,
+  panelIpc,
+  seedSavedPanel,
   renderRailroadPanel,
   SAVED_FACILITY_ID,
   SAVED_FACILITY_NAME,
@@ -248,7 +252,7 @@ describe('Reopen and remove a saved three-LED facility (Spec 024 / S2)', () => {
 
   const card = () => screen.getByTestId('facility-card');
 
-  it('reopens with the type fixed and all three pins, and Done without a change leaves nothing to save', { timeout: 20000 }, async () => {
+  it('reopens with its type chosen and all three pins, and Done without a change leaves nothing to save', { timeout: 20000 }, async () => {
     expect(await within(card()).findByLabelText('Track and signals for eastward travel')).toHaveTextContent('Cedar Hill East');
 
     await fireEvent.click(within(card()).getByRole('button', { name: 'Edit facility' }));
@@ -257,9 +261,7 @@ describe('Reopen and remove a saved three-LED facility (Spec 024 / S2)', () => {
     await fireEvent.click(await within(editor).findByRole('button', { name: 'Next: Appearance' }));
     const chosen = within(editor).getByRole('radio', { name: /^Searchlight, three LEDs/ });
     expect(chosen).toBeChecked();
-    expect(chosen).toBeDisabled();
-    expect(within(editor).getByText("The signal type is chosen when a facility is created and can't be changed."))
-      .toBeInTheDocument();
+    expect(chosen).toBeEnabled();
 
     await fireEvent.click(within(editor).getByRole('button', { name: 'Next: Wiring' }));
     const lamps = await within(editor).findByRole('region', { name: 'Lamps' });
@@ -464,5 +466,223 @@ describe('Add a second block to a saved facility (E3-T1)', () => {
     expect(within(editor).getByRole('button', { name: /Configure Mill curve East; .*; 1 to resolve$/ })).toBeInTheDocument();
     await fireEvent.click(within(editor).getByRole('button', { name: /Next unwired signal/ }));
     expect(within(editor).getByRole('region', { name: 'Lamps' }).querySelector('[role="alert"]')).toHaveTextContent(/choose a signal lcc/i);
+  });
+});
+
+describe('Change a saved two-LED facility to three pins (Spec 024 / S5)', () => {
+  const PANEL_ID = 'p-fascia';
+  const SIGNAL_ID = `signal:${SAVED_FACILITY_ID}:block:cedar:eastward`;
+  /** The fake layout check: the board's lamp pins, and whether pin 8 is also the Panel's. */
+  let boardPins: Array<{ lamp: string; pin: number }>;
+  let clash: boolean;
+  let refresh: MismatchRefreshOrchestrator;
+  const TWO_PINS = [{ lamp: 'stop', pin: 3 }, { lamp: 'clear', pin: 1 }];
+
+  beforeEach(async () => {
+    channelsStore.reset();
+    facilitiesStore.reset();
+    behaviorTemplatesStore.reset();
+    configChangesStore.clearAllDrafts();
+    facilityDiagramsStore.reset();
+    cancelBlockSignalsEditor();
+    invoke.mockReset();
+    boardPins = TWO_PINS;
+    clash = false;
+    seedSavedBlockSignals();
+    const panel = seedSavedPanel({
+      facilityId: PANEL_ID, name: 'Fascia', nodeKey: SIGNAL_NODE, entries: [{ blockId: 'block:mill', row: 8 }],
+    });
+    facilitiesStore.hydrateBaseline([...facilitiesStore.facilities, panel], facilitiesStore.logicPlacement);
+  });
+
+  afterEach(() => {
+    refresh.stop();
+    mismatchesStore.reset();
+    layoutStore.reset();
+  });
+
+  /** Pin 8 as the core reports it once Bowties gives it to the signal's Approach lamp. */
+  const MAST_CLAIM = {
+    kind: 'mast' as const, mast: 1, lamp: 'approach' as const,
+    facility: { facilityId: SAVED_FACILITY_ID, name: SAVED_FACILITY_NAME }, partId: SIGNAL_ID,
+  };
+
+  async function open() {
+    const facts = wiringFacts({ 8: MAST_CLAIM });
+    facts.boards[0].nodeKey = SIGNAL_NODE;
+    const { panel_wiring_facts, compose_panel, list_behavior_templates } = panelIpc(facts);
+    const signals = signalIpc();
+    mockIpc(invoke, {
+      ...signals,
+      panel_wiring_facts,
+      compose_panel,
+      list_behavior_templates: () => [
+        ...(list_behavior_templates() as unknown[]),
+        {
+          templateId: 'automatic-block-signals',
+          displayName: 'Automatic Block Signals',
+          slots: [{ label: 'signals', displayLabel: 'signals', kind: 'consumer', requiredRole: 'signal-indication', minChannels: 1, maxChannels: null }],
+          mapping: [],
+        },
+      ],
+      get_layout_mismatches: () => ({
+        mismatches: [],
+        unchecked: [],
+        pinClashes: clash
+          ? [{ facilityId: PANEL_ID, entryId: `${PANEL_ID}:e0`, nodeKey: SIGNAL_NODE, pin: 8, claimant: MAST_CLAIM }]
+          : [],
+        signalBoardPins: { [SAVED_SIGNAL_CHANNEL_ID]: boardPins },
+      }),
+    });
+    await renderRailroadPanel();
+    render(SaveControls, { props: { toolbar: true } });
+    layoutStore.setActiveContext({ layoutId: 'L', rootPath: '', mode: 'legacy_file', pendingChangeCount: 0 });
+    refresh = new MismatchRefreshOrchestrator({
+      push: syncLayoutDraftsToBackend,
+      getLayoutMismatches,
+      getManagedFields: async () => ({ owners: [] }),
+      listenLayoutStateChanged: async () => () => {},
+    });
+    await refresh.start();
+  }
+
+  const signalRow = () => within(screen.getByRole('table')).getByText('Cedar Hill East').closest('tr')!;
+  const cardOf = (name: string) =>
+    screen.getAllByTestId(/^(facility|panel)-card$/).find((card) => within(card).queryByText(name))!;
+  const savedType = () =>
+    facilitiesStore.facilities.find((f) => f.facilityId === SAVED_FACILITY_ID)!.blockSignals!.settings.signalType;
+  const channelStyle = () => channelsStore.channels.find((c) => c.id === SAVED_SIGNAL_CHANNEL_ID)!.style;
+
+  it.each([
+    {
+      radio: /^Searchlight, three LEDs/, type: 'searchlightThreeLed',
+      stop: 'Red lamp', approach: 'Yellow lamp', clear: 'Green lamp', claimant: 'Yellow',
+    },
+    {
+      radio: /^Position light/, type: 'positionLight',
+      stop: 'Horizontal row', approach: 'Diagonal row', clear: 'Vertical row', claimant: 'Diagonal row',
+    },
+  ])('to $type: keeps two pins, waits for the third, stays unsaved with its new names, and Discard restores', { timeout: 30000 }, async (to) => {
+    await open();
+    expect(effectiveNodeStore.isDirty).toBe(false);
+    await waitFor(() => expect(signalRow()).toHaveTextContent('#3 / #1'));
+
+    await fireEvent.click(within(cardOf(SAVED_FACILITY_NAME)).getByRole('button', { name: 'Edit facility' }));
+    const editor = await screen.findByRole('dialog', { name: /edit automatic block signals/i });
+    await fireEvent.click(within(editor).getByRole('button', { name: 'Next: Aspects' }));
+    await fireEvent.click(await within(editor).findByRole('button', { name: 'Next: Appearance' }));
+    await fireEvent.click(within(editor).getByRole('radio', { name: to.radio }));
+    await fireEvent.click(within(editor).getByRole('button', { name: 'Next: Wiring' }));
+
+    // red and green keep their pins, the third lamp has none and Done waits for it
+    const lamps = await within(editor).findByRole('region', { name: 'Lamps' });
+    for (const name of [`${to.stop}: H1-R`, `${to.approach}: No pin`, `${to.clear}: #1 H1-G`]) {
+      expect(await within(lamps).findByRole('button', { name: new RegExp(`^${name}`) })).toBeInTheDocument();
+    }
+    const done = within(editor).getByRole('button', { name: 'Done' });
+    expect(done).toBeDisabled();
+    await fireEvent.click(within(lamps).getByRole('button', { name: new RegExp(`^${to.approach}`) }));
+    const grid = within(editor).getByRole('group', { name: 'Pins on 02.01.57.00.00.01' });
+    await fireEvent.click(within(grid).getByRole('button', { name: /#2 H2-R/ }));
+    await waitFor(() => expect(done).toBeEnabled());
+    boardPins = [{ lamp: 'stop', pin: 3 }, { lamp: 'approach', pin: 2 }, { lamp: 'clear', pin: 1 }];
+    clash = true;
+    await fireEvent.click(done);
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: /automatic block signals/i })).not.toBeInTheDocument());
+
+    // what Save would write: the new type and the channel's three-lamp style
+    expect(savedType()).toBe(to.type);
+    expect(channelStyle()).toBe('three-lamp-signal');
+    expect(channelsStore.collectDeltas()).toContainEqual(expect.objectContaining({
+      type: 'setChannelBinding', channelId: SAVED_SIGNAL_CHANNEL_ID, style: 'three-lamp-signal',
+    }));
+    expect(signalRow()).toHaveTextContent('three-lamp-signal');
+    await waitFor(() => expect(signalRow()).toHaveTextContent('#3 / #2 / #1'));
+    expect(effectiveNodeStore.isDirty).toBe(true);
+    expect(effectiveNodeStore.dirtyBreakdown).toMatchObject({ facilities: 1, channels: 1 });
+    const toolbar = screen.getByRole('group', { name: 'Configuration save controls' });
+    expect(within(toolbar).getByRole('button', { name: 'Save' })).toBeEnabled();
+
+    // before Save, the Panel card and its pin map name the third lamp by the new type
+    const named = `Cedar Hill East · ${to.claimant} (${SAVED_FACILITY_NAME})`;
+    await waitFor(() => expect(
+      within(within(cardOf('Fascia')).getByTestId('panel-tile')).getByTestId('attention-mark').closest('[title]')!.getAttribute('title'),
+    ).toContain(`is also used by ${named}`));
+    await fireEvent.click(within(cardOf('Fascia')).getByRole('button', { name: 'Edit facility' }));
+    const panel = await screen.findByRole('dialog', { name: 'Fascia' });
+    await fireEvent.click(within(panel).getByRole('button', { name: 'Next: Wiring' }));
+    await fireEvent.click(await within(panel).findByRole('option', { name: /Mill curve/ }));
+    expect(await within(panel).findByRole('button', { name: /^#8 H2-L/ }))
+      .toHaveAccessibleName(`#8 H2-L: Used by ${named}`);
+    await fireEvent.click(within(panel).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Fascia' })).not.toBeInTheDocument());
+
+    boardPins = TWO_PINS;
+    clash = false;
+    await fireEvent.click(within(toolbar).getByRole('button', { name: 'Discard pending changes' }));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Revert' }));
+    await waitFor(() => expect(signalRow()).toHaveTextContent('#3 / #1'));
+    expect(savedType()).toBe('searchlightTwoLed');
+    expect(channelStyle()).toBe('two-driver-rg-signal');
+    expect(effectiveNodeStore.isDirty).toBe(false);
+    expect(channelsStore.collectDeltas()).toEqual([]);
+    expect(facilitiesStore.collectDeltas()).toEqual([]);
+    expect(configChangesStore.draftEntries()).toEqual([]);
+  });
+});
+
+describe('An outside change to a saved three-LED signal\'s Approach pin (Spec 024 / S5)', () => {
+  const SIGNAL_ID = `signal:${SAVED_FACILITY_ID}:block:cedar:eastward`;
+  const drift = {
+    nodeKey: SIGNAL_NODE, path: 'seg:0/elem:0', space: 253, offset: '0x00000010', elementPath: ['seg:0', 'elem:0'],
+    kind: 'valueBreaksRule' as const, effectiveValue: '4', rule: { kind: 'fixed' as const, value: '2' },
+    owner: {
+      kind: 'facility' as const, facilityId: SAVED_FACILITY_ID, name: SAVED_FACILITY_NAME, partId: SIGNAL_ID,
+      role: { kind: 'signalLamp' as const, lamp: 'approach' as const, lampIndex: 1, aspect: 'approach' as const },
+    },
+    restoreValue: '2', resolutions: ['restore' as const, 'changeSetup' as const, 'leave' as const], explanations: ['Required by it'],
+  };
+
+  beforeEach(async () => {
+    channelsStore.reset();
+    facilitiesStore.reset();
+    behaviorTemplatesStore.reset();
+    configChangesStore.clearAllDrafts();
+    facilityDiagramsStore.reset();
+    cancelBlockSignalsEditor();
+    invoke.mockReset();
+    seedSavedBlockSignals('searchlightThreeLed');
+    mockIpc(invoke, signalIpc());
+    mismatchesStore.replace({
+      mismatches: [drift], unchecked: [], pinClashes: [],
+      signalBoardPins: {
+        [SAVED_SIGNAL_CHANNEL_ID]: [{ lamp: 'stop', pin: 3 }, { lamp: 'approach', pin: 4 }, { lamp: 'clear', pin: 1 }],
+      },
+    }, 1);
+    await renderRailroadPanel();
+  });
+
+  afterEach(() => mismatchesStore.reset());
+
+  it('marks the signal on the card, shows its Approach pin in the channel row and names signal and yellow lamp on Wiring', { timeout: 20000 }, async () => {
+    const card = screen.getByTestId('facility-card');
+    expect(within(card).getByTestId('attention-summary')).toHaveTextContent('1 needs attention');
+    await waitFor(() => expect(within(card).getByText('Cedar Hill East has a warning')).toBeInTheDocument());
+    const row = within(screen.getByRole('table')).getByText('Cedar Hill East').closest('tr')!;
+    expect(row).toHaveTextContent('#3 / #4 / #1');
+
+    await fireEvent.click(within(card).getByRole('button', { name: 'Edit facility' }));
+    const editor = await screen.findByRole('dialog', { name: /edit automatic block signals/i });
+    await fireEvent.click(within(editor).getByRole('button', { name: /Wiring/ }));
+    await fireEvent.click(await within(editor).findByRole('button', { name: /^Yellow lamp.*has a warning/ }));
+    expect((await within(editor).findAllByText(/Cedar Hill East's Yellow lamp · Approach is 4; the saved setting is 2\./)).length)
+      .toBeGreaterThan(0);
+  });
+
+  it('names the yellow lamp in the node overview field mismatch', () => {
+    render(NodeOverview, { props: { nodeId: SIGNAL_NODE, mismatches: [drift] } });
+    const list = screen.getByRole('region', { name: "Doesn't match the board" });
+    expect(list).toHaveTextContent('Yellow lamp · Approach');
+    expect(list).toHaveTextContent(SAVED_FACILITY_NAME);
   });
 });

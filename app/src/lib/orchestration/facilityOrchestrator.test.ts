@@ -547,6 +547,29 @@ describe('updateBlockSignalsFacility (Spec 020 / E2a — facilityOrchestrator)',
     expect(channelsStore.collectDeltas()).toEqual([]);
   });
 
+  it('saves a changed signal type as the existing channel style, and restores it when staging fails', async () => {
+    vi.mocked(composeBlockSignals).mockResolvedValue({ ...COMPOSED, style: 'three-lamp-signal' } as never);
+    const failing = vi.spyOn(configEditor, 'applyEdit').mockImplementation(() => {
+      throw new Error('boom');
+    });
+
+    expect(await orch.updateBlockSignalsFacility(updateArgs())).toMatchObject({ ok: false });
+    expect(channelsStore.channels[0].style).toBe('two-driver-rg-signal');
+    expect(channelsStore.collectDeltas()).toEqual([]);
+
+    failing.mockRestore();
+    expect(await orch.updateBlockSignalsFacility(updateArgs())).toEqual({ ok: true });
+    expect(channelsStore.channels[0].style).toBe('three-lamp-signal');
+    expect(channelsStore.collectDeltas()).toEqual([
+      {
+        type: 'setChannelBinding',
+        channelId: 'ch-sig-1',
+        binding: { kind: 'signalLccOutputs', nodeKey: ABS_NODE },
+        style: 'three-lamp-signal',
+      },
+    ]);
+  });
+
   it('gives a signal the update adds the style core composed', async () => {
     vi.mocked(composeBlockSignals).mockResolvedValue({
       ...COMPOSED,

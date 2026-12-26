@@ -582,3 +582,7 @@ Invariant (amends the first invariant): outside the save workflow, the only
 layout writes are journaled read-result writes that change nothing but
 bus-reported values and their read time. Audit: callers of
 `layout::update_node_snapshots` and `layout::update_node_captured_at`.
+
+## 2026-12-26 extension: a rebind's style follows the binding's draft rules (Spec 024 S5)
+
+`channelsStore.rebindChannel` compares the binding and the optional style together. It records nothing when both equal the effective values, drops the pending entry when both return to the saved ones, and the delta carries `style` only when it differs from the saved style. A failed Done restores the old binding and style, and Discard drops the pending entry.

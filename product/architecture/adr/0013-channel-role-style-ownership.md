@@ -281,3 +281,9 @@ Rejected:
 - Passing a lamp set to the reader. Each caller would again pair a record with a tree.
 - Reading the saved layer as well. After an offline Save, the saved record is new but the saved tree is not, so they don't match.
 - A frontend copy of the lamps for each type. The preview carries core's whole table instead, so the editor always looks up the chosen type.
+
+## 2026-12-26 extension: a rebind can change the channel style (Spec 024 S5)
+
+A saved facility can change its signal type, and two LEDs and three use different styles. `SetChannelBinding` therefore takes an optional `style` beside the binding. Without it the channel keeps its style. A style change alone is an edit. The channel ID, name, role and slot membership are unchanged, which amends the "binding only" wording of the 2026-11-22 rebind rule.
+
+Rejected: a separate set-style delta (the binding and style of a rebound signal must not be saved apart); deriving the style from the facility type on load (a second reader of the type, and `channels.yaml` would no longer describe the channel).

@@ -354,6 +354,33 @@ describe('blockSignalsEditorStore lamps of the chosen signal type', () => {
     expect(store.signalWirings()[0].pins).toEqual({ stop: 1, approach: 3, clear: 2 });
   });
 
+  it("keeps every pick when a saved facility's type changes, so returning restores the Approach pin", () => {
+    openWithRedAndGreen('searchlightThreeLed');
+    store.seatLamp('sig-1', 'approach', 3);
+
+    store.setSignalType('searchlightTwoLed');
+    expect(store.settings.signalType).toBe('searchlightTwoLed');
+    expect(store.wiringComplete).toBe(true);
+
+    store.setSignalType('searchlightThreeLed');
+    expect(store.wiringFor('sig-1')!.pins).toEqual({ stop: 1, approach: 3, clear: 2 });
+  });
+
+  it('lets the kept pick of a lamp the type lacks hold no pin: not sent, not swapped, and forgotten once another lamp takes it', () => {
+    openWithRedAndGreen('searchlightThreeLed');
+    store.seatLamp('sig-1', 'approach', 3);
+    store.setSignalType('searchlightTwoLed');
+
+    expect(store.pinHolder('other', 'node-a', 3)).toBeNull();
+    expect(store.previewRequest().bindings?.[0].pins).toStrictEqual({ stop: 1, clear: 2 });
+    expect(store.signalWirings()[0].pins).toStrictEqual({ stop: 1, clear: 2 });
+
+    store.seatLamp('sig-1', 'stop', 3);
+    expect(store.wiringFor('sig-1')!.pins).toEqual({ stop: 3, approach: null, clear: 2 });
+    store.setSignalType('searchlightThreeLed');
+    expect(store.wiringAttentionFor('sig-1')).toEqual([{ kind: 'missing', what: 'pins', lamps: ['approach'] }]);
+  });
+
   it('is not complete before a preview gives the lamps, and still sends the saved picks for it', () => {
     store.startEdit(seed());
     expect(store.lamps).toEqual([]);

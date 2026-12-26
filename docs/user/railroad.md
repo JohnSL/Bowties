@@ -154,7 +154,17 @@ Choose the type that matches your signals. It applies to every signal in the fac
 
 A position light's center lamp is wired to stay lit and does not use a pin. The four three-pin types configure the Signal-LCC the same way; they differ in how Bowties draws the signal and names its lamps.
 
-A new facility starts with two LEDs. Choose the type before you click **Done**, because you can't change it afterward. To use another type, remove the facility and create it again.
+A new facility starts with two LEDs. You can change the type later, as described below.
+
+#### Change the type of a saved facility
+
+Choose **Edit** on the facility card, pick the new type on Appearance, then finish with **Done** and **Save**. Signal names, blocks and boards stay the same, and each lamp keeps the pin of the lamp that showed the same aspect.
+
+- **From two LEDs to three pins:** Red and green keep their pins. Choose a pin for each new middle lamp on Wiring; **Done** stays unavailable until you do.
+- **From three pins to two LEDs:** Saving turns the middle lamp's pins off in the signal configuration, so a Panel or another signal can use them.
+- **Between three-pin types:** Only the names and drawings change. No board setting is written.
+
+If you switch the type and switch back before **Done**, the earlier pins return, unless you gave one of them to another lamp in the meantime.
 
 Disabled choices indicate arrangements not currently supported, rather than settings you can apply.
 

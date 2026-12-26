@@ -54,30 +54,29 @@ describe('AppearanceStep', () => {
     else expect(note).not.toBeInTheDocument();
   });
 
-  it('shows an existing facility\'s type as fixed and says why', () => {
+  it('lets an existing facility choose any of the five types', async () => {
     const view = fakeView({
       step: 'appearance',
       mode: 'edit',
-      canChangeSignalType: false,
       settings: { ...fakeView().settings, signalType: 'searchlightThreeLed' },
       lampSet: LAMP_SETS.searchlightThreeLed,
     });
-    render(AppearanceStep, { props: { view, actions: spyActions() } });
+    const actions = spyActions();
+    render(AppearanceStep, { props: { view, actions } });
 
     expect(typeRadio(/Searchlight, three LEDs/)).toBeChecked();
-    for (const name of [/two LEDs/, /three LEDs/, /Color light/, /^Position light/, /Color position light/]) expect(typeRadio(name)).toBeDisabled();
-    expect(screen.getByText('The signal type is chosen when a facility is created and can\'t be changed.')).toBeInTheDocument();
-    expect(document.body.textContent).not.toMatch(/later release/i);
+    for (const name of [/two LEDs/, /three LEDs/, /Color light/, /^Position light/, /Color position light/]) expect(typeRadio(name)).toBeEnabled();
+    await fireEvent.click(typeRadio(/^Color light/));
+    expect(actions.setSignalType).toHaveBeenCalledWith('colorLight');
   });
 
-  it('keeps the other settings fixed, with no "later" text and no reason while the type can be chosen', () => {
+  it('keeps the other settings fixed, with with no "later" text', () => {
     render(AppearanceStep, { props: { view: fakeView({ step: 'appearance' }), actions: spyActions() } });
 
     const settings = screen.getByRole('region', { name: 'Signal type' });
     expect(within(settings).getByRole('radio', { name: 'Always lit' })).toBeChecked();
     expect(within(settings).getByRole('radio', { name: 'Lit when a train approaches' })).toBeDisabled();
     expect(within(settings).getByRole('checkbox', { name: /Override for this signal/ })).toBeDisabled();
-    expect(screen.queryByText(/can't be changed/)).not.toBeInTheDocument();
     expect(screen.queryByText(/try the signals/i)).not.toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/later release/i);
   });

@@ -180,6 +180,7 @@ pub fn apply_channel_deltas(
             LayoutEditDelta::SetChannelBinding {
                 channel_id,
                 binding,
+                style,
             } => {
                 let target = doc.channels.iter_mut().find(|c| c.id == *channel_id);
                 let Some(channel) = target else {
@@ -190,6 +191,12 @@ pub fn apply_channel_deltas(
                 if channel.binding != *binding {
                     channel.binding = binding.clone();
                     touched = true;
+                }
+                if let Some(style) = style {
+                    if channel.style != *style {
+                        channel.style = style.clone();
+                        touched = true;
+                    }
                 }
             }
             LayoutEditDelta::DeleteChannel { channel_id } => {
@@ -467,6 +474,7 @@ mod tests {
             &[LayoutEditDelta::SetChannelBinding {
                 channel_id: "ch-1".to_string(),
                 binding: new_binding.clone(),
+                style: None,
             }],
         )
         .unwrap();
@@ -482,10 +490,46 @@ mod tests {
             &[LayoutEditDelta::SetChannelBinding {
                 channel_id: "ch-1".to_string(),
                 binding: new_binding,
+                style: None,
             }],
         )
         .unwrap();
         assert_eq!(doc, before);
+    }
+
+    #[test]
+    fn set_channel_binding_replaces_the_style_only_when_one_is_given() {
+        use crate::layout::types::LayoutEditDelta;
+
+        let ch = lamp_indicator_channel("ch-1", 1);
+        let delta = |style: Option<&str>| -> LayoutEditDelta {
+            let mut json = serde_json::json!({
+                "type": "setChannelBinding",
+                "channelId": "ch-1",
+                "binding": ch.binding,
+            });
+            if let Some(style) = style {
+                json["style"] = style.into();
+            }
+            serde_json::from_value(json).unwrap()
+        };
+        let mut doc = ChannelsDocument {
+            schema_version: "2.0".to_string(),
+            channels: vec![ch.clone()],
+        };
+
+        let without_style = delta(None);
+        assert!(serde_json::to_value(&without_style).unwrap().get("style").is_none());
+        apply_channel_deltas(&mut doc, &[without_style]).unwrap();
+        assert_eq!(doc.channels[0].style, ch.style);
+        assert_eq!(doc.schema_version, "2.0");
+
+        // A style change alone is an edit, so it also stamps the version.
+        apply_channel_deltas(&mut doc, &[delta(Some("new-style"))]).unwrap();
+        let mut expected = ch.clone();
+        expected.style = "new-style".to_string();
+        assert_eq!(doc.channels, vec![expected]);
+        assert_eq!(doc.schema_version, ChannelsDocument::SCHEMA_VERSION);
     }
 
     #[test]
@@ -503,6 +547,7 @@ mod tests {
             &[LayoutEditDelta::SetChannelBinding {
                 channel_id: "ch-1".to_string(),
                 binding: ch.binding.clone(),
+                style: None,
             }],
         )
         .unwrap();
@@ -523,6 +568,7 @@ mod tests {
                     node_key: "N".to_string(),
                     row_ordinal: 1,
                 },
+                style: None,
             }],
         )
         .unwrap_err();
@@ -541,6 +587,7 @@ mod tests {
         let delta = LayoutEditDelta::SetChannelBinding {
             channel_id: "ch-1".to_string(),
             binding: ChannelBinding::SignalLccOutputs { node_key: "05010101FF000101".to_string() },
+            style: None,
         };
         let json = serde_json::to_value(&delta).unwrap();
         assert_eq!(json["type"], "setChannelBinding");

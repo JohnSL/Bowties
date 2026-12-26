@@ -580,6 +580,41 @@ describe('channelsStore rebindChannel (Spec 020 / E2a)', () => {
     expect(channelsStore.collectDeltas()).toEqual([]);
   });
 
+  it('treats a style difference as a change that follows the rebind lifecycle', () => {
+    const ch = signalChannel();
+    const binding = { ...ch.binding } as typeof newBinding;
+    const newStyle = `${ch.style}-changed`;
+    channelsStore.setChannels([ch]);
+
+    expect(channelsStore.rebindChannel('sig-1', binding, newStyle)).toBe(true);
+    expect(channelsStore.channels[0].style).toBe(newStyle);
+    expect(channelsStore.collectDeltas()).toEqual([
+      { type: 'setChannelBinding', channelId: 'sig-1', binding, style: newStyle },
+    ]);
+
+    // No style given keeps the pending style.
+    channelsStore.rebindChannel('sig-1', newBinding);
+    expect(channelsStore.channels[0].style).toBe(newStyle);
+
+    channelsStore.rebindChannel('sig-1', binding, ch.style);
+    expect(channelsStore.channels[0].style).toBe(ch.style);
+    expect(channelsStore.isDirty).toBe(false);
+
+    // No style given on a saved style: the delta has none.
+    channelsStore.rebindChannel('sig-1', newBinding);
+    expect(channelsStore.collectDeltas()).toStrictEqual([
+      { type: 'setChannelBinding', channelId: 'sig-1', binding: newBinding },
+    ]);
+
+    // A channel still pending creation is updated in place.
+    channelsStore.setChannels([]);
+    channelsStore.addPendingChannels([ch]);
+    expect(channelsStore.rebindChannel('sig-1', binding, newStyle)).toBe(true);
+    expect(channelsStore.collectDeltas()).toEqual([
+      { type: 'createChannel', channel: { ...ch, style: newStyle } },
+    ]);
+  });
+
   it('is cleared by discard and reset', () => {
     channelsStore.setChannels([signalChannel()]);
     channelsStore.rebindChannel('sig-1', newBinding);

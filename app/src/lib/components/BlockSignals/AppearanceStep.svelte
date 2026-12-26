@@ -1,8 +1,8 @@
 <script lang="ts">
   /**
    * AppearanceStep — page 3 of the Automatic Block Signals editor: what the
-   * signals look like. A new facility chooses its signal type; the other
-   * settings are shown disabled. Beside them is the head the chosen type shows
+   * signals look like. A facility chooses its signal type, new or saved; the
+   * other settings are shown disabled. Beside them is the head the chosen type shows
    * for each indication.
    */
   import type { SignalType } from '$lib/api/signaling';
@@ -38,15 +38,11 @@
         <legend class="field-label">Signal type</legend>
         {#each SIGNAL_TYPES as { type, description } (type)}
           {@const chosen = view.settings.signalType === type}
-          {@const enabled = view.canChangeSignalType}
-          <label class="radio-choice" class:selected={chosen} class:unavailable={!enabled && !chosen}>
-            <input type="radio" name="abs-signal-type" checked={chosen} disabled={!enabled} onchange={() => actions.setSignalType(type)} />
+          <label class="radio-choice" class:selected={chosen}>
+            <input type="radio" name="abs-signal-type" checked={chosen} onchange={() => actions.setSignalType(type)} />
             <span><span class="radio-title">{signalTypeName(type)}</span><span class="radio-desc">{description}</span></span>
           </label>
         {/each}
-        {#if !view.canChangeSignalType}
-          <p class="muted small type-fixed">The signal type is chosen when a facility is created and can't be changed.</p>
-        {/if}
       </fieldset>
 
       <fieldset class="choices">
@@ -103,7 +99,6 @@
   /* Fixed widths, so the columns stay put when the signal type changes. */
   .abs-table { table-layout: fixed; }
   .abs-table th:first-child { width: 36%; }
-  .type-fixed { margin-top: 8px; }
   .mast { display: flex; align-items: center; gap: 10px; }
   .aspect { font-weight: 600; }
   .aspect.stop { color: #c50f1f; }

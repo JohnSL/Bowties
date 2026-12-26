@@ -310,13 +310,16 @@ pub enum LayoutEditDelta {
         channel_id: String,
         new_name: String,
     },
-    /// Replace an existing channel's whole binding in place. Channel id, name,
-    /// role, style, ownership and facility slot membership are unchanged.
+    /// Replace an existing channel's whole binding in place, and its style when
+    /// `style` is given. Channel id, name, role, ownership and facility slot
+    /// membership are unchanged.
     /// Unlike delete, an unknown `channel_id` is an apply error (as rename).
     #[serde(rename_all = "camelCase")]
     SetChannelBinding {
         channel_id: String,
         binding: crate::layout::channels::ChannelBinding,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        style: Option<String>,
     },
     /// Delete an information channel (no-op if `channel_id` is unknown).
     #[serde(rename_all = "camelCase")]

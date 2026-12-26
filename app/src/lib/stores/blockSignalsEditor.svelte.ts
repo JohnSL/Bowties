@@ -114,7 +114,6 @@ export interface BlockSignalsEditorView {
   readonly lampSet: PreviewLampSet | null;
   /** The lamps of each signal, in display order; empty until a preview arrives. */
   readonly lamps: readonly SignalLamp[];
-  readonly canChangeSignalType: boolean;
   readonly wiringComplete: boolean;
   readonly outOfScopeSettings: OutOfScopeSetting[];
   readonly issues: ComposeIssue[];
@@ -295,7 +294,7 @@ class BlockSignalsEditorStore implements BlockSignalsEditorView {
       return {
         signalId: signal.signalId,
         nodeKey: choice.nodeKey,
-        pins: pickedPins(choice.pins),
+        pins: pickedPins(this.heldPins(choice.pins)),
       };
     });
   }
@@ -348,6 +347,31 @@ class BlockSignalsEditorStore implements BlockSignalsEditorView {
 
   wiringFor(signalId: string): SignalWiringChoice | null { return this._wiring[signalId] ?? null; }
 
+  /**
+   * The picks that hold a pin: those of the chosen type's lamps. A pick kept
+   * for another type's lamp holds none. All are held until a preview gives the
+   * lamps.
+   */
+  private heldPins(pins: SignalWiringChoice['pins']): SignalWiringChoice['pins'] {
+    if (this.lamps.length === 0) return pins;
+    return choicePins(Object.fromEntries(this.lamps.map((lamp) => [lamp, pins[lamp] ?? undefined])));
+  }
+
+  /** A pin that is taken is no longer there to restore: forget the kept picks on it. */
+  private forgetKeptPicks(nodeKey: string, outputs: ReadonlyArray<number>): void {
+    const node = canonicalizeNodeId(nodeKey);
+    this._wiring = Object.fromEntries(Object.entries(this._wiring).map(([signalId, choice]) => {
+      if (canonicalizeNodeId(choice.nodeKey) !== node) return [signalId, choice];
+      const held = this.heldPins(choice.pins);
+      const pins = { ...choice.pins };
+      for (const lamp of Object.keys(pins) as SignalLamp[]) {
+        const pin = pins[lamp];
+        if (held[lamp] === null && pin !== null && outputs.includes(pin)) pins[lamp] = null;
+      }
+      return [signalId, { ...choice, pins }];
+    }));
+  }
+
   pinHolder(signalId: string, nodeKey: string, output: number): PinHolder | null {
     const node = canonicalizeNodeId(nodeKey);
     for (const other of this._preview?.signals ?? []) {
@@ -374,8 +398,13 @@ class BlockSignalsEditorStore implements BlockSignalsEditorView {
   seatLamp(signalId: string, lamp: SignalLamp, output: number): void {
     const choice = this._wiring[signalId];
     if (!choice || this.pinHolder(signalId, choice.nodeKey, output)) return;
-    const { assignments } = seatPin(choice.pins, lamp, output);
-    this._wiring = { ...this._wiring, [signalId]: { ...choice, pins: assignments } };
+    const { assignments } = seatPin(this.heldPins(choice.pins), lamp, output);
+    const seated = { ...choice.pins };
+    for (const candidate of Object.keys(assignments) as SignalLamp[]) {
+      if (this.lamps.length === 0 || this.lamps.includes(candidate)) seated[candidate] = assignments[candidate];
+    }
+    this._wiring = { ...this._wiring, [signalId]: { ...choice, pins: seated } };
+    this.forgetKeptPicks(choice.nodeKey, [output]);
   }
 
   /**
@@ -386,6 +415,7 @@ class BlockSignalsEditorStore implements BlockSignalsEditorView {
     const choice = this._wiring[signalId];
     if (!choice || Object.values(pins).some((pin) => this.pinHolder(signalId, choice.nodeKey, pin))) return;
     this._wiring = { ...this._wiring, [signalId]: { ...choice, pins: { ...choice.pins, ...pins } } };
+    this.forgetKeptPicks(choice.nodeKey, Object.values(pins));
   }
 
   /** Release an untracked owner; the same owner is held once. */
@@ -441,21 +471,12 @@ class BlockSignalsEditorStore implements BlockSignalsEditorView {
     this._settings = { ...this._settings, ...change };
   }
 
-  /** A saved facility's board and channels are laid out for its type, so only a new one chooses. */
-  get canChangeSignalType(): boolean { return this._mode === 'create'; }
-
   /**
-   * Picks for a lamp the new type lacks are dropped, so none stays hidden
-   * holding a pin; with no lamp sets to tell which those are, all are.
+   * Every pick is kept, so returning to an earlier type within one edit
+   * restores its pins.
    */
   setSignalType(signalType: SignalType): void {
-    if (!this.canChangeSignalType) return;
     this._settings = { ...this._settings, signalType };
-    const lamps = this.lamps;
-    this._wiring = Object.fromEntries(Object.entries(this._wiring).map(([signalId, choice]) => {
-      const kept = Object.fromEntries(lamps.map((lamp) => [lamp, choice.pins[lamp] ?? undefined]));
-      return [signalId, { ...choice, pins: choicePins(kept) }];
-    }));
   }
 
   /** Give a signal its own settings, or `null` to use the facility's again. */
@@ -583,7 +604,7 @@ class BlockSignalsEditorStore implements BlockSignalsEditorView {
       signalId,
       role: 'signal-indication',
       binding: { kind: 'signalLccOutputs', nodeKey: choice.nodeKey },
-      pins: pickedPins(choice.pins),
+      pins: pickedPins(this.heldPins(choice.pins)),
     }));
   }
 

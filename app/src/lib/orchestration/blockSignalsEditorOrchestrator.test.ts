@@ -681,6 +681,8 @@ describe('blockSignalsEditor edit mode (E2a B5b)', () => {
 
   it('leaves nothing to save on Done when a saved three-LED facility is reopened unchanged', async () => {
     const settings = { ...SAVED.blockSignals.settings, signalType: 'searchlightThreeLed' };
+    // A saved three-LED facility's channels carry the three-lamp style.
+    channelsStore.hydrateBaseline(channelsStore.channels.map((channel) => ({ ...channel, style: 'three-lamp-signal' })));
     facilitiesStore.hydrateBaseline([{ ...SAVED, blockSignals: { ...SAVED.blockSignals, settings } } as never]);
     const seed = savedSeed([{ signalId: 's1', nodeKey: HOST.nodeKey, pins: { stop: 1, approach: 2, clear: 3 } }]);
     getFacilityEditSeedMock.mockResolvedValue({ ...seed, line: { ...seed.line, settings } });
@@ -775,10 +777,9 @@ describe('blockSignalsEditor signal type (Spec 024 / S2)', () => {
     resetBlockSignalsEditorForNewLayout();
   });
 
-  it('lets a new facility choose its type, previews it again, and drops the picks of lamps it lacks', async () => {
+  it('lets a new facility choose its type, previews it again, and sends only the picks of its lamps', async () => {
     startBlockSignalsEditor('Main');
     await addSignaledBlock(CEDAR);
-    expect(store.canChangeSignalType).toBe(true);
 
     await blockSignalsEditorActions.setSignalType('searchlightThreeLed');
     expect(previewBlockSignalsMock.mock.lastCall![0].settings.signalType).toBe('searchlightThreeLed');
@@ -789,11 +790,11 @@ describe('blockSignalsEditor signal type (Spec 024 / S2)', () => {
     await placeLamp('s1', 'clear', 3);
 
     await blockSignalsEditorActions.setSignalType('searchlightTwoLed');
-    expect(store.wiringFor('s1')!.pins).toEqual({ stop: 1, approach: null, clear: 3 });
+    expect(store.wiringFor('s1')!.pins).toEqual({ stop: 1, approach: 2, clear: 3 });
     expect(previewBlockSignalsMock.mock.lastCall![0].bindings![0].pins).toStrictEqual({ stop: 1, clear: 3 });
   });
 
-  it('keeps the saved type of an existing facility', async () => {
+  it('changes the type of an existing facility and previews it again', async () => {
     facilitiesStore.hydrateBaseline([{ facilityId: 'abs-1', blockSignals: {} } as never]);
     getFacilityEditSeedMock.mockResolvedValue({
       kind: 'blockSignals',
@@ -808,11 +809,10 @@ describe('blockSignalsEditor signal type (Spec 024 / S2)', () => {
 
     await startEditBlockSignalsEditor('abs-1');
     expect(store.mode).toBe('edit');
-    expect(store.canChangeSignalType).toBe(false);
     await blockSignalsEditorActions.setSignalType('searchlightThreeLed');
 
-    expect(store.settings.signalType).toBe('searchlightTwoLed');
-    expect(previewBlockSignalsMock.mock.lastCall![0].settings.signalType).toBe('searchlightTwoLed');
+    expect(store.settings.signalType).toBe('searchlightThreeLed');
+    expect(previewBlockSignalsMock.mock.lastCall![0].settings.signalType).toBe('searchlightThreeLed');
   });
 });
 

@@ -2,7 +2,7 @@
 
 Branch: 024-abs-heads-both-directions
 Generated: 2026-12-25
-Status: 5/9 slices complete
+Status: 6/9 slices complete
 
 Source: [plan.md](plan.md) (Architecture Assessment), [spec.md](spec.md), [data-model.md](data-model.md), [contracts/tauri-ipc.md](contracts/tauri-ipc.md). Bench steps are in [quickstart.md](quickstart.md).
 
@@ -95,7 +95,7 @@ flowchart LR
 | F1 | Keep Wiring up to date when a check starts early | BUGFIX | S2 | done |
 | S3 | Wire a head by picking a header | AFK | S2 + F1 | done |
 | S4 | Offer color, position and color position lights | AFK, then bench | S2 + S3 | done |
-| S5 | Change a saved facility's signal type | AFK, then bench | S2 + S4 | sketched |
+| S5 | Change a saved facility's signal type | AFK, then bench | S2 + S4 | done |
 | S6 | Prove two facilities sharing blocks | HITL (bench) | S3 + S4 | sketched |
 | S7 | Recognize a signal by run and block | HITL | S2 | sketched |
 | S8 | Signal both directions in one facility | AFK, then bench | S7 | sketched |
@@ -280,17 +280,36 @@ S4 waits for S3 because the Story 1 bench and the user guide use headers.
 **From S4**: The layout facade names a claimant's lamp from the *saved* type. While an edit has a new type that isn't saved, the edited facility's own claims must be named from the editor's type.
 **Boundary**: Component → Store → Orchestrator → API → Backend command → Core
 **Blocked by**: S2 + S4
-**Status**: sketched
+**Status**: done (validated by the user, 2026-12-26)
+**Complexity**: medium
+**User stories**: US2
 
 **Acceptance criteria**:
-- [ ] Changing two LEDs to three pins keeps names, blocks, boards, and the red and green pins, and Done waits for the Approach lamp
-- [ ] Changing three pins to two LEDs frees the Approach pins, and a Panel can then use them
-- [ ] Changing between three-pin types writes nothing to a board, and the new type is still saved
-- [ ] Switching type and back within one edit restores the earlier pins
-- [ ] A type change shows in the Save toolbar and the close prompt, and Discard restores the old type
-- [ ] After an outside change to a third-lamp pin, a re-read names the signal and lamp wherever red and green are reported: node overview, node list, channel row, field marker, facility card and Wiring
-- [ ] Changes made offline wait in Pending Changes, and the facility card shows which boards are waiting
-- [ ] The Story 2 bench passes, and the user guide describes changing the type
+- [x] Changing two LEDs to three pins keeps names, blocks, boards, and the red and green pins, and Done waits for the Approach lamp
+- [x] Changing three pins to two LEDs frees the Approach pins, and a Panel can then use them
+- [x] Changing between three-pin types writes nothing to a board, and the new type is still saved
+- [x] Switching type and back within one edit restores the earlier pins
+- [x] A type change shows in the Save toolbar and the close prompt, and Discard restores the old type
+- [x] After an outside change to a third-lamp pin, a re-read names the signal and lamp wherever red and green are reported: node overview, node list, channel row, field marker, facility card and Wiring
+- [x] Changes made offline wait in Pending Changes, and the facility card shows which boards are waiting
+- [x] The Story 2 bench passes, and the user guide describes changing the type
+
+**From the pre-implementation check**:
+- Core already writes 0 to unused appearance slots, so three to two pins frees the Approach pin, and the three-pin types compile to the same edits.
+- The editor drops the pick of a lamp the new type lacks. It must keep it for this edit, and seating, the check and Done must ignore it.
+- Saving rebinds a channel without its style (S2 D4 left `style` on `SetChannelBinding` to this slice).
+
+**Tasks**:
+- [x] S5-T1: UI integration test: edit a saved two-LED facility to three LEDs; red and green keep their pins, Done waits for yellow, the change is unsaved and Discard restores the type and channel style
+- [x] S5-T2: Core: `SetChannelBinding` takes an optional `style`; without it the channel keeps its style
+- [x] S5-T3: Store and orchestrator: rebinding compares and saves the style core returns, and undoing it restores the old style
+- [x] S5-T4: Store and components: the type can change during an edit; hidden picks return when switching back and hold no pin meanwhile
+- [x] S5-T5: Tests for re-read and card surfaces with the third lamp, three-pin to three-pin board writes, and waiting boards
+- [x] S5-T6: Docs: user guide, ADR-0012 and ADR-0013 extensions, `aiwiki`
+- [x] S5-T7: Validate: complete test runner, `npm run check`, running-app check
+- [x] S5-T8: Story 2 bench (user)
+
+**Validation (2026-12-26)**: The complete test runner had 4,047 passes and 2 failures, both 5-second timeouts in `RailroadPanel.integration.test.ts`, which passes 18/18 alone. `npm run check` reports 0 errors. The user then validated the slice.
 
 ### S6: Prove two facilities sharing blocks [HITL]
 
@@ -350,3 +369,5 @@ S4 waits for S3 because the Story 1 bench and the user guide use headers.
 <!-- Session: 2026-12-26 — Completed F1 and S3, validated by the user. Next: S4 (AFK, then bench). -->
 
 <!-- Session: 2026-12-26 — Completed S4, validated by the user, and committed. Next: S5 (AFK, then bench). -->
+
+<!-- Session: 2026-12-26 — Completed S5, validated by the user, and committed. Next: S6 (HITL, bench). -->

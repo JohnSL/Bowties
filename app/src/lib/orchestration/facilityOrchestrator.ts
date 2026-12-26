@@ -150,7 +150,7 @@ export function createBlockSignalsFacility(
 /**
  * Workflow owner: update a saved Automatic Block Signals facility. Same
  * pipeline as create; the facility keeps its ID, signal channels and slot
- * attachments, and its record, names and channel wiring are replaced.
+ * attachments, and its record, names, channel wiring and channel style are replaced.
  */
 export function updateBlockSignalsFacility(
   args: UpdateBlockSignalsFacilityArgs,
@@ -201,7 +201,7 @@ async function stageBlockSignalsFacility(
         const savedChannelId = savedChannelIds.get(signal.signalId);
         if (savedChannelId) {
           tx.renameChannel(savedChannelId, signal.name);
-          tx.rebindChannel(savedChannelId, binding);
+          tx.rebindChannel(savedChannelId, binding, composed.style);
           return { ...signal, channelId: savedChannelId, resources };
         }
         const channel = tx.createUserOwnedChannel({
@@ -513,7 +513,7 @@ export async function updatePanelFacility(
 interface StagingTransaction {
   createUserOwnedChannel(input: Parameters<typeof channelsStore.createUserOwnedChannel>[0]): InformationChannel;
   renameChannel(channelId: string, name: string): void;
-  rebindChannel(channelId: string, binding: InformationChannel['binding']): void;
+  rebindChannel(channelId: string, binding: InformationChannel['binding'], style?: string): void;
   addFacility(...args: Parameters<typeof facilitiesStore.addFacility>): Facility;
   setBlockSignalsRecord(facilityId: string, record: BlockSignalsRecord): void;
   setPanelRecord(facilityId: string, record: PanelRecord): void;
@@ -537,10 +537,10 @@ function beginStagingTransaction(): { tx: StagingTransaction; rollback: () => vo
       channelsStore.renameChannel(channelId, name);
       if (prior) inverses.push(() => channelsStore.renameChannel(channelId, prior.name));
     },
-    rebindChannel(channelId, binding) {
+    rebindChannel(channelId, binding, style) {
       const prior = channelsStore.channels.find((c) => c.id === channelId);
-      channelsStore.rebindChannel(channelId, binding);
-      if (prior) inverses.push(() => channelsStore.rebindChannel(channelId, prior.binding));
+      channelsStore.rebindChannel(channelId, binding, style);
+      if (prior) inverses.push(() => channelsStore.rebindChannel(channelId, prior.binding, prior.style));
     },
     addFacility(...args) {
       const facility = facilitiesStore.addFacility(...args);

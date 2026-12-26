@@ -81,7 +81,6 @@ export function fakeView(overrides: Partial<BlockSignalsEditorView> = {}): Block
     outputHosts: [],
     lampSet: LAMP_SETS.searchlightTwoLed,
     lamps: LAMP_SETS.searchlightTwoLed.lamps,
-    canChangeSignalType: true,
     wiringComplete: false,
     outOfScopeSettings: [],
     issues: [],
