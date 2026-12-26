@@ -92,7 +92,7 @@ flowchart LR
 |---|---|---|---|---|
 | S1 | Name lamps by aspect and keep one lamp table | REFACTOR | None | done |
 | S2 | Build a three-LED searchlight facility | HITL (bench) | S1 | done |
-| F1 | Keep Wiring up to date when a check starts early | BUGFIX | S2 | sketched |
+| F1 | Keep Wiring up to date when a check starts early | BUGFIX | S2 | built |
 | S3 | Wire a head by picking a header | AFK | S2 + F1 | sketched |
 | S4 | Offer color, position and color position lights | AFK, then bench | S2 + S3 | sketched |
 | S5 | Change a saved facility's signal type | AFK, then bench | S2 + S4 | sketched |
@@ -186,13 +186,13 @@ S4 waits for S3 because the Story 1 bench and the user guide use headers.
 **Intent**: Wiring always shows the signals of the current blocks, however quickly the modeler opens it after an edit.
 **Boundary**: Orchestrator
 **Blocked by**: S2
-**Status**: sketched. Run it with `/bugfix`; the user asked for the fix on 2026-12-26 but has not yet been shown formal options.
+**Status**: built 2026-12-26 (Option A, approved by the user: checks depend on previews, in the orchestrator). Not yet checked in the running app. Until the new preview arrives, Wiring still shows the old signals.
 
 **Acceptance criteria**:
-- [ ] Opening Wiring before a pending preview arrives still shows the new signals once it does, with the correct wired count and the step marked as needing work
-- [ ] The wiring check runs again against the new preview, and a check started against the old one is ignored
-- [ ] A late reply to an older preview or check is still ignored, including after Cancel, Done, or opening another facility
-- [ ] A regression test in `blockSignalsEditorOrchestrator.test.ts` covers the race, and fails without the fix
+- [x] Opening Wiring before a pending preview arrives still shows the new signals once it does, with the correct wired count and the step marked as needing work
+- [x] The wiring check runs again against the new preview, and a check started against the old one is ignored
+- [x] A late reply to an older preview or check is still ignored, including after Cancel, Done, or opening another facility
+- [x] A regression test in `blockSignalsEditorOrchestrator.test.ts` covers the race, and fails without the fix
 
 **Cause**: In `blockSignalsEditorOrchestrator.ts`, `refreshPreview` and `refreshCheck` both advance `requestGeneration`. `navigate('wiring')` calls `refreshCheck`, which runs when every signal in the *old* preview is wired. That makes the pending preview look out of date, so it is discarded. The bug predates S2.
 

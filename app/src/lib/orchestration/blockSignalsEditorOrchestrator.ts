@@ -32,31 +32,36 @@ import {
  * Sequences the transient Automatic Block Signals editor: each edit updates
  * the store, then asks the backend for a fresh preview. On the wiring step a
  * complete wiring is also checked by compose (no writes). Only the newest
- * preview or check is accepted; cancel, Done and layout reset discard any in
- * flight. Done hands the editor's input to the facility workflow.
+ * preview or check is accepted. A new preview makes checks out of date; a check
+ * never makes a preview out of date, and none starts while a preview is pending.
+ * Start, cancel, Done and layout reset discard any in flight. Done hands the
+ * editor's input to the facility workflow.
  */
 class BlockSignalsEditorOrchestrator {
-  private requestGeneration = 0;
+  private previewGeneration = 0;
+  private checkGeneration = 0;
+  private previewPending = false;
   private finishing = false;
 
   start(initialName: string): void {
-    this.requestGeneration += 1;
+    this.invalidate();
     store.start(initialName);
   }
 
   /** Open the editor on a saved facility's effective state and check it against the backend. */
   async startEdit(facilityId: string): Promise<void> {
     if (!facilitiesStore.facilities.some((f) => f.facilityId === facilityId && f.blockSignals)) return;
-    const generation = ++this.requestGeneration;
+    this.invalidate();
+    const generation = this.previewGeneration;
     try {
       await syncDraftsForComposition();
       const seed = await getFacilityEditSeed(facilityId);
-      if (generation !== this.requestGeneration || seed.kind !== 'blockSignals') return;
+      if (generation !== this.previewGeneration || seed.kind !== 'blockSignals') return;
       const wiring: Record<string, SignalWiringChoice> = {};
       for (const { signalId, nodeKey, pins } of seed.wiring) wiring[signalId] = { nodeKey, pins: choicePins(pins) };
       store.startEdit({ line: seed.line, wiring });
     } catch (error) {
-      if (generation === this.requestGeneration) console.error('Could not open the Automatic Block Signals editor', error);
+      if (generation === this.previewGeneration) console.error('Could not open the Automatic Block Signals editor', error);
       return;
     }
     await this.edit(() => {});
@@ -68,7 +73,7 @@ class BlockSignalsEditorOrchestrator {
   }
 
   cancel(): void {
-    this.requestGeneration += 1;
+    this.invalidate();
     store.reset();
   }
 
@@ -92,7 +97,9 @@ class BlockSignalsEditorOrchestrator {
   async finish(): Promise<void> {
     if (this.finishing || !store.canFinish || !store.preview) return;
     this.finishing = true;
-    const generation = ++this.requestGeneration;
+    this.invalidate();
+    const generation = this.previewGeneration;
+    const checkGeneration = this.checkGeneration;
     try {
       const stage = store.mode === 'edit' ? updateBlockSignalsFacility : createBlockSignalsFacility;
       const result = await stage({
@@ -107,12 +114,13 @@ class BlockSignalsEditorOrchestrator {
           protectedBlock: signal.protectedBlockIds[0],
         })),
       });
-      if (generation !== this.requestGeneration) return;
+      if (generation !== this.previewGeneration) return;
       if (result.ok) {
-        this.requestGeneration += 1;
+        this.invalidate();
         store.reset();
       } else if ('issues' in result) {
-        store.acceptCheck(result.issues, []);
+        // Issues for wiring changed since Done was pressed are out of date.
+        if (checkGeneration === this.checkGeneration) store.acceptCheck(result.issues, []);
       } else {
         const { error } = result;
         store.setFinishError(error instanceof Error ? error.message : String(error));
@@ -129,22 +137,32 @@ class BlockSignalsEditorOrchestrator {
     if (await this.refreshPreview()) await this.refreshCheck();
   }
 
+  /** Put every preview and check in flight out of date. */
+  private invalidate(): void {
+    this.previewGeneration += 1;
+    this.checkGeneration += 1;
+    this.previewPending = false;
+  }
+
   /** Compose-check complete wiring on the wiring step; otherwise clear the check. */
   private async refreshCheck(): Promise<void> {
+    // Advanced before the early exits, so a check in flight is ignored even when none replaces it.
+    const generation = ++this.checkGeneration;
     if (store.step !== 'wiring' || !store.wiringComplete) {
       store.clearCheck();
       return;
     }
-    const requestGeneration = ++this.requestGeneration;
+    // The preview's signals are out of date; edit() checks once the new one settles.
+    if (this.previewPending) return;
     const wiring = store.signalWirings();
     try {
       const check = await runFacilityCheck(
         () => composeBlockSignals({ facilityId: store.facilityId, line: store.previewRequest(), wiring, release: store.released }),
-        () => requestGeneration === this.requestGeneration,
+        () => generation === this.checkGeneration,
       );
       if (check) store.acceptCheck(check.issues, check.edits);
     } catch (error) {
-      if (requestGeneration === this.requestGeneration) {
+      if (generation === this.checkGeneration) {
         store.clearCheck();
         store.setFinishError(error instanceof Error ? error.message : String(error));
       }
@@ -153,8 +171,10 @@ class BlockSignalsEditorOrchestrator {
 
   /** Resolves true when this request is still the newest once settled. */
   private async refreshPreview(): Promise<boolean> {
-    const requestGeneration = ++this.requestGeneration;
-    if (store.blocks.length === 0) {
+    const generation = ++this.previewGeneration;
+    this.checkGeneration += 1;
+    this.previewPending = store.blocks.length > 0;
+    if (!this.previewPending) {
       store.clearPreview();
       return true;
     }
@@ -162,15 +182,17 @@ class BlockSignalsEditorOrchestrator {
     try {
       await syncDraftsForComposition();
       const preview = await previewBlockSignals(store.previewRequest());
-      if (requestGeneration === this.requestGeneration) {
+      if (generation === this.previewGeneration) {
         store.acceptPreview(preview);
       }
     } catch (error) {
-      if (requestGeneration === this.requestGeneration) {
+      if (generation === this.previewGeneration) {
         store.setError(error instanceof Error ? error.message : String(error));
       }
     }
-    return requestGeneration === this.requestGeneration;
+    if (generation !== this.previewGeneration) return false;
+    this.previewPending = false;
+    return true;
   }
 }
 

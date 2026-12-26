@@ -801,3 +801,206 @@ describe('blockSignalsEditor signal type (Spec 024 / S2)', () => {
     expect(previewBlockSignalsMock.mock.lastCall![0].settings.signalType).toBe('searchlightTwoLed');
   });
 });
+
+describe('blockSignalsEditor previews and checks started out of order (Spec 024 / F1)', () => {
+  const RESOURCES = { nodeKey: HOST.nodeKey, mast: 1, trackCircuits: [] };
+  const response = (issues: ComposeBlockSignalsResponse['issues'] = []): ComposeBlockSignalsResponse => ({
+    edits: [], style: 'two-driver-rg-signal', signalResources: [{ signalId: 's1', resources: RESOURCES }], logicPlacement: [], issues,
+  });
+  const twoSignalPreview = (): BlockSignalsPreview => ({
+    ...signalPreview(),
+    signals: [
+      ...signalPreview().signals,
+      { signalId: 's2', name: 'Signal 2', protectedBlockIds: ['block:mill'] } as never,
+    ],
+  });
+
+  beforeEach(async () => {
+    previewBlockSignalsMock.mockReset();
+    previewBlockSignalsMock.mockImplementation(async () => signalPreview());
+    composeBlockSignalsMock.mockReset();
+    composeBlockSignalsMock.mockImplementation(async () => response());
+    resetBlockSignalsEditorForNewLayout();
+    configChangesStore.clearAllDrafts();
+    facilitiesStore.hydrateBaseline([]);
+    channelsStore.hydrateBaseline([]);
+    behaviorTemplatesStore.reset();
+    await behaviorTemplatesStore.loadBehaviorTemplates();
+  });
+
+  it('keeps a pending preview when Wiring opens before it arrives', async () => {
+    await wireSignal();
+    await navigateBlockSignalsEditor('appearance');
+    composeBlockSignalsMock.mockClear();
+    const slow = deferred<BlockSignalsPreview>();
+    previewBlockSignalsMock.mockReturnValueOnce(slow.promise);
+
+    const adding = addSignaledBlock(MILL);
+    await navigateBlockSignalsEditor('wiring');
+    expect(composeBlockSignalsMock).not.toHaveBeenCalled();
+    slow.resolve(twoSignalPreview());
+    await adding;
+
+    expect(store.signalCount).toBe(2);
+    expect(store.wiredCount).toBe(1);
+    expect(store.steps.find((step) => step.id === 'wiring')!.status).toBe('needsWork');
+
+    await chooseWiringNode('s2', OTHER_NODE);
+    await placeLamp('s2', 'stop', 1);
+    await placeLamp('s2', 'clear', 3);
+    expect(composeBlockSignalsMock.mock.lastCall![0].wiring.map((w) => w.signalId)).toEqual(['s1', 's2']);
+    expect(store.canFinish).toBe(true);
+  });
+
+  it('keeps a pending preview when a lamp is placed before it arrives', async () => {
+    await wireSignal();
+    composeBlockSignalsMock.mockClear();
+    const slow = deferred<BlockSignalsPreview>();
+    previewBlockSignalsMock.mockReturnValueOnce(slow.promise);
+
+    const adding = addSignaledBlock(MILL);
+    await placeLamp('s1', 'clear', 2);
+    expect(composeBlockSignalsMock).not.toHaveBeenCalled();
+    slow.resolve(twoSignalPreview());
+    await adding;
+
+    expect(store.signalCount).toBe(2);
+    expect(store.wiredCount).toBe(1);
+  });
+
+  const BUSY = { code: 'outputInUse' as const, signalId: 's1', nodeKey: HOST.nodeKey, detail: 'busy' };
+
+  /** Starts a check on complete wiring whose reply is held until the test releases it. */
+  async function startHeldCheck() {
+    const held = deferred<ComposeBlockSignalsResponse>();
+    composeBlockSignalsMock.mockClear();
+    composeBlockSignalsMock.mockReturnValueOnce(held.promise);
+    const checking = navigateBlockSignalsEditor('wiring');
+    await vi.waitFor(() => expect(composeBlockSignalsMock).toHaveBeenCalled());
+    return { reply: async (value: ComposeBlockSignalsResponse) => { held.resolve(value); await checking; } };
+  }
+
+  it.each(['before', 'after'])('ignores a check in flight when an edit starts, replying %s the new preview', async (when) => {
+    await wireSignal();
+    const check = await startHeldCheck();
+    const slow = deferred<BlockSignalsPreview>();
+    previewBlockSignalsMock.mockReturnValueOnce(slow.promise);
+    const adding = addSignaledBlock(MILL);
+
+    if (when === 'before') {
+      await check.reply(response([BUSY]));
+      expect(store.issues).toEqual([]);
+      expect(store.canFinish).toBe(false);
+    }
+    slow.resolve(twoSignalPreview());
+    await adding;
+    if (when === 'after') await check.reply(response([BUSY]));
+
+    expect(store.issues).toEqual([]);
+    expect(store.canFinish).toBe(false);
+  });
+
+  it('ignores a check in flight when a pin is cleared', async () => {
+    await wireSignal();
+    const check = await startHeldCheck();
+
+    await placeLamp('s1', 'stop', 1);
+    await check.reply(response([BUSY]));
+
+    expect(store.issues).toEqual([]);
+    expect(store.canFinish).toBe(false);
+  });
+
+  it('leaves Done disabled after a rename until the preview arrives, then checks and saves the new name', async () => {
+    await wireSignal();
+    await navigateBlockSignalsEditor('appearance');
+    composeBlockSignalsMock.mockClear();
+    const slow = deferred<BlockSignalsPreview>();
+    previewBlockSignalsMock.mockReturnValueOnce(slow.promise);
+
+    const renaming = setSignalName('s1', 'Renamed');
+    await navigateBlockSignalsEditor('wiring');
+    expect(composeBlockSignalsMock).not.toHaveBeenCalled();
+    expect(store.canFinish).toBe(false);
+    slow.resolve({ ...signalPreview(), signals: [{ signalId: 's1', name: 'Renamed', protectedBlockIds: ['block:cedar'] } as never] });
+    await renaming;
+    expect(composeBlockSignalsMock).toHaveBeenCalledTimes(1);
+
+    const facilityId = store.facilityId;
+    await finishBlockSignalsEditor();
+    const facility = facilitiesStore.facilities.find((f) => f.facilityId === facilityId)!;
+    expect(facility.blockSignals?.signals).toMatchObject([{ signalId: 's1', name: 'Renamed' }]);
+  });
+
+  it.each([
+    ['Cancel', () => cancelBlockSignalsEditor()],
+    ['opening another facility', () => startBlockSignalsEditor('Other')],
+  ])('ignores late preview and check replies after %s', async (_label, leave) => {
+    await wireSignal();
+    const check = await startHeldCheck();
+    const slow = deferred<BlockSignalsPreview>();
+    previewBlockSignalsMock.mockReturnValueOnce(slow.promise);
+    const adding = addSignaledBlock(MILL);
+
+    leave();
+    slow.resolve(twoSignalPreview());
+    await adding;
+    await check.reply(response([BUSY]));
+
+    expect(store.preview).toBeNull();
+    expect(store.issues).toEqual([]);
+  });
+
+  it('ignores a late check reply after Done', async () => {
+    await wireSignal();
+    const check = await startHeldCheck();
+
+    await finishBlockSignalsEditor();
+    await check.reply(response([BUSY]));
+
+    expect(store.open).toBe(false);
+    expect(store.issues).toEqual([]);
+  });
+
+  it('still checks after a preview fails, once a later edit gets a preview', async () => {
+    await wireSignal();
+    previewBlockSignalsMock.mockRejectedValueOnce(new Error('ipc down'));
+    await setSignalName('s1', 'Lost');
+    expect(store.error).toBe('ipc down');
+    composeBlockSignalsMock.mockClear();
+
+    await setSignalName('s1', 'Found');
+
+    expect(composeBlockSignalsMock).toHaveBeenCalledTimes(1);
+    expect(store.canFinish).toBe(true);
+  });
+
+  it('still checks a wiring change after Done returns issues', async () => {
+    await wireSignal();
+    composeBlockSignalsMock.mockResolvedValueOnce(response([BUSY]));
+    await finishBlockSignalsEditor();
+    expect(store.issues).toEqual([BUSY]);
+
+    await placeLamp('s1', 'clear', 2);
+
+    expect(store.issues).toEqual([]);
+    expect(store.canFinish).toBe(true);
+  });
+
+  it('drops the issues Done returns for wiring changed while it ran', async () => {
+    await wireSignal();
+    const held = deferred<ComposeBlockSignalsResponse>();
+    composeBlockSignalsMock.mockClear();
+    composeBlockSignalsMock.mockReturnValueOnce(held.promise);
+    const finishing = finishBlockSignalsEditor();
+    await vi.waitFor(() => expect(composeBlockSignalsMock).toHaveBeenCalled());
+
+    await placeLamp('s1', 'stop', 1);
+    held.resolve(response([BUSY]));
+    await finishing;
+
+    expect(store.open).toBe(true);
+    expect(store.issues).toEqual([]);
+    expect(store.canFinish).toBe(false);
+  });
+});
