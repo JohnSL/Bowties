@@ -14,6 +14,27 @@ Entries are dated. Newer entries appear at the top.
 
 ---
 
+## 2026-12-25 — ABS Wiring: header buttons, LED count on Appearance, no automatic pins
+
+**Decision.** For [Spec 024](../../024-abs-heads-both-directions/spec.md), Wiring builds on the
+current app, and the storyboard is not updated. This entry replaces the storyboard, and the
+2026-11-18 entry below, where they differ.
+
+- **Header buttons are an optional shortcut.** H1–H4 place every lamp of the selected lamp's head,
+  not of the whole signal, so the same control works for masts with several heads. They look like
+  buttons, because plain blue labels didn't read as clickable. An unavailable header says who holds
+  its pins. Rejected: a Head dropdown, which needs a "Custom" entry once a lamp is moved, and
+  filling the whole head on the first pin click, which surprises someone placing one lamp.
+- **Two or three LEDs is chosen on Appearance**, once for the facility, not per signal on Wiring.
+  It sets how many pins every signal needs.
+- **Bowties doesn't fill pins by itself** when a board is chosen. It can't know how the signal is
+  wired.
+- **"Head 1" and the full legend stay.** Head 1 is there for masts with several heads, and every
+  legend entry is a state the map can show.
+- **Lamps without a pin share one message per head.** Conflicts keep their own.
+
+---
+
 ## 2026-11-18 — ABS Wiring: one Signal LCC per signal, lamps on pins, Rule to Aspect from Appearance
 
 **Decision.** The Automatic Block Signals Wiring page starts by choosing the node a signal runs

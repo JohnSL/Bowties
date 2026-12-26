@@ -1,0 +1,234 @@
+# Slices: Three-Pin Signal Types and Both Directions for Automatic Block Signals
+
+Branch: 024-abs-heads-both-directions
+Generated: 2026-12-25
+Status: 0/8 slices complete
+
+Source: [plan.md](plan.md) (Architecture Assessment), [spec.md](spec.md), [data-model.md](data-model.md), [contracts/tauri-ipc.md](contracts/tauri-ipc.md). Bench steps are in [quickstart.md](quickstart.md).
+
+## Architecture
+
+### Before
+
+```mermaid
+flowchart LR
+    Steps[Editor steps<br/>one display, one direction] --> Store[Editor store<br/>red and green pins, hard-coded style]
+    Store --> Check[Editor orchestrator<br/>preview and check]
+    Check --> Chain[chain.rs<br/>identity by block]
+    Chain --> Compiler[compiler.rs, emit.rs<br/>red/green mast recipe]
+    Compiler --> Edits[Board edits]
+    Profile[Signal LCC profile<br/>second appearance table] --> Check
+    Board[Board tree] --> Reader[outputs.rs<br/>red/green pin reader]
+    Reader --> Surfaces[Cards, pin maps, re-read results]
+    Store --> Done[facilityOrchestrator<br/>hard-coded style]
+    Done --> Record[Facility record and channels]
+```
+
+### After
+
+```mermaid
+flowchart LR
+    Steps[Editor steps<br/>five types, both directions] --> Store[Editor store<br/>pins by lamp, header placement]
+    Store --> Check[Editor orchestrator<br/>preview and check]
+    Check --> Chain[chain.rs<br/>identity by run and block]
+    Chain --> Compiler[compiler.rs, emit.rs<br/>mast recipe]
+    LampSet[lamp_set.rs<br/>type to lamps, lit lamps, style] --> Compiler
+    LampSet --> Reader[outputs.rs<br/>one layer-matched reader]
+    LampSet -->|style and lamps in responses| Check
+    Compiler --> Edits[Board edits]
+    Layer[Record and board tree<br/>from the same layer] --> Reader
+    Reader --> Facade[Layout facade<br/>lamp name from the owning facility's type]
+    Facade --> Surfaces[Cards, pin maps, re-read results]
+    Store --> Done[facilityOrchestrator<br/>saves the style core returns]
+    Done --> Record[Facility record with type and run,<br/>channels with style]
+```
+
+### Patterns
+
+- **One lamp table**: `lamp_set.rs` maps each signal type to its lamps, the lamps each aspect lights, and the channel style. The writer, reader, node-read list, field roles and preview all use it.
+- **Lamps named by aspect**: code uses stop, approach and clear. "Red" or "Horizontal row" is display text, looked up from the type of the facility that owns the lamp.
+- **Layer-matched reading**: one reader takes the layer (saved or effective) and the signal, then gets both the record and the board tree from that layer. Callers never pair them.
+- **The board owns pins**: pins are never saved in a facility or channel, and Bowties never picks one the modeler didn't choose.
+- **Identity by run and block**: a signal is recognized by whether it runs with or against the block list, and by the block it protects. Saved IDs never change.
+
+### Module Changes
+
+| Module | Today | After |
+|---|---|---|
+| `signaling/lamp_set.rs` | Does not exist | Owns type to lamps, lit lamps and channel style |
+| `signaling/compiler.rs`, `emit.rs` | Red/green recipe; one direction only | Take lit lamps from the lamp set; accept both directions |
+| `signaling/outputs.rs`, `facility_check/mod.rs` | Red/green pin reader | One layer-matched reader for any lamp set |
+| `signaling/chain.rs` | Matches saved signals by block | Matches by run and block; unique IDs and default names |
+| `signaling/mod.rs`, `facts.rs`, `profile/types.rs` | Red/green fields; profile appearance map | Pins by lamp; the profile declares supported styles only |
+| `layout/facilities.rs`, `channels.rs`, `manifest.rs` | No type or run; manifest 6 | `signalType`, `run`, optional `style` on `SetChannelBinding`; manifest 7 |
+| `app/src-tauri` signaling, reread, facility_seed | Red/green payloads | Payloads by lamp; mapping only |
+| `blockSignalsEditor.svelte.ts` | Red/green pins, hard-coded style | Pins by lamp, `placeHeader`, hidden pins kept during an edit |
+| `channels.svelte.ts` | Rebinding compares the binding | Compares style as well |
+| `facilityOrchestrator.ts` | Hard-codes the style | Saves the style core returns |
+| `effectiveLayoutStore.svelte.ts` | Names a claimant's part | Also names its lamp, from the owning facility's type |
+| `signalOutputLabels.ts` | Parses pin labels | Also gives the color position on a header |
+| `PinGrid.svelte` | Pin map | Optional header buttons; Panel unchanged |
+| Appearance, Wiring and Blocks steps | One display, two lamps, one direction | Five types with previews, lamps by set, both directions |
+| `SignalHeadPreview.svelte`, `signalTypes.ts`, `headerPins.ts` | Do not exist | Preview, display names, header availability |
+
+### Behavior Summary
+
+| Slice | User-visible change | Demoable? |
+|---|---|---|
+| S1: Name lamps by aspect and keep one lamp table | Invariant preserved: two-LED facilities look, save and configure boards as before | No (REFACTOR) |
+| S2: Build a three-LED searchlight facility | Create, wire, save and reopen a facility with red, yellow and green LEDs | Yes |
+| S3: Wire a head by picking a header | One click on H1 to H4 places the whole head | Yes |
+| S4: Offer color, position and color position lights | Choose any of five types, with a preview and the right lamp names | Yes |
+| S5: Change a saved facility's signal type | Convert saved signals and keep their names, boards and matching pins | Yes |
+| S6: Prove two facilities sharing blocks | Run the complete layout with Eastward, Westward and Panel facilities | Yes |
+| S7: Recognize a signal by run and block | Block edits never merge two signals or swap their names or wiring | Yes |
+| S8: Signal both directions in one facility | List blocks once and get a signal at each end of every block | Yes |
+
+---
+
+## Roadmap
+
+| # | Slice title | Label | Blocked by | Status |
+|---|---|---|---|---|
+| S1 | Name lamps by aspect and keep one lamp table | REFACTOR | None | sketched |
+| S2 | Build a three-LED searchlight facility | HITL (bench) | S1 | sketched |
+| S3 | Wire a head by picking a header | AFK | S2 | sketched |
+| S4 | Offer color, position and color position lights | AFK, then bench | S2 + S3 | sketched |
+| S5 | Change a saved facility's signal type | AFK, then bench | S2 + S4 | sketched |
+| S6 | Prove two facilities sharing blocks | HITL (bench) | S3 + S4 | sketched |
+| S7 | Recognize a signal by run and block | HITL | S2 | sketched |
+| S8 | Signal both directions in one facility | AFK, then bench | S7 | sketched |
+
+S4 waits for S3 because the Story 1 bench and the user guide use headers.
+
+### S1: Name lamps by aspect and keep one lamp table [REFACTOR]
+
+**Intent**: Invariant preserved: two-LED facilities look, save and configure boards exactly as before.
+**Boundary**: Component → Store → Orchestrator → API → Backend command → Core
+**Blocked by**: None
+**Status**: sketched
+
+**Acceptance criteria**:
+- [ ] A two-block, two-LED facility produces the same full list of board edits before and after
+- [ ] Wiring, the facility card, channels panel, node overview and re-read messages still say "Red" and "Green"
+- [ ] Existing layouts open with no unsaved changes
+
+### S2: Build a three-LED searchlight facility [HITL]
+
+**Intent**: The modeler creates a facility with red, yellow and green LEDs, wires each lamp, saves and reopens it.
+**Boundary**: Component → Store → Orchestrator → API → Backend command → Core
+**Blocked by**: S1
+**Status**: sketched
+
+**Acceptance criteria**:
+- [ ] Appearance offers a searchlight with two or three LEDs, and a new facility starts with two
+- [ ] On a two-block bench, Stop, Approach and Clear each light only their own lamp
+- [ ] Done is blocked while a lamp has no pin, and Bowties never fills one by itself
+- [ ] Reopening the layout restores the type and all three pins, and the card's diagram and the channels panel are correct
+- [ ] Done on a new facility shows unsaved changes in the Save toolbar and the close prompt, and Discard removes it
+- [ ] The third lamp's pin shows as in use in the pin maps of other facilities and the Panel
+- [ ] Removing the facility frees all its pins, including the third lamp's
+- [ ] A layout from the previous release opens as two-LED with the same pins, and Done without a change leaves nothing to save
+- [ ] The signal type can't be changed on a saved facility yet
+
+**Architecture note** *(HITL, new pattern)*: Makes the lamp set the only source for writing, reading and channel style, and adds the layer-matched reader, so a wrong lamp set can't be paired with a board. Raises the manifest to version 7 and the facilities document to 4.0, because an older Bowties would read a three-pin facility as two-LED.
+
+### S3: Wire a head by picking a header [AFK]
+
+**Intent**: One click on H1 to H4 places all the lamps of a head.
+**Boundary**: Component → Store → Utils
+**Blocked by**: S2
+**Status**: sketched
+
+**Acceptance criteria**:
+- [ ] Picking H1 fills the red, yellow and green lamps from that header and leaves its lunar pin free; for two LEDs it fills only red and green
+- [ ] The result is the same as placing each lamp by hand, and one lamp can then be moved without changing the others
+- [ ] Picking another header frees the pins the head no longer uses
+- [ ] An unavailable header says what holds its pins, and the reason can be reached by keyboard and read by a screen reader
+- [ ] A pin the header would not use never makes it unavailable
+- [ ] Lamps of one head with no pin share one message, and each conflict keeps its own
+- [ ] A short hint says that a pin places one lamp and a header places the whole head
+- [ ] Lamps still appear under "Head 1" with the full pin legend, and the Panel's pin map is unchanged
+
+### S4: Offer color, position and color position lights [AFK]
+
+**Intent**: The modeler chooses any of the five signal types and sees its preview and its own lamp names. Ends with the Story 1 bench.
+**Boundary**: Component → Utils → Layout facade → Core
+**Blocked by**: S2 + S3
+**Status**: sketched
+
+**Acceptance criteria**:
+- [ ] Appearance previews Stop, Approach and Clear for all five types
+- [ ] Position lights explain that the center lamp is wired to stay lit and uses no pin
+- [ ] The four three-pin types give identical board configuration for the same pins
+- [ ] A conflict with another facility uses that facility's lamp names in Wiring, in the signal and Panel pin maps, and in card warnings
+- [ ] The Story 1 bench passes: every type lights exactly the lamps listed for each aspect
+- [ ] The user guide describes the signal types and picking a header
+
+### S5: Change a saved facility's signal type [AFK]
+
+**Intent**: The modeler converts saved signals to another type without rebuilding them. Ends with the Story 2 bench.
+**Boundary**: Component → Store → Orchestrator → API → Backend command → Core
+**Blocked by**: S2 + S4
+**Status**: sketched
+
+**Acceptance criteria**:
+- [ ] Changing two LEDs to three pins keeps names, blocks, boards, and the red and green pins, and Done waits for the Approach lamp
+- [ ] Changing three pins to two LEDs frees the Approach pins, and a Panel can then use them
+- [ ] Changing between three-pin types writes nothing to a board, and the new type is still saved
+- [ ] Switching type and back within one edit restores the earlier pins
+- [ ] A type change shows in the Save toolbar and the close prompt, and Discard restores the old type
+- [ ] After an outside change to a third-lamp pin, a re-read names the signal and lamp wherever red and green are reported: node overview, node list, channel row, field marker, facility card and Wiring
+- [ ] Changes made offline wait in Pending Changes, and the facility card shows which boards are waiting
+- [ ] The Story 2 bench passes, and the user guide describes changing the type
+
+### S6: Prove two facilities sharing blocks [HITL]
+
+**Intent**: The modeler runs the complete four-block layout with Eastward, Westward and Panel facilities.
+**Boundary**: Tests across Core → Backend → Orchestrator, plus the bench; no production change expected
+**Blocked by**: S3 + S4
+**Status**: sketched
+
+**Acceptance criteria**:
+- [ ] Eight header picks wire all eight signals, and the saved layout uses 28 pins with four free and no conflicts
+- [ ] All five rows of the bench table match for the eight signals, and only the occupied block's LED is lit
+- [ ] With two blocks occupied, each facility's signals follow only their own direction
+- [ ] Editing or removing one signal facility leaves the other, the Panel, the blocks and the detectors working
+- [ ] The same independence holds when two facilities share only some blocks
+- [ ] The user guide describes the two-facility setup
+
+**Architecture note** *(HITL, bench evidence)*: Tests the finding that nothing claims a block exclusively. If production code must change, stop and use `architecture-first-fix` instead of patching it here.
+
+### S7: Recognize a signal by run and block [HITL]
+
+**Intent**: Block edits never merge two signals or swap their names or wiring.
+**Boundary**: Core → Backend command → API → Orchestrator → Component
+**Blocked by**: S2
+**Status**: sketched
+
+**Acceptance criteria**:
+- [ ] Join two blocks, reorder, save, then separate them: Wiring shows two distinct signals, and the saved one keeps its name, board and pins
+- [ ] After a reorder, join, separate, add or remove, each remaining signal keeps its own name, board and pins on the card, in the channels panel and in Wiring
+- [ ] A new signal whose default name is taken gets a number, such as "B1 East 2"; saved and typed names don't change
+- [ ] Changing between eastward and westward changes only the drawing
+- [ ] Facilities saved before this slice open with the same signals and no unsaved changes
+
+**Architecture note** *(HITL, seam change)*: Changes signal identity from block alone to run plus block, and replaces that rule in the Automatic Block Signals entry of `aiwiki/seams.md`. Names, wiring, channels, masts and Logic are all keyed by this ID. `run` shares layout version 7 with S2; if S2 has already been released, raise the versions again.
+
+### S8: Signal both directions in one facility [AFK]
+
+**Intent**: The modeler lists blocks once and gets a signal at each end of every block. Ends with the Story 4 bench.
+**Boundary**: Component → Store → Core
+**Blocked by**: S7
+**Status**: sketched
+
+**Acceptance criteria**:
+- [ ] Blocks offers One direction (the default) or Both directions, and says that opposing movements are not coordinated
+- [ ] B1 to B4 gives eight signals, shown in the editor and on the card, with the correct aspect in all 16 occupancy combinations
+- [ ] Adding the second direction to a saved facility leaves its signals unchanged, and only the new ones need wiring
+- [ ] Returning to One direction removes only the signals that run against the block list and frees their pins
+- [ ] No block edit gives a signal the name, board or pins of one for the other direction
+- [ ] Changing between eastward and westward changes only the drawing, with both directions shown
+- [ ] Adding or removing a direction shows in the Save toolbar and the close prompt, and Discard restores it
+- [ ] Removing the facility resets its masts and Logic and frees all its pins
+- [ ] The Story 4 bench passes, and the user guide describes both directions
