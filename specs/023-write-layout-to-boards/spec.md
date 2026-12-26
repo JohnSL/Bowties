@@ -2,7 +2,7 @@
 
 **Feature Branch**: `023-write-layout-to-boards`
 **Created**: 2026-12-24
-**Status**: Draft, experimental
+**Status**: Implemented, experimental. Some bench checks were not run; see S3 in [slices.md](slices.md)
 **Input**: User description: "Write Layout to Boards: a hidden command (shown only when an environment variable such as BOWTIES_ADVANCED=1 is set at launch) that compares every online board with the open layout's configuration (saved values plus pending edits), shows a per-board difference summary with checkboxes and an explicit overwrite confirmation, writes only the differing fields through the existing single configuration writer, reports written/failed/read-only per board, and offers 'Compare again' to verify. Boards are matched by node ID; offline, placeholder, partly captured, or CDI-mismatched boards are skipped and listed. Board values must never become layout changes. Two slices: compare and preview (read-only) first, then writing."
 
 **Scope change (2026-12-24)**: reduced to an experimental tool for the maintainer's own testing. Where this differs from the input above, this document applies. What was cut is listed under [Possible future enhancements](#possible-future-enhancements).

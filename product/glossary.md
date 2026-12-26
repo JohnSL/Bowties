@@ -286,6 +286,10 @@ _Avoid_: expected value (that is a **Managed field**'s rule)
 A field whose value on the board is not its **Layout value**. A value the board already stores as closely as it can (a rounded decimal, text cut to fit) is not a difference.
 _Avoid_: conflict (a **Pending Change** status), mismatch (a **Managed field** that breaks its rule)
 
+**Live value**:
+A value a board only reports, such as Track Voltage. A **Profile** marks the field as not part of the layout, so Bowties shows the value after reading the board but never saves or compares it. It is gone after a disconnect.
+_Avoid_: read-only value (a read-only field can still be part of the layout)
+
 ## Profile System
 
 **Profile**:

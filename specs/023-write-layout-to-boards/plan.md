@@ -144,7 +144,7 @@ Three slices, defined under [Vertical Slices](#vertical-slices): see which board
 - No ADR changes (F5).
 - `aiwiki/owners.md`, `flows.md` and `seams.md`: new modules, the workflow, `write_board_fields` as a contributor to the writer seam, and a pointer to the ADR exceptions so that a later audit does not report them as drift.
 - `product/glossary.md`: Layout value and Difference.
-- Possible future enhancements: at `/feature-finish`, propose one `kind/idea` issue holding the list from the spec, so that it outlives the archived spec.
+- Possible future enhancements: the list stays in the spec. An issue was proposed at `/feature-finish` and declined by the product owner (2026-12-25), because the command may never be released.
 - No end-user documentation.
 
 ## Architecture Assessment

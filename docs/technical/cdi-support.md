@@ -91,7 +91,7 @@ specification (S-9.7.4.1) are supported by the Bowties app, and which are not ye
 
 | Operation | Detail |
 |-----------|--------|
-| Read single value | `read_config_value` Tauri command — datagram read |
+| Read single value | `bowties-core` `sync::writer` (Sync to Bus comparison) — datagram read |
 | Write single value | `bowties-core` `sync::writer` (Save, Sync to Bus) — datagram write |
 | Trigger action | `trigger_action` Tauri command — datagram write |
 | Bulk read | `read_plan` / `start_bulk_read` — sequential datagram reads across all segments in one pass |
