@@ -703,6 +703,48 @@ fn commit_saved_layout(
     layout_state.commit_dispositions();
 }
 
+/// Save As: copy the open layout's folder to `path` and continue in the copy.
+/// The caller then saves into `path` as usual.
+#[tauri::command]
+pub async fn switch_to_layout_copy(
+    path: String,
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<ActiveLayoutContext, String> {
+    let context = switch_active_layout_to_copy(&state, &path).await?;
+    let _ = crate::commands::bowties::set_recent_layout(path, app).await;
+    Ok(context)
+}
+
+/// The state half of [`switch_to_layout_copy`]. Nothing changes unless the
+/// copy succeeds.
+async fn switch_active_layout_to_copy(
+    state: &AppState,
+    path: &str,
+) -> Result<ActiveLayoutContext, String> {
+    let source = state
+        .active_layout
+        .read()
+        .await
+        .as_ref()
+        .map(|context| context.root_path.clone())
+        .filter(|root| !root.is_empty())
+        .ok_or_else(|| "No layout folder is open.".to_string())?;
+    let target = std::path::Path::new(path);
+    let layout_id = bowties_core::layout::copy_layout(std::path::Path::new(&source), target)?;
+
+    if let Some(layout_state) = state.layout_write().await.as_mut() {
+        layout_state.relocate(target.to_path_buf(), layout_id.clone());
+    }
+    let mut active = state.active_layout.write().await;
+    let context = active
+        .as_mut()
+        .ok_or_else(|| "No layout folder is open.".to_string())?;
+    context.root_path = path.to_string();
+    context.layout_id = layout_id;
+    Ok(context.clone())
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -733,6 +775,95 @@ mod tests {
         };
         assert_eq!(summary(ls.pending_changes()), summary(&rows));
         assert_eq!(summary(&ls.effective_pending_changes()), summary(&rows));
+    }
+
+    #[tokio::test]
+    async fn switching_to_a_copy_repoints_the_open_layout_or_changes_nothing() {
+        use bowties_core::layout::state::LayoutState;
+
+        let root = std::env::temp_dir().join(format!("bowties_switch_copy_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let source = root.join("original");
+        let target = root.join("renamed");
+        let busy = root.join("busy");
+        std::fs::create_dir_all(&busy).unwrap();
+        std::fs::write(busy.join("theirs.txt"), "keep").unwrap();
+        let manifest = crate::layout::manifest::LayoutManifest::new(
+            "original".to_string(),
+            "2026-05-23T00:00:00Z".to_string(),
+            "2026-05-23T00:00:00Z".to_string(),
+        );
+        crate::layout::save_capture(
+            &source,
+            &crate::layout::LayoutDirectoryWriteData {
+                manifest,
+                node_snapshots: Vec::new(),
+                bowties: Default::default(),
+                pending_changes: Vec::new(),
+                cdi_files: Vec::new(),
+                channels: Default::default(),
+                facilities: Default::default(),
+            },
+        )
+        .unwrap();
+
+        let state = AppState::new();
+        let path = |p: &std::path::Path| p.to_string_lossy().to_string();
+        let err = switch_active_layout_to_copy(&state, &path(&target)).await.unwrap_err();
+        assert!(err.contains("No layout"), "{err}");
+
+        let mut context = ActiveLayoutContext {
+            layout_id: "original".to_string(),
+            root_path: String::new(),
+            mode: ActiveLayoutMode::OfflineFile,
+            captured_at: Some("2026-05-23T00:00:00Z".to_string()),
+            pending_change_count: 3,
+            layout_node_keys: vec![crate::node_key::NodeKey::parse("0201570002D9").unwrap()],
+        };
+        *state.active_layout.write().await = Some(context.clone());
+        let err = switch_active_layout_to_copy(&state, &path(&target)).await.unwrap_err();
+        assert!(err.contains("No layout"), "unsaved layout: {err}");
+        assert!(!target.exists());
+
+        context.root_path = path(&source);
+        *state.active_layout.write().await = Some(context.clone());
+        *state.layout_write().await = Some(LayoutState::from_loaded(
+            source.clone(),
+            crate::layout::read_capture(&source).unwrap(),
+            Default::default(),
+            Default::default(),
+        ));
+        let open = || async {
+            let active = state.active_layout.read().await.clone().unwrap();
+            let guard = state.layout_state.read().await;
+            let ls = guard.as_ref().unwrap();
+            (
+                (active.root_path, active.layout_id),
+                (ls.root().to_path_buf(), ls.manifest().layout_id.clone()),
+            )
+        };
+
+        let before = open().await;
+        let err = switch_active_layout_to_copy(&state, &path(&busy)).await.unwrap_err();
+        assert!(err.contains("is not empty"), "{err}");
+        assert_eq!(open().await, before, "a failed copy changes nothing");
+
+        let switched = switch_active_layout_to_copy(&state, &path(&target)).await.unwrap();
+
+        assert_eq!(switched.root_path, path(&target));
+        assert_eq!(switched.layout_id, "renamed");
+        assert_eq!(switched.captured_at, context.captured_at);
+        assert_eq!(switched.pending_change_count, 3);
+        assert_eq!(switched.layout_node_keys, context.layout_node_keys);
+        assert_eq!(
+            open().await,
+            (
+                (path(&target), "renamed".to_string()),
+                (target.clone(), "renamed".to_string()),
+            )
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     // Connector-selection deltas were removed in Spec 014. The replacement

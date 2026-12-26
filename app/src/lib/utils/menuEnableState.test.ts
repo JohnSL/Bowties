@@ -17,6 +17,7 @@ function baseInputs(overrides: Partial<MenuEnableInputs> = {}): MenuEnableInputs
     hasLayoutFile: false,
     hasInMemoryEdits: false,
     pendingSyncCount: 0,
+    layoutFolderInUse: false,
     ...overrides,
   };
 }
@@ -59,13 +60,19 @@ describe('computeMenuEnableState', () => {
 
   describe('layout items', () => {
     it('enables open / save-as only with an active layout and not busy', () => {
-      const active = computeMenuEnableState(baseInputs({ hasActiveLayout: true }));
+      const active = computeMenuEnableState(baseInputs({ hasActiveLayout: true, hasLayoutFile: true }));
       expect(active.canOpenLayout).toBe(true);
       expect(active.canSaveLayoutAs).toBe(true);
 
-      const busy = computeMenuEnableState(baseInputs({ hasActiveLayout: true, busy: true }));
+      const busy = computeMenuEnableState(baseInputs({ hasActiveLayout: true, hasLayoutFile: true, busy: true }));
       expect(busy.canOpenLayout).toBe(false);
       expect(busy.canSaveLayoutAs).toBe(false);
+    });
+
+    it('offers save-as only for a layout folder that nothing else is using', () => {
+      const open = { hasActiveLayout: true, hasLayoutFile: true };
+      expect(computeMenuEnableState(baseInputs({ hasActiveLayout: true })).canSaveLayoutAs).toBe(false);
+      expect(computeMenuEnableState(baseInputs({ ...open, layoutFolderInUse: true })).canSaveLayoutAs).toBe(false);
     });
 
     it('enables close whenever a layout is active, regardless of busy', () => {

@@ -40,6 +40,11 @@ export interface MenuEnableInputs {
   hasInMemoryEdits: boolean;
   /** Count of pending changes awaiting sync to the bus. */
   pendingSyncCount: number;
+  /**
+   * A save, sync, or board compare / write is working from the open layout
+   * folder, so the app cannot move to another one.
+   */
+  layoutFolderInUse: boolean;
 }
 
 export interface MenuEnableState {
@@ -53,6 +58,13 @@ export interface MenuEnableState {
   canAddPlaceholderBoard: boolean;
   canDeletePlaceholderBoard: boolean;
   canWriteLayoutToBoards: boolean;
+}
+
+/** Save As rule, shared by the menu item and its keyboard / menu-event guard. */
+export function canSaveLayoutAs(
+  inputs: Pick<MenuEnableInputs, 'busy' | 'hasActiveLayout' | 'hasLayoutFile' | 'layoutFolderInUse'>,
+): boolean {
+  return !inputs.busy && !inputs.layoutFolderInUse && inputs.hasActiveLayout && inputs.hasLayoutFile;
 }
 
 export function computeMenuEnableState(inputs: MenuEnableInputs): MenuEnableState {
@@ -82,15 +94,16 @@ export function computeMenuEnableState(inputs: MenuEnableInputs): MenuEnableStat
     // or a node with cached CDI is selected.
     canViewCdi:
       connected && !busy && (hasSelectedSegment || (hasSelection && selectedNodeHasCdi)),
-    // Open / Save As are meaningless while the layout picker is visible
-    // (no active layout), so they gate on an active context.
+    // Open is meaningless while the layout picker is visible (no active
+    // layout), so it gates on an active context.
     canOpenLayout: !busy && hasActiveLayout,
     canCloseLayout: hasActiveLayout,
     // ADR-0011: offline edits read the aggregate facade; the non-offline Save
     // gate uses struct/metadata dirty flags.
     canSaveLayout:
       !busy && ((offlineActive && hasInMemoryEdits) || (layoutLoaded && (layoutDirty || metaDirty))),
-    canSaveLayoutAs: !busy && hasActiveLayout,
+    // Save As copies the open layout folder, so it needs one that is idle.
+    canSaveLayoutAs: canSaveLayoutAs(inputs),
     canSyncToBus: connected && offlineActive && pendingSyncCount > 0,
     canAddPlaceholderBoard: !busy && offlineActive,
     canDeletePlaceholderBoard:

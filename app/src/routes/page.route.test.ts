@@ -22,6 +22,8 @@ import { configChangesStore } from '$lib/stores/configChanges.svelte';
 import { editKeyForLeaf } from '$lib/utils/editKey';
 import { discardLayoutEdits } from '$lib/orchestration/layoutDiscardOrchestrator';
 import { boardWriteStore } from '$lib/stores/boardWrite.svelte';
+import { saveLayoutDirectory, saveLayoutWithBusWrites, switchToLayoutCopy } from '$lib/api/layout';
+import { addKnownLayout } from '$lib/api/startup';
 
 const {
   eventHandlers,
@@ -157,6 +159,8 @@ vi.mock('$lib/api/layout', () => ({
     recoveryOccurred: false,
     loadWarnings: [],
   })),
+  saveLayoutWithBusWrites: vi.fn(),
+  switchToLayoutCopy: vi.fn(),
   syncLayoutDrafts: vi.fn(async () => undefined),
   clearLayoutDrafts: vi.fn(async () => undefined),
   discardCapturedChanges: discardCapturedRef,
@@ -1453,3 +1457,74 @@ describe('+page Write Layout to Boards (Spec 023 / S1)', () => {
   });
 });
 
+describe('+page Save Layout As', () => {
+  const ORIGINAL = 'C:/layouts/Yard';
+  const COPY = 'C:/layouts/Yard 2';
+
+  async function renderConnectedWithOpenLayout() {
+    boardWriteStore.resetForNewLayout();
+    layoutStore.setActiveContext({
+      layoutId: 'Yard',
+      rootPath: ORIGINAL,
+      mode: 'offline_file',
+      pendingChangeCount: 0,
+    });
+    render(Page);
+    await waitFor(() => expect(eventHandlers.has('menu-save-layout-as')).toBe(true));
+    await waitFor(() => expect(listChannelsRef).toHaveBeenCalled());
+  }
+
+  const menuStates = () => invokeRef.mock.calls.filter(([c]) => c === 'update_menu_state').map(([, a]) => a);
+
+  it('copies to the chosen folder and saves unsaved edits there, never to the boards', async () => {
+    vi.mocked(switchToLayoutCopy).mockResolvedValue({
+      layoutId: 'Yard 2',
+      rootPath: COPY,
+      mode: 'offline_file',
+      capturedAt: null,
+      pendingChangeCount: 0,
+      layoutNodeKeys: [],
+    });
+    vi.mocked(saveLayoutDirectory).mockResolvedValue({
+      warnings: [],
+      layout: makeOfflineLayout(),
+      persistedNodeIds: [],
+      nodeSnapshots: [],
+    } as any);
+    dialogOpenRef.mockImplementation(async () => 'C:/layouts');
+    // Slower than a channel reload, as the real file write can be.
+    vi.mocked(addKnownLayout).mockImplementationOnce(
+      () => new Promise((resolve) => setTimeout(() => resolve([]), 20)),
+    );
+    await renderConnectedWithOpenLayout();
+    channelsStore.addPendingChannels([{ id: 'unsaved-channel', name: 'Block 1' } as any]);
+
+    await eventHandlers.get('menu-save-layout-as')!({ payload: null });
+    const dialog = await screen.findByRole('dialog', { name: 'Save Layout As' });
+    await fireEvent.input(within(dialog).getByTestId('new-layout-name'), { target: { value: 'Yard 2' } });
+    await fireEvent.click(within(dialog).getByText('Browse…'));
+    await waitFor(() => expect(within(dialog).getByTestId('new-layout-create')).toBeEnabled());
+    await fireEvent.click(within(dialog).getByTestId('new-layout-create'));
+
+    await waitFor(() => expect(saveLayoutDirectory).toHaveBeenCalled());
+    expect(switchToLayoutCopy).toHaveBeenCalledWith(COPY);
+    expect(saveLayoutDirectory).toHaveBeenCalledWith(COPY, true, [
+      expect.objectContaining({ type: 'createChannel' }),
+    ]);
+    expect(saveLayoutWithBusWrites).not.toHaveBeenCalled();
+    expect(layoutStore.activeContext?.rootPath).toBe(COPY);
+    expect(screen.queryByRole('dialog', { name: 'Save Layout As' })).not.toBeInTheDocument();
+  });
+
+  it('is not offered while the boards are being compared', async () => {
+    await renderConnectedWithOpenLayout();
+    await waitFor(() => expect(menuStates().at(-1)?.canSaveLayoutAs).toBe(true));
+
+    boardWriteStore.start('run-1');
+    await waitFor(() => expect(menuStates().at(-1)?.canSaveLayoutAs).toBe(false));
+    await eventHandlers.get('menu-save-layout-as')!({ payload: null });
+
+    expect(screen.queryByRole('dialog', { name: 'Save Layout As' })).not.toBeInTheDocument();
+    boardWriteStore.resetForNewLayout();
+  });
+});

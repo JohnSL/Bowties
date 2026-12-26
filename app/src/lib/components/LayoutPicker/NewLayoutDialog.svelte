@@ -1,6 +1,8 @@
 <script lang="ts">
   /**
    * NewLayoutDialog — modal for creating a new layout (Spec 013 / S6).
+   * Also asks for the name and location of a Save As copy, with its own
+   * `title` and `confirmLabel`.
    *
    * Collects a display name + parent directory, builds the layout folder
    * path (`<parent>/<name>/`), and emits a single `onCreate` event with
@@ -18,11 +20,20 @@
   interface Props {
     visible: boolean;
     busy?: boolean;
+    title?: string;
+    confirmLabel?: string;
     onCancel: () => void;
     onCreate: (args: { name: string; path: string }) => void;
   }
 
-  let { visible, busy = false, onCancel, onCreate }: Props = $props();
+  let {
+    visible,
+    busy = false,
+    title: heading = 'New Layout',
+    confirmLabel = 'Create Layout',
+    onCancel,
+    onCreate,
+  }: Props = $props();
 
   let name = $state('');
   let directory = $state('');
@@ -93,14 +104,14 @@
 <Dialog
   open={visible}
   width="md"
-  ariaLabel="New layout"
+  ariaLabel={heading}
   closable={!busy}
   initialFocus="none"
   zIndex={1600}
   onCancel={cancel}
 >
   {#snippet title()}
-    <DialogTitle>New Layout</DialogTitle>
+    <DialogTitle>{heading}</DialogTitle>
   {/snippet}
 
   <form
@@ -158,7 +169,7 @@
         onclick={submit}
         disabled={busy || !name.trim() || !directory}
         dataTestid="new-layout-create"
-      >Create Layout</Button>
+      >{confirmLabel}</Button>
     </DialogActions>
   {/snippet}
 </Dialog>

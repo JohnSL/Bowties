@@ -15,6 +15,7 @@ use std::path::Path;
 
 pub mod capture;
 pub mod channels;
+mod copy;
 pub mod facilities;
 pub mod io;
 pub(crate) mod journal;
@@ -31,6 +32,7 @@ pub mod types;
 use node_snapshot::NodeSnapshot;
 use pending_changes::PendingChange;
 
+pub use copy::copy_layout;
 pub use io::{LayoutDirectoryReadData, LayoutDirectoryWriteData};
 
 /// Save a complete layout: manifest + directory contents

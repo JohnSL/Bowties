@@ -153,6 +153,24 @@ export async function saveLayoutDirectory(
   return invoke<SaveLayoutResult>('save_layout_directory', { path, overwrite, deltas });
 }
 
+/** The backend's active-layout context, as it is on the wire. */
+export interface SwitchedLayoutContext {
+  layoutId: string;
+  rootPath: string;
+  mode: 'offline_file';
+  capturedAt: string | null;
+  pendingChangeCount: number;
+  layoutNodeKeys: string[];
+}
+
+/**
+ * Save As: copy the open layout's folder to `path` (new or empty) and switch
+ * the backend to the copy. Follow with a normal save into `path`.
+ */
+export async function switchToLayoutCopy(path: string): Promise<SwitchedLayoutContext> {
+  return invoke<SwitchedLayoutContext>('switch_to_layout_copy', { path });
+}
+
 /** An unsaved configuration edit, as the backend's effective-configuration view keys it. */
 export interface ConfigDraftEdit {
   nodeKey: string;

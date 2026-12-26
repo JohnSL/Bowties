@@ -183,3 +183,26 @@ becomes 6 and the facilities document `schemaVersion` becomes "3.0". Versions
 files ("1.0", "2.0") still deserialize; the reader checks only the manifest.
 Guarded by `bowties-core/tests/panel_layout_roundtrip.rs` and the manifest
 unit tests.
+
+## 2026-12-26 extension: Save As is a folder copy
+
+Save As used to run an ordinary save into an empty folder. A save writes
+only what the app holds in memory and builds on what is already in the
+target folder, so the new layout lost data.
+
+Save As now copies the whole layout folder and continues in the copy:
+
+- `layout/copy.rs` owns the copy, so knowledge of the folder's contents
+  stays in this module. Every file is copied, including ones Bowties does
+  not know about, except the root `.git` folder and the journal files
+  (`.save-in-progress`, `.restore/`). An interrupted save on the source is
+  rolled back first (ADR-0006).
+- `manifest.yaml` `layoutId` is rewritten to the new folder name.
+- The target must be new or empty and must not overlap the source.
+- The app switches to the copy, then saves the unsaved edits into it. The
+  original stays as last saved. If that save fails, the copy stays open.
+- Save As never writes to the boards, even when connected. Unsaved
+  configuration edits become Pending Changes in the copy.
+
+Rejected: rebuilding the folder from in-memory state, because every new
+companion file would have to be remembered there too.

@@ -428,6 +428,7 @@ pub fn run() {
             commands::clear_recent_layout,  // Feature 009: recent layout tracking
             commands::capture_layout_snapshot,  // Spec 010: offline layout capture scaffolding
             commands::save_layout_directory,  // Spec 010: directory persistence scaffolding
+            commands::switch_to_layout_copy,  // Save As: continue in a copy of the layout folder
             commands::open_layout_directory,  // Spec 010: offline open scaffolding
             commands::close_layout,  // Spec 010: layout context lifecycle scaffolding
             commands::create_new_layout_capture,  // Spec 010: new capture lifecycle scaffolding

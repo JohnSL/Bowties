@@ -59,3 +59,7 @@ All Bowties persistence paths route through `journal::execute`: full saves (`sav
 ## Status
 
 Accepted (2026-05-23) — slice S2e.
+
+## 2026-12-26 extension: no cleanup of sibling folders
+
+Step 1 above (deleting `<name>.staging/` and `<name>.backup/` siblings) is removed. It was a transition aid for the pre-S2e scheme, whose directories were named after a `<base>.layout.d` companion directory. A layout is now an ordinary user-named folder, so the same rule matched folders such as `MyLayout.backup` that the user made, and deleted them without asking. Saving and recovery touch nothing outside the layout folder. A leftover directory from the old scheme stays on disk until the user deletes it.

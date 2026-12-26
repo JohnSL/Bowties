@@ -41,13 +41,11 @@
      * post-save cleanup) \u2014 this component just delegates.
      */
     onSave?: () => Promise<boolean>;
-    onSaveAs?: () => Promise<boolean>;
   }
 
   let {
     toolbar = false,
     onSave = async () => false,
-    onSaveAs = async () => false,
   }: Props = $props();
 
   // ── Reactive state ──────────────────────────────────────────────────────────
@@ -110,7 +108,7 @@
       if (saved) {
         saveProgress = { ...saveProgress, state: 'completed', currentFieldLabel: null, completed: totalEdits };
       } else {
-        // User cancelled (e.g. Save As dialog dismissed). ADR-0001: zero bus writes.
+        // User cancelled (the folder picker was dismissed). ADR-0001: zero bus writes.
         saveProgress = { state: 'idle', total: 0, completed: 0, failed: 0, currentFieldLabel: null };
       }
     } catch (err: unknown) {
@@ -148,15 +146,9 @@
   }
 
   // Exposed imperative API — callable via bind:this from a parent component.
-  // Used by the File → Save Layout (Ctrl+S) and Save Layout As… menu listeners.
+  // Used by the File → Save Layout (Ctrl+S) menu listener.
   export function triggerSave(): void {
     handleSave();
-  }
-
-  export async function triggerSaveAs(): Promise<void> {
-    // Thin delegate \u2014 the page route's `saveCurrentCaptureToFile(true)`
-    // owns all cleanup via the orchestrator's wired callbacks.
-    await onSaveAs();
   }
 </script>
 
