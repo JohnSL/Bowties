@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { SIGNAL_LAMPS } from '$lib/utils/signalTypes';
   import type { InformationChannel } from '$lib/api/channels';
   import type { SignalBoardPins } from '$lib/api/reread';
   import type { NodeConfigTree } from '$lib/types/nodeTree';
@@ -115,8 +116,8 @@
       return `Row ${channel.binding.rowOrdinal}`;
     }
     const tree = nodeTree?.(channel.binding.nodeKey);
-    const lampLabel = (pin: number | undefined) => (pin === undefined ? '—' : signalOutputLabel(tree, pin));
-    return `${lampLabel(boardPins?.red)} / ${lampLabel(boardPins?.green)}`;
+    const lamps = boardPins ?? SIGNAL_LAMPS.map((lamp) => ({ lamp, pin: null }));
+    return lamps.map(({ pin }) => (pin === null ? '—' : signalOutputLabel(tree, pin))).join(' / ');
   });
   let mismatchTooltip = $derived(mismatches.flatMap((m) => m.explanations).join('\n'));
   let usedByText = $derived.by(() => {

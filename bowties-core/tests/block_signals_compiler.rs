@@ -2,8 +2,9 @@ use bowties_core::layout::facilities::{
     ClaimedSlot, ClaimedSlotKind, NodeLogicPlacement, PlacedLogicGroup, SignalResources,
 };
 use bowties_core::signaling::compiler::*;
+use bowties_core::signaling::lamp_set::{SignalLamp, TWO_DRIVER_RG_STYLE};
 use bowties_core::signaling::{
-    BlockSignalsRequest, SignalOutputOwner, SelectedBlock, SignalAppearanceSet, SignalDriver, SignalHardwareEvidence,
+    BlockSignalsRequest, SignalOutputOwner, SelectedBlock, SignalHardwareEvidence,
     SignalHardwareFacts, SignalHardwareHost, SignalOutput, SignalStyle,
 };
 
@@ -36,11 +37,6 @@ fn host() -> SignalHardwareHost {
         style: SignalStyle {
             style_id: TWO_DRIVER_RG_STYLE.into(),
             binding_kind: "signalLccRgOutputs".into(),
-            appearances: SignalAppearanceSet {
-                stop: vec![SignalDriver::Red],
-                approach: vec![SignalDriver::Red, SignalDriver::Green],
-                clear: vec![SignalDriver::Green],
-            },
         },
         evidence: SignalHardwareEvidence::Complete,
         evidence_detail: None,
@@ -88,8 +84,7 @@ fn input() -> CompileInput {
         wiring: vec![SignalWiring {
             signal_id: signal_id(&line),
             node_key: NODE.into(),
-            red_output: 10,
-            green_output: 9,
+            pins: [(SignalLamp::Stop, 10), (SignalLamp::Clear, 9)].into(),
         }],
         line,
         hardware: SignalHardwareFacts { hosts: vec![host()] },
@@ -213,7 +208,8 @@ fn blocking_issues_are_coded_scoped_and_suppress_all_edits() {
     cases.push(("output owned", c, OutputInUse, true));
 
     let mut c = input();
-    c.wiring[0].green_output = c.wiring[0].red_output;
+    let stop = c.wiring[0].pins[&SignalLamp::Stop];
+    c.wiring[0].pins.insert(SignalLamp::Clear, stop);
     cases.push(("duplicate pin", c, OutputDuplicate, true));
 
     let mut c = input();
@@ -705,8 +701,8 @@ fn two_block_input() -> CompileInput {
         .collect();
     CompileInput {
         wiring: vec![
-            SignalWiring { signal_id: first, node_key: NODE.into(), red_output: 10, green_output: 9 },
-            SignalWiring { signal_id: second, node_key: NODE.into(), red_output: 12, green_output: 11 },
+            SignalWiring { signal_id: first, node_key: NODE.into(), pins: [(SignalLamp::Stop, 10), (SignalLamp::Clear, 9)].into() },
+            SignalWiring { signal_id: second, node_key: NODE.into(), pins: [(SignalLamp::Stop, 12), (SignalLamp::Clear, 11)].into() },
         ],
         line,
         hardware: SignalHardwareFacts { hosts: vec![host()] },
@@ -814,6 +810,18 @@ fn two_blocks_give_the_first_signal_a_two_rung_group_and_a_track_circuit() {
         result.placement,
         vec![NodeLogicPlacement { node_key: NODE.into(), groups: vec![group(&first, 1, 2), group(&second, 3, 1)] }]
     );
+}
+
+#[test]
+fn a_lamp_without_a_pin_counts_as_missing_wiring_and_suppresses_all_edits() {
+    let mut input = two_block_input();
+    let second = input.wiring[1].signal_id.clone();
+    input.wiring[1].pins.remove(&SignalLamp::Clear);
+
+    let result = compile_block_signals(&input);
+
+    assert_eq!(scoped(&result, CompileIssueCode::WiringMissing).signal_id.as_deref(), Some(second.as_str()));
+    assert_blocked(&result);
 }
 
 fn scoped<'a>(c: &'a CompiledBlockSignals, code: CompileIssueCode) -> &'a CompileIssue {
@@ -1171,8 +1179,7 @@ fn dropped_middle_input() -> CompileInput {
     let wire = |id: &String, red, green| SignalWiring {
         signal_id: id.clone(),
         node_key: NODE.into(),
-        red_output: red,
-        green_output: green,
+        pins: [(SignalLamp::Stop, red), (SignalLamp::Clear, green)].into(),
     };
     let mut c = CompileInput {
         wiring: vec![wire(&new[0], 12, 11), wire(&new[1], 10, 9), wire(&new[2], 14, 13)],
@@ -1244,10 +1251,10 @@ fn surviving_signals_may_swap_pins_and_keep_their_masts() {
         vec![NodeLogicPlacement { node_key: NODE.into(), groups: vec![group(&first, 1, 2), group(&second, 3, 1)] }];
     own_pins(&mut c, NODE, [9, 10], 1);
     own_pins(&mut c, NODE, [11, 12], 2);
-    c.wiring[0].red_output = 12;
-    c.wiring[0].green_output = 11;
-    c.wiring[1].red_output = 10;
-    c.wiring[1].green_output = 9;
+    c.wiring[0].pins.insert(SignalLamp::Stop, 12);
+    c.wiring[0].pins.insert(SignalLamp::Clear, 11);
+    c.wiring[1].pins.insert(SignalLamp::Stop, 10);
+    c.wiring[1].pins.insert(SignalLamp::Clear, 9);
     let result = compile_block_signals(&c);
     assert_eq!(result.issues, vec![]);
     assert_eq!(result.resources, vec![held(&first, 1, vec![1]), held(&second, 2, vec![])]);
@@ -1476,7 +1483,7 @@ fn saved_edit(saved: &[&str], mut line: BlockSignalsRequest, entrances: &[&str])
         .zip(entrances)
         .map(|(id, b)| {
             let (red, green) = pins(b);
-            SignalWiring { signal_id: id.clone(), node_key: NODE.into(), red_output: red, green_output: green }
+            SignalWiring { signal_id: id.clone(), node_key: NODE.into(), pins: [(SignalLamp::Stop, red), (SignalLamp::Clear, green)].into() }
         })
         .collect();
     let occupancy = line
@@ -1629,7 +1636,7 @@ fn a_saved_group_grows_from_two_rungs_to_three_when_the_next_block_is_joined() {
 fn two_signals_choosing_the_same_output_on_one_board_each_name_the_other_and_block() {
     let mut c = two_block_input();
     let (first, second) = two_block_ids(&c.line);
-    c.wiring[1].green_output = 9;
+    c.wiring[1].pins.insert(SignalLamp::Clear, 9);
     let result = compile_block_signals(&c);
     let in_use: Vec<(Option<&str>, &str)> = result
         .issues
@@ -1673,8 +1680,8 @@ fn two_signals_choosing_the_same_output_on_one_board_each_name_the_other_and_blo
 
     // The same output number on different boards is fine.
     let mut other_boards = two_board_input();
-    other_boards.wiring[1].red_output = 10;
-    other_boards.wiring[1].green_output = 9;
+    other_boards.wiring[1].pins.insert(SignalLamp::Stop, 10);
+    other_boards.wiring[1].pins.insert(SignalLamp::Clear, 9);
     assert_eq!(compile_block_signals(&other_boards).issues, vec![]);
 }
 
@@ -1697,8 +1704,7 @@ fn emit_stage_writes_the_edits_of_a_resolved_two_signal_line_without_any_board_f
                 signal_id: compiled.resources[0].signal_id.clone(),
                 name: "First signal".into(),
                 node_key: NODE.into(),
-                red_output: 10,
-                green_output: 9,
+                pins: [(SignalLamp::Stop, 10), (SignalLamp::Clear, 9)].into(),
                 mast: 1,
                 first_logic: 1,
                 occupancy: vec![(OCC, CLR)],
@@ -1715,8 +1721,7 @@ fn emit_stage_writes_the_edits_of_a_resolved_two_signal_line_without_any_board_f
                 signal_id: compiled.resources[1].signal_id.clone(),
                 name: "Second signal".into(),
                 node_key: NODE.into(),
-                red_output: 12,
-                green_output: 11,
+                pins: [(SignalLamp::Stop, 12), (SignalLamp::Clear, 11)].into(),
                 mast: 2,
                 first_logic: 3,
                 occupancy: vec![(OCC_B, CLR_B)],

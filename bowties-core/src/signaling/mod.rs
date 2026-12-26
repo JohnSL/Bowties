@@ -13,6 +13,7 @@ pub mod compiler;
 pub mod detection;
 pub mod emit;
 pub mod facts;
+pub mod lamp_set;
 pub mod logic_placement;
 pub mod outputs;
 pub mod slots;
@@ -212,13 +213,13 @@ pub struct SavedSignalBoard {
     pub lamps: Vec<SignalLampRecord>,
 }
 
-/// One lamp (red or green) of a signal's mast: the pins its rules select on the
+/// One lamp of a signal's mast: the pins its rules select on the
 /// board (one = settled, several = mixed, none = unset) and the pin as of the
 /// last Save, when that reading was settled.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SignalLampRecord {
-    pub lamp: compiler::SignalLamp,
+    pub lamp: lamp_set::SignalLamp,
     pub pins: Vec<outputs::LampPin>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub saved_pin: Option<u32>,
@@ -316,27 +317,15 @@ pub struct SignalBindingSelection {
     pub role: ChannelRole,
     pub style: String,
     pub binding: ChannelBinding,
-    /// The output pins this selection picks for the signal's two lamps. They
-    /// are the pick, not part of the stored binding: the board owns the pins
-    /// once written.
-    /// `None` when the lamp has no pick yet.
+    /// The output pins this selection picks for the signal's lamps. They are
+    /// the pick, not part of the stored binding: the board owns the pins once
+    /// written. A lamp with no pick yet has no entry.
     #[serde(default)]
-    pub green_output: Option<u32>,
-    #[serde(default)]
-    pub red_output: Option<u32>,
-}
-
-/// Driver names used by the profile-declared two-driver RG appearance map.
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum SignalDriver {
-    Red,
-    Green,
+    pub pins: lamp_set::LampPins,
 }
 
 /// The facility's fixed indication vocabulary. Keeping it typed prevents a
 /// profile/adapter consumer from manufacturing another lamp-like meaning.
-/// The two-driver RG style maps only Stop, Approach and Clear.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum SignalIndication {
@@ -347,30 +336,12 @@ pub enum SignalIndication {
     Clear,
 }
 
-/// The profile's complete semantic appearance map for the supported style.
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct SignalAppearanceSet {
-    pub stop: Vec<SignalDriver>,
-    pub approach: Vec<SignalDriver>,
-    pub clear: Vec<SignalDriver>,
-}
-
-/// One resolved indication/physical appearance pair sent to consumers.
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct SignalAppearance {
-    pub indication: SignalIndication,
-    pub outputs: Vec<SignalDriver>,
-}
-
 /// A profile-declared signal style made available by a compatible host.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SignalStyle {
     pub style_id: String,
     pub binding_kind: String,
-    pub appearances: SignalAppearanceSet,
 }
 
 /// Explicit provenance state for a host's current output configuration.
@@ -442,7 +413,7 @@ pub enum PinClaimant {
         part_id: Option<String>,
         /// Which lamp of that signal this pin is.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        lamp: Option<compiler::SignalLamp>,
+        lamp: Option<lamp_set::SignalLamp>,
     },
     /// A Direct Lamp Control row.
     DirectLamp {
@@ -570,7 +541,6 @@ pub struct SignalDisplay {
     pub role: ChannelRole,
     pub style: String,
     pub binding: Option<ChannelBinding>,
-    pub appearances: Vec<SignalAppearance>,
 }
 
 /// A fact that prevents an otherwise normalized preview from becoming a
@@ -617,7 +587,7 @@ pub enum ProposalIssue {
     /// user picks one, which is written to every rule.
     SignalLampMixed {
         signal_id: String,
-        lamp: compiler::SignalLamp,
+        lamp: lamp_set::SignalLamp,
         pins: Vec<outputs::LampPin>,
     },
     SignalOutputConflict {
@@ -835,19 +805,16 @@ fn project_signal_binding(
         role: selection.role.clone(),
         style: selection.style.clone(),
         binding: Some(selection.binding.clone()),
-        appearances: appearances_for(&host.style.appearances),
     });
 
     // A lamp with no pick that the board shows on several pins is mixed: the
-    // user picks one, and nothing else is checked until both lamps have a pin.
-    let (Some(green_output), Some(red_output)) = (&selection.green_output, &selection.red_output) else {
+    // user picks one, and nothing else is checked until every lamp has a pin.
+    // Outputs are taken last lamp first, the order in which conflicts are reported.
+    let lamps = lamp_set::LampSet::TwoLed.lamps();
+    let Some(outputs) = lamps.iter().rev().map(|lamp| selection.pins.get(lamp).copied()).collect::<Option<Vec<u32>>>()
+    else {
         for record in signal.lamps.iter().filter(|record| record.pins.len() > 1) {
-            let picked = match record.lamp {
-                compiler::SignalLamp::Red => selection.red_output,
-                compiler::SignalLamp::Green => selection.green_output,
-                compiler::SignalLamp::Unused => Some(0),
-            };
-            if picked.is_none() {
+            if !selection.pins.contains_key(&record.lamp) {
                 issues.push(ProposalIssue::SignalLampMixed {
                     signal_id: signal.signal_id.clone(),
                     lamp: record.lamp,
@@ -857,16 +824,17 @@ fn project_signal_binding(
         }
         return;
     };
-    if green_output == red_output {
+    let duplicate = outputs.iter().enumerate().find(|(index, output)| outputs[..*index].contains(output));
+    if let Some((_, output)) = duplicate {
         issues.push(ProposalIssue::DuplicateSignalOutputs {
             signal_id: signal.signal_id.clone(),
             node_key: node_key.clone(),
-            output: *red_output,
+            output: *output,
         });
         return;
     }
 
-    for output_ordinal in [*green_output, *red_output] {
+    for &output_ordinal in &outputs {
         if host
             .outputs
             .iter()
@@ -888,17 +856,17 @@ fn project_signal_binding(
         .iter()
         .filter(|output| !held_by_other(output))
         .count();
-    if available < 2 {
+    if available < outputs.len() {
         issues.push(ProposalIssue::InsufficientSignalOutputCapacity {
             signal_id: signal.signal_id.clone(),
             node_key: node_key.clone(),
-            required: 2,
+            required: outputs.len(),
             available,
         });
         return;
     }
 
-    for output_ordinal in [*green_output, *red_output] {
+    for &output_ordinal in &outputs {
         let output = host
             .outputs
             .iter()
@@ -913,23 +881,6 @@ fn project_signal_binding(
             });
         }
     }
-}
-
-fn appearances_for(appearances: &SignalAppearanceSet) -> Vec<SignalAppearance> {
-    vec![
-        SignalAppearance {
-            indication: SignalIndication::Stop,
-            outputs: appearances.stop.clone(),
-        },
-        SignalAppearance {
-            indication: SignalIndication::Approach,
-            outputs: appearances.approach.clone(),
-        },
-        SignalAppearance {
-            indication: SignalIndication::Clear,
-            outputs: appearances.clear.clone(),
-        },
-    ]
 }
 
 fn incomplete_preview_capability() -> ProposalCapability {

@@ -19,7 +19,7 @@ const DRIFT: MismatchDto = {
 };
 const CLASH = {
   facilityId: 'p-1', entryId: 'e1', nodeKey: NODE, pin: 8,
-  claimant: { kind: 'mast' as const, mast: 1, lamp: 'red' as const, facility: { facilityId: 'f-1', name: 'Test' } },
+  claimant: { kind: 'mast' as const, mast: 1, lamp: 'stop' as const, facility: { facilityId: 'f-1', name: 'Test' } },
 };
 const CLASH_TEXT = /^Pin .* is also used by Test$/;
 

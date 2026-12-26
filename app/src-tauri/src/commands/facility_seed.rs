@@ -267,7 +267,7 @@ mod tests {
         assert_eq!(v["line"]["blocks"][0]["blockId"], "blk-1");
         assert_eq!(
             v["wiring"],
-            serde_json::json!([{ "signalId": "sig-a", "nodeKey": BOARD, "redOutput": 10, "greenOutput": 1 }])
+            serde_json::json!([{ "signalId": "sig-a", "nodeKey": BOARD, "pins": { "stop": 10, "clear": 1 } }])
         );
     }
 

@@ -29,15 +29,13 @@ use super::{
 };
 use crate::layout::channels::{ChannelBinding, ChannelRole};
 use super::emit::{emit_block_signals, BlockSignalsEmitInput, NextSignalEmit, SignalEmit};
+use super::lamp_set::{LampPins, LampSet, SignalLamp};
 use super::logic_placement::{
     plan_logic_placement, LogicGroupDemand, LogicPlacementIssue, LogicPlacementIssueCode, LogicSlotFact, PlannedLogic,
 };
 use crate::layout::facilities::{
     canonical_node_key, ClaimedSlot, ClaimedSlotKind, NodeLogicPlacement, PlacedLogicGroup, SignalResources,
 };
-
-/// Style the compiled recipe realises.
-pub const TWO_DRIVER_RG_STYLE: &str = "two-driver-rg-signal";
 
 /// A typed configuration value.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
@@ -74,19 +72,10 @@ pub struct NodeConfigEdit {
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum FieldRole {
-    /// A lamp slot of a mast rule: the lamp's colour (or unused) in the aspect's rule.
+    /// A lamp slot of a mast rule: the lamp lit (or unused) in the aspect's rule.
     SignalLamp { lamp: SignalLamp, lamp_index: u32, aspect: SignalAspect },
     /// A field of a panel lamp's Direct Lamp row.
     PanelLamp { field: PanelLampField },
-}
-
-/// The lamp a mast rule's appearance slot lights.
-#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub enum SignalLamp {
-    Red,
-    Green,
-    Unused,
 }
 
 /// The aspect a mast rule shows.
@@ -197,14 +186,27 @@ pub struct BlockOccupancyEvents {
     pub clear: Option<[u8; 8]>,
 }
 
-/// The red/green wiring chosen for one signal.
+/// The wiring chosen for one signal.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SignalWiring {
     pub signal_id: String,
     pub node_key: String,
-    pub red_output: u32,
-    pub green_output: u32,
+    #[serde(default)]
+    pub pins: LampPins,
+}
+
+impl SignalWiring {
+    /// Whether every lamp of the signal has a pin.
+    fn is_complete(&self) -> bool {
+        LampSet::TwoLed.lamps().iter().all(|lamp| self.pins.contains_key(lamp))
+    }
+
+    /// The pins of the signal's lamps, last lamp first: the order in which pin
+    /// conflicts are reported.
+    fn outputs(&self) -> Vec<u32> {
+        LampSet::TwoLed.lamps().iter().rev().filter_map(|lamp| self.pins.get(lamp).copied()).collect()
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -310,7 +312,8 @@ pub fn compile_block_signals(input: &CompileInput) -> CompiledBlockSignals {
         return out;
     }
     let facility_id = input.line.facility_id.clone();
-    let wiring_of = |signal_id: &str| input.wiring.iter().find(|w| w.signal_id == signal_id);
+    // A wiring that leaves a lamp without a pin counts as no wiring.
+    let wiring_of = |signal_id: &str| input.wiring.iter().find(|w| w.signal_id == signal_id && w.is_complete());
     if !signals.iter().any(|s| wiring_of(&s.signal_id).is_some()) {
         for signal in &signals {
             ctx.signal_id = Some(signal.signal_id.clone());
@@ -406,11 +409,11 @@ pub fn compile_block_signals(input: &CompileInput) -> CompiledBlockSignals {
 
     // Two signals may not drive the same output of one board.
     for plan in &plans {
-        let outputs = [plan.wiring.green_output, plan.wiring.red_output];
+        let outputs = plan.wiring.outputs();
         for other in plans.iter().filter(|o| {
             o.signal_id != plan.signal_id && same_node(&o.wiring.node_key, &plan.wiring.node_key)
         }) {
-            let other_outputs = [other.wiring.green_output, other.wiring.red_output];
+            let other_outputs = other.wiring.outputs();
             for output in outputs.iter().filter(|o| other_outputs.contains(o)) {
                 ctx.signal_id = Some(plan.signal_id.clone());
                 ctx.node_key = Some(plan.wiring.node_key.clone());
@@ -573,8 +576,7 @@ pub fn compile_block_signals(input: &CompileInput) -> CompiledBlockSignals {
             signal_id: plan.signal_id.clone(),
             name: plan.name.clone(),
             node_key: plan.wiring.node_key.clone(),
-            red_output: plan.wiring.red_output,
-            green_output: plan.wiring.green_output,
+            pins: plan.wiring.pins.clone(),
             mast,
             first_logic: group.first,
             occupancy,
@@ -915,10 +917,9 @@ fn check_binding(
     let selection = SignalBindingSelection {
         signal_id: signal.signal_id.clone(),
         role: ChannelRole::SignalIndication,
-        style: TWO_DRIVER_RG_STYLE.to_string(),
+        style: LampSet::TwoLed.style_id().to_string(),
         binding: ChannelBinding::SignalLccRgOutputs { node_key: wiring.node_key.clone() },
-        green_output: Some(wiring.green_output),
-        red_output: Some(wiring.red_output),
+        pins: wiring.pins.clone(),
     };
     let mut issues = Vec::new();
     project_signal_binding(signal, &selection, hardware, own_masts, &mut issues);
@@ -982,22 +983,20 @@ pub(crate) fn track_circuit_link_path(circuit: u32) -> String {
     format!("{}/Link Address", track_circuit_path(circuit))
 }
 
-/// One rule the recipe writes on a mast: its aspect, Rule Name, Track Speed and
-/// the lamps lit, in appearance-slot order.
+/// One rule the recipe writes on a mast: its aspect, Rule Name and Track Speed.
+/// The signal's [`LampSet`] says which lamps the aspect lights.
 pub(super) struct RecipeRule {
     pub aspect: SignalAspect,
     rule_name: i64,
     speed: i64,
-    pub lamps: &'static [SignalLamp],
 }
 
-/// The mast recipe's rules, in rule order (Stop, Approach, Clear): the single
-/// owner of which lamp sits in which appearance slot, read by the emit stage
-/// and by the board-pin reader.
+/// The mast recipe's rules, in rule order (Stop, Approach, Clear), read by the
+/// emit stage and by the board-pin reader.
 pub(super) const MAST_RECIPE: [RecipeRule; 3] = [
-    RecipeRule { aspect: SignalAspect::Stop, rule_name: 0, speed: 0, lamps: &[SignalLamp::Red] },
-    RecipeRule { aspect: SignalAspect::Approach, rule_name: 21, speed: 5, lamps: &[SignalLamp::Red, SignalLamp::Green] },
-    RecipeRule { aspect: SignalAspect::Clear, rule_name: 29, speed: 7, lamps: &[SignalLamp::Green] },
+    RecipeRule { aspect: SignalAspect::Stop, rule_name: 0, speed: 0 },
+    RecipeRule { aspect: SignalAspect::Approach, rule_name: 21, speed: 5 },
+    RecipeRule { aspect: SignalAspect::Clear, rule_name: 29, speed: 7 },
 ];
 
 /// Rules the recipe writes on a mast (Stop, Approach, Clear).
@@ -1018,14 +1017,14 @@ pub(super) fn appearance_lamp_path(mast: u32, rule: u32, appearance: u32) -> Str
 pub fn mast_lamp_selection_paths(mast: u32) -> Vec<String> {
     let mut paths = Vec::new();
     for (index, recipe) in MAST_RECIPE.iter().enumerate() {
-        for slot in 0..recipe.lamps.len() as u32 {
+        for slot in 0..LampSet::TwoLed.lit(recipe.aspect).len() as u32 {
             paths.push(appearance_lamp_path(mast, index as u32 + 1, slot + 1));
         }
     }
     paths
 }
 
-/// The role of a mast `Lamp Selection` the recipe writes: the colour of the output
+/// The role of a mast `Lamp Selection` the recipe writes: the lamp on the output
 /// written there (or unused), the slot number and the aspect of its rule. `None`
 /// for any other path.
 pub(super) fn appearance_lamp_role(mast: u32, path: &str, value: &EditValue, wiring: &SignalWiring) -> Option<FieldRole> {
@@ -1035,13 +1034,12 @@ pub(super) fn appearance_lamp_role(mast: u32, path: &str, value: &EditValue, wir
                 continue;
             }
             let EditValue::Int { value: output } = value else { return None };
-            let lamp = if *output == i64::from(wiring.red_output) {
-                SignalLamp::Red
-            } else if *output == i64::from(wiring.green_output) {
-                SignalLamp::Green
-            } else {
-                SignalLamp::Unused
-            };
+            let lamp = LampSet::TwoLed
+                .lamps()
+                .iter()
+                .copied()
+                .find(|lamp| wiring.pins.get(lamp).is_some_and(|pin| *output == i64::from(*pin)))
+                .unwrap_or(SignalLamp::Unused);
             return Some(FieldRole::SignalLamp { lamp, lamp_index: appearance, aspect: MAST_RECIPE[rule as usize - 1].aspect });
         }
     }
@@ -1390,19 +1388,16 @@ pub(super) fn mast_edits(name: &str, mast: u32, wiring: &SignalWiring) -> Writes
     let m = mast_path(mast);
     edits.push((format!("{m}/Mast Description"), text(name)));
     edits.push((format!("{m}/Lamp Fade"), int(0)));
-    let (red, green) = (i64::from(wiring.red_output), i64::from(wiring.green_output));
     // Rule name, Track Speed and lit lamps for Stop, Approach and Clear.
     for (index, recipe) in MAST_RECIPE.iter().enumerate() {
         let rule = index as u32 + 1;
         let r = rule_path(mast, rule);
         edits.push((format!("{r}/Rule Name"), int(recipe.rule_name)));
         edits.push((format!("{r}/Track Speed"), int(recipe.speed)));
+        let lit = LampSet::TwoLed.lit(recipe.aspect);
         for slot in 0..RECIPE_APPEARANCES {
-            let output = match recipe.lamps.get(slot as usize) {
-                Some(SignalLamp::Red) => red,
-                Some(SignalLamp::Green) => green,
-                Some(SignalLamp::Unused) | None => 0,
-            };
+            let pin = lit.get(slot as usize).and_then(|lamp| wiring.pins.get(lamp));
+            let output = pin.map_or(0, |pin| i64::from(*pin));
             edits.push((appearance_lamp_path(mast, rule, slot + 1), int(output)));
             edits.push((format!("{r}/Appearance[{}]/Lamp Phase (A-B) - Flash Rate", slot + 1), int(0)));
         }

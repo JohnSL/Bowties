@@ -38,7 +38,7 @@ vi.mock('$lib/api/facilitySeed', () => ({
       settings: { aspects: 3, turnoutNotLined: 'stop', approachLighting: 'alwaysLit' },
       signalOverrides: [], signalNames: { s1: 'Cedar East' }, release: [],
     },
-    wiring: [{ signalId: 's1', nodeKey: '050101018800', redOutput: 1, greenOutput: 2 }],
+    wiring: [{ signalId: 's1', nodeKey: '050101018800', pins: { stop: 1, clear: 2 } }],
   })),
 }));
 vi.mock('$lib/api/signaling', () => ({

@@ -140,7 +140,7 @@ describe('FacilityCard Automatic Block Signals (Spec 020 / E1a)', () => {
     first.unmount();
 
     mismatchesStore.replace({ mismatches: [], pinClashes: [], unchecked: [
-      { facilityId: 'f-abs', name: 'ABS East', nodeKeys: [], reason: 'signalLampMixed', detail: 'x', partId: 'sig-a', lamp: 'red' },
+      { facilityId: 'f-abs', name: 'ABS East', nodeKeys: [], reason: 'signalLampMixed', detail: 'x', partId: 'sig-a', lamp: 'stop' },
     ] }, 1);
     const second = render(FacilityCard, { props: { facility: f, template: ABS, diagram } });
     expect(second.container.querySelectorAll('.signal-warning')).toHaveLength(1);
@@ -226,7 +226,7 @@ describe('FacilityCard board check (Spec 022 / S8)', () => {
     const f = facility('f-1', { input: ['ch-bod-1'], output: ['ch-lamp-2'] });
     facilitiesStore.hydrateBaseline([f]);
     mismatchesStore.replace({ unchecked: [], pinClashes: [], mismatches: [
-      { ...mismatchOf('Rule to Aspect.Mast.B3 East (1).Rule.Rule 1.Appearance.Lamp 1.Lamp Selection', ''), owner: { ...FACILITY_OWNER, role: { kind: 'signalLamp', lamp: 'red', lampIndex: 1, aspect: 'stop' } } },
+      { ...mismatchOf('Rule to Aspect.Mast.B3 East (1).Rule.Rule 1.Appearance.Lamp 1.Lamp Selection', ''), owner: { ...FACILITY_OWNER, role: { kind: 'signalLamp', lamp: 'stop', lampIndex: 1, aspect: 'stop' } } },
     ] }, 10);
 
     render(FacilityCard, { props: { facility: f, template: SUPPORTED_TEMPLATE } });
@@ -262,7 +262,7 @@ describe('FacilityCard can\'t-check notice (Spec 022 / S8)', () => {
     };
     facilitiesStore.hydrateBaseline([f]);
     mismatchesStore.replace({ mismatches: [], pinClashes: [], unchecked: [
-      { facilityId: 'f-1', name: 'Mainline', nodeKeys: ['020157000001'], reason: 'signalLampMixed', detail: 'raw detail', partId: 'sig-a', lamp: 'red' },
+      { facilityId: 'f-1', name: 'Mainline', nodeKeys: ['020157000001'], reason: 'signalLampMixed', detail: 'raw detail', partId: 'sig-a', lamp: 'stop' },
     ] }, 14);
 
     render(FacilityCard, { props: { facility: f, template: SUPPORTED_TEMPLATE } });

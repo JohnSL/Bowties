@@ -8,6 +8,7 @@
 //! always produces the same edits however the board looked when it was planned.
 
 use super::compiler::{appearance_lamp_role, internal_edits, mast_edits, terminal_edits, InternalRecipe, NodeConfigEdit, SignalWiring};
+use super::lamp_set::LampPins;
 
 /// Every signal of a Line, resolved, in chain order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -23,8 +24,7 @@ pub struct SignalEmit {
     pub name: String,
     /// The board the signal's mast, Track Circuit and Logic are on.
     pub node_key: String,
-    pub red_output: u32,
-    pub green_output: u32,
+    pub pins: LampPins,
     /// 1-based mast number.
     pub mast: u32,
     /// 1-based number of the first Logic of the signal's group.
@@ -57,8 +57,7 @@ pub fn emit_block_signals(input: &BlockSignalsEmitInput) -> Vec<NodeConfigEdit> 
         let wiring = SignalWiring {
             signal_id: String::new(),
             node_key: signal.node_key.clone(),
-            red_output: signal.red_output,
-            green_output: signal.green_output,
+            pins: signal.pins.clone(),
         };
         let mut writes = mast_edits(&signal.name, signal.mast, &wiring);
         match &signal.next {

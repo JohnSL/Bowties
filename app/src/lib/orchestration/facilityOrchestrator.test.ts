@@ -169,7 +169,7 @@ function absArgs(): Parameters<typeof orch.createBlockSignalsFacility>[0] {
     facilityId: 'abs-1',
     name: 'Main line',
     line: { facilityId: 'abs-1', facilityName: 'Main line' } as never,
-    wiring: [{ signalId: 's1', nodeKey: ABS_NODE, redOutput: 1, greenOutput: 2 }],
+    wiring: [{ signalId: 's1', nodeKey: ABS_NODE, pins: { stop: 1, clear: 2 } }],
     signals: [{ signalId: 's1', name: 'Signal A', protectedBlock: 'b1' }],
   };
 }
@@ -357,7 +357,7 @@ describe('updateBlockSignalsFacility (Spec 020 / E2a — facilityOrchestrator)',
       facilityId: 'abs-1',
       name: 'Main line',
       line: NEW_LINE as never,
-      wiring: [{ signalId: 's1', nodeKey: ABS_NODE, redOutput: 3, greenOutput: 4 }],
+      wiring: [{ signalId: 's1', nodeKey: ABS_NODE, pins: { stop: 3, clear: 4 } }],
       signals: [{ signalId: 's1', name: 'Signal A', protectedBlock: 'b1' }],
       ...over,
     };
@@ -428,7 +428,7 @@ describe('updateBlockSignalsFacility (Spec 020 / E2a — facilityOrchestrator)',
     const result = await orch.updateBlockSignalsFacility(updateArgs({
       name: 'Renamed line',
       line: { ...SAVED_LINE, facilityId: 'abs-1' } as never,
-      wiring: [{ signalId: 's1', nodeKey: ABS_NODE, redOutput: 1, greenOutput: 2 }],
+      wiring: [{ signalId: 's1', nodeKey: ABS_NODE, pins: { stop: 1, clear: 2 } }],
     }));
 
     expect(result).toEqual({ ok: true });
@@ -555,8 +555,8 @@ describe('updateBlockSignalsFacility (Spec 020 / E2a — facilityOrchestrator)',
     const result = await orch.updateBlockSignalsFacility(updateArgs({
       name: 'Renamed line',
       wiring: [
-        { signalId: 's1', nodeKey: ABS_NODE, redOutput: 3, greenOutput: 4 },
-        { signalId: 's2', nodeKey: ABS_NODE, redOutput: 5, greenOutput: 6 },
+        { signalId: 's1', nodeKey: ABS_NODE, pins: { stop: 3, clear: 4 } },
+        { signalId: 's2', nodeKey: ABS_NODE, pins: { stop: 5, clear: 6 } },
       ],
       signals: [
         { signalId: 's1', name: 'Signal Z', protectedBlock: 'b1' },

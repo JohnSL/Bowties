@@ -6,10 +6,10 @@ const OWN = { facilityId: 'f-own', name: 'Mine' };
 const OTHER = { facilityId: 'f-other', name: 'Test' };
 const PANEL = { facilityId: 'p-1', name: 'Test Panel' };
 
-const otherMast: PinClaimant = { kind: 'mast', mast: 1, facility: OTHER, partId: 's1', lamp: 'red' };
+const otherMast: PinClaimant = { kind: 'mast', mast: 1, facility: OTHER, partId: 's1', lamp: 'stop' };
 const otherLamp: PinClaimant = { kind: 'directLamp', row: 4, facility: PANEL, partId: 'e1' };
 const outside: PinClaimant = { kind: 'directLamp', row: 5, description: 'Yard lamp' };
-const ownMast: PinClaimant = { kind: 'mast', mast: 2, facility: OWN, partId: 'own-sig', lamp: 'green' };
+const ownMast: PinClaimant = { kind: 'mast', mast: 2, facility: OWN, partId: 'own-sig', lamp: 'clear' };
 
 const partNames: Record<string, string> = { s1: 'B3 East', e1: 'B4', 'own-sig': 'Own signal' };
 const partName = (claimant: PinClaimant) => (claimant.partId ? (partNames[claimant.partId] ?? null) : null);

@@ -7,6 +7,7 @@ import {
   type Movements,
   type ReleasedOwner,
   type SelectedDetectedBlock,
+  type SignalLamp,
   type SignalSettings,
   type TravelDirection,
 } from '$lib/api/signaling';
@@ -21,6 +22,7 @@ import {
 import { facilitiesStore } from '$lib/stores/facilities.svelte';
 import {
   blockSignalsEditorStore as store,
+  choicePins,
   type BlockSignalsStep,
   type SignalWiringChoice,
 } from '$lib/stores/blockSignalsEditor.svelte';
@@ -50,7 +52,7 @@ class BlockSignalsEditorOrchestrator {
       const seed = await getFacilityEditSeed(facilityId);
       if (generation !== this.requestGeneration || seed.kind !== 'blockSignals') return;
       const wiring: Record<string, SignalWiringChoice> = {};
-      for (const { signalId, nodeKey, redOutput, greenOutput } of seed.wiring) wiring[signalId] = { nodeKey, redOutput: redOutput ?? null, greenOutput: greenOutput ?? null };
+      for (const { signalId, nodeKey, pins } of seed.wiring) wiring[signalId] = { nodeKey, pins: choicePins(pins) };
       store.startEdit({ line: seed.line, wiring });
     } catch (error) {
       if (generation === this.requestGeneration) console.error('Could not open the Automatic Block Signals editor', error);
@@ -209,9 +211,9 @@ export const setSignalOverride = (signalId: string, settings: SignalSettings | n
 export const setSignalName = (signalId: string, name: string) => o.edit(() => store.setSignalName(signalId, name));
 export const chooseWiringNode = (signalId: string, nodeKey: string) => o.wire(() => store.chooseWiringNode(signalId, nodeKey));
 /** Seat a lamp on a pin: place it, clear it from its own pin, or swap with the other lamp. */
-export const placeLamp = (signalId: string, lamp: 'red' | 'green', output: number) => o.wire(() => store.seatLamp(signalId, lamp, output));
+export const placeLamp = (signalId: string, lamp: SignalLamp, output: number) => o.wire(() => store.seatLamp(signalId, lamp, output));
 /** Release an untracked owner and place the lamp on its pin; the release rides every later preview and check. */
-export const releaseAndPlaceOutput = (signalId: string, lamp: 'red' | 'green', owner: ReleasedOwner, output: number) =>
+export const releaseAndPlaceOutput = (signalId: string, lamp: SignalLamp, owner: ReleasedOwner, output: number) =>
   o.edit(() => store.releaseAndPlace(signalId, lamp, owner, output));
 
 /** The intents the editor components emit. */

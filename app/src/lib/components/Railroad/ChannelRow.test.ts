@@ -77,7 +77,7 @@ describe('ChannelRow signal channel (Spec 020 / E1a)', () => {
     ownership: 'user-owned',
     binding: { kind: 'signalLccRgOutputs', nodeKey: '020157000001' },
   };
-  const boardPins = { red: 3, green: 1 };
+  const boardPins = [{ lamp: 'stop' as const, pin: 3 }, { lamp: 'clear' as const, pin: 1 }];
 
   it('labels the role "Signal" and names the red and green lamps from the node configuration', () => {
     const lampTree = {
@@ -110,7 +110,7 @@ describe('ChannelRow signal channel (Spec 020 / E1a)', () => {
   });
 
   it('shows a dash for a lamp the board does not settle on one pin, and for a channel with no board pins', () => {
-    const { unmount } = render(ChannelRow, { channel: signal, boardPins: { green: 1 }, nodeTree: () => undefined });
+    const { unmount } = render(ChannelRow, { channel: signal, boardPins: [{ lamp: 'stop' as const, pin: null }, { lamp: 'clear' as const, pin: 1 }], nodeTree: () => undefined });
     expect(screen.getByText('— / #1')).toBeInTheDocument();
     unmount();
 

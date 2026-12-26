@@ -12,7 +12,7 @@ use super::compiler::{
 use super::outputs::output_claimants;
 use super::slots::{node_slot_facts, LeafPathIndex};
 use super::{
-    ReleaseRequest, SignalAppearanceSet, SignalDriver, SignalHardwareEvidence, SignalHardwareFacts,
+    ReleaseRequest, SignalHardwareEvidence, SignalHardwareFacts,
     SignalHardwareHost, SignalOutputOwner, SignalStyle,
 };
 use crate::layout::facilities::{ClaimedSlot, ClaimedSlotKind};
@@ -225,10 +225,8 @@ fn signal_hardware_host(
     let style = profile
         .styles
         .iter()
-        .find(|style| {
-            style.binding_kind == "signalLccRgOutputs" && style.signal_appearances.is_some()
-        })?;
-    let style = signal_style_from_profile(style).ok()?;
+        .find(|style| style.binding_kind == "signalLccRgOutputs")?;
+    let style = SignalStyle { style_id: style.style_id.clone(), binding_kind: style.binding_kind.clone() };
     let node_name = format!("{} · {}", model, tree.node_id);
     let claimants = output_claimants(tree);
     // Only a structural problem leaves the board unreadable; a pin clash keeps
@@ -240,41 +238,13 @@ fn signal_hardware_host(
     Some(SignalHardwareHost { node_key: node_key.to_string(), node_name, style, evidence, evidence_detail, outputs })
 }
 
-fn signal_style_from_profile(style: &crate::profile::Style) -> Result<SignalStyle, String> {
-    let appearances = style
-        .signal_appearances
-        .as_ref()
-        .ok_or_else(|| format!("Style '{}' has no signal appearance map.", style.style_id))?;
-    let drivers = |values: &[String]| {
-        values
-            .iter()
-            .map(|value| match value.as_str() {
-                "red" => Ok(SignalDriver::Red),
-                "green" => Ok(SignalDriver::Green),
-                _ => Err(format!(
-                    "Style '{}' declares unsupported signal driver '{}'.",
-                    style.style_id, value
-                )),
-            })
-            .collect::<Result<Vec<_>, _>>()
-    };
-    Ok(SignalStyle {
-        style_id: style.style_id.clone(),
-        binding_kind: style.binding_kind.clone(),
-        appearances: SignalAppearanceSet {
-            stop: drivers(&appearances.stop)?,
-            approach: drivers(&appearances.approach)?,
-            clear: drivers(&appearances.clear)?,
-        },
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
     use std::path::PathBuf;
 
     use super::*;
+    use crate::signaling::lamp_set::SignalLamp;
     use crate::layout::channels::ChannelsDocument;
     use crate::layout::facilities::FacilitiesDocument;
     use crate::layout::io::LayoutDirectoryReadData;
@@ -521,7 +491,7 @@ mod tests {
         let key = NodeKey::parse(NODE).unwrap();
         compile_block_signals(&CompileInput {
             line,
-            wiring: vec![SignalWiring { signal_id, node_key: NODE.into(), red_output: 3, green_output: 1 }],
+            wiring: vec![SignalWiring { signal_id, node_key: NODE.into(), pins: [(SignalLamp::Stop, 3), (SignalLamp::Clear, 1)].into() }],
             hardware: signal_hardware_facts(trees, &profiles()),
             nodes: vec![node_slot_facts(NODE, &trees[&key], &[])],
             occupancy: vec![BlockOccupancyEvents {

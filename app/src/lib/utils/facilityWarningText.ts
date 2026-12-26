@@ -4,10 +4,10 @@
  * `facilityWarnings`) to text; a new warning kind fails to compile here.
  */
 import type { FieldRoleDto, UncheckedFacilityDto } from '$lib/api/reread';
-import type { PinClaimant } from '$lib/api/signaling';
+import type { PinClaimant, SignalLamp } from '$lib/api/signaling';
 import { claimantText } from './pinOwnerText';
+import { lampName } from './signalTypes';
 
-const LAMP_WORD = { red: 'Red', green: 'Green' } as const;
 const ASPECT_WORD = { stop: 'Stop', approach: 'Approach', clear: 'Clear' } as const;
 const PANEL_FIELD_WORD = {
   pin: 'Lamp pin', onEvent: 'Lamp On event', offEvent: 'Lamp Off event', description: 'Lamp description',
@@ -16,7 +16,7 @@ const PANEL_FIELD_WORD = {
 /** The one wording of a field's domain role, for example "Red lamp · Stop" or "Lamp pin". */
 export function fieldRoleText(role: FieldRoleDto): string {
   if (role.kind === 'panelLamp') return PANEL_FIELD_WORD[role.field];
-  const lamp = role.lamp === 'unused' ? `Unused lamp ${role.lampIndex}` : `${LAMP_WORD[role.lamp]} lamp`;
+  const lamp = role.lamp === 'unused' ? `Unused lamp ${role.lampIndex}` : `${lampName(role.lamp)} lamp`;
   return `${lamp} · ${ASPECT_WORD[role.aspect]}`;
 }
 
@@ -49,7 +49,7 @@ export type FacilityWarning =
       /** The signal the reason is about (its part id), when known. */
       partId?: string;
       partName?: string | null;
-      lamp?: 'red' | 'green';
+      lamp?: SignalLamp;
     };
 
 /** Pass this to get the editor form; `outcome` says what Done does with a mismatch. */
@@ -80,7 +80,7 @@ export function facilityWarningText(warning: FacilityWarning, editor?: EditorWor
     case 'unchecked':
       if (!editor && warning.reason === 'signalLampMixed' && warning.lamp) {
         const subject = warning.partName ? `${warning.partName}'s` : "A signal's";
-        return `${subject} ${warning.lamp} lamp is set to two different pins on the board. Open Edit to choose one.`;
+        return `${subject} ${lampName(warning.lamp).toLowerCase()} lamp is set to two different pins on the board. Open Edit to choose one.`;
       }
       return editor
         ? "Bowties couldn't check this facility against the board. Done writes the facility's settings to the board, replacing any changes made outside Bowties."

@@ -54,9 +54,9 @@ describe('effectiveLayoutStore mismatch reads (Spec 022 / S6)', () => {
   });
 
   it('exposes a signal channel\'s board pins by channel id', () => {
-    mismatchesStore.replace({ mismatches: [], unchecked: [], pinClashes: [], signalBoardPins: { 'ch-sig': { red: 8 } } }, 1);
+    mismatchesStore.replace({ mismatches: [], unchecked: [], pinClashes: [], signalBoardPins: { 'ch-sig': [{ lamp: 'stop', pin: 8 }, { lamp: 'clear', pin: null }] } }, 1);
 
-    expect(effectiveLayoutStore.signalBoardPins('ch-sig')).toEqual({ red: 8 });
+    expect(effectiveLayoutStore.signalBoardPins('ch-sig')).toEqual([{ lamp: 'stop', pin: 8 }, { lamp: 'clear', pin: null }]);
     expect(effectiveLayoutStore.signalBoardPins('ch-other')).toBeUndefined();
   });
 
@@ -214,12 +214,12 @@ describe('effectiveLayoutStore mismatch reads (Spec 022 / S6)', () => {
 
     it('names the field by the domain role the emit stage set, not by its CDI label', () => {
       mismatchesStore.replace({ mismatches: [drift({
-        owner: { kind: 'facility', facilityId: 'f-1', name: 'Main ABS', partId: 'sig-a', role: { kind: 'signalLamp', lamp: 'red', lampIndex: 1, aspect: 'stop' } },
+        owner: { kind: 'facility', facilityId: 'f-1', name: 'Main ABS', partId: 'sig-a', role: { kind: 'signalLamp', lamp: 'stop', lampIndex: 1, aspect: 'stop' } },
       })], unchecked: [], pinClashes: [] }, 1);
 
-      expect(effectiveLayoutStore.facilityWarnings('f-1')[0]).toMatchObject({ kind: 'mismatch', label: 'Red lamp · Stop', role: { kind: 'signalLamp', lamp: 'red', lampIndex: 1, aspect: 'stop' }, partId: 'sig-a' });
+      expect(effectiveLayoutStore.facilityWarnings('f-1')[0]).toMatchObject({ kind: 'mismatch', label: 'Red lamp · Stop', role: { kind: 'signalLamp', lamp: 'stop', lampIndex: 1, aspect: 'stop' }, partId: 'sig-a' });
       expect(effectiveLayoutStore.mismatchFieldLabel(drift({
-        owner: { kind: 'facility', facilityId: 'f-1', name: 'Main ABS', role: { kind: 'signalLamp', lamp: 'red', lampIndex: 1, aspect: 'stop' } },
+        owner: { kind: 'facility', facilityId: 'f-1', name: 'Main ABS', role: { kind: 'signalLamp', lamp: 'stop', lampIndex: 1, aspect: 'stop' } },
       }))).toBe('Red lamp · Stop');
     });
 
@@ -241,7 +241,7 @@ describe('effectiveLayoutStore mismatch reads (Spec 022 / S6)', () => {
 
     it('describes pin clashes by structured claimant, its resolved part name and the board pin label', () => {
       const clash = (claimant: any) => ({ facilityId: 'f-2', entryId: 'e1', nodeKey: NODE, pin: 8, claimant });
-      const mast = { kind: 'mast', mast: 1, facility: { facilityId: 'f-1', name: 'Main ABS' }, partId: 'sig-a', lamp: 'red' };
+      const mast = { kind: 'mast', mast: 1, facility: { facilityId: 'f-1', name: 'Main ABS' }, partId: 'sig-a', lamp: 'stop' };
       const outside = { kind: 'directLamp', row: 4, description: 'Yard lamp' };
       mismatchesStore.replace({ mismatches: [], unchecked: [], pinClashes: [clash(mast), clash(outside)] }, 1);
 

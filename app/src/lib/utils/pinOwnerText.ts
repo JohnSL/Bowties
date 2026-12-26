@@ -4,8 +4,7 @@
  * user of a pin) plus the resolved name of its facility part.
  */
 import type { PinClaimant } from '$lib/api/signaling';
-
-const LAMP_WORD = { red: 'Red', green: 'Green' } as const;
+import { lampName } from './signalTypes';
 
 /** "A", "A and B", "A, B and C". */
 export function joinClaimantNames(names: string[]): string {
@@ -31,7 +30,7 @@ export function conflictSubLabel(names: string[]): string {
 export function claimantText(claimant: PinClaimant, partName: string | null): string {
   if (claimant.facility) {
     if (!partName) return claimant.facility.name;
-    const lamp = claimant.kind === 'mast' && claimant.lamp ? ` · ${LAMP_WORD[claimant.lamp]}` : '';
+    const lamp = claimant.kind === 'mast' && claimant.lamp ? ` · ${lampName(claimant.lamp)}` : '';
     return `${partName}${lamp} (${claimant.facility.name})`;
   }
   if (claimant.kind === 'directLamp') {
@@ -45,7 +44,7 @@ export function claimantText(claimant: PinClaimant, partName: string | null): st
  * rule still points there until Done rewrites it. "B3 East · Red, until Done".
  */
 export function staleOwnClaimText(partName: string, claimant: PinClaimant): string {
-  const lamp = claimant.kind === 'mast' && claimant.lamp ? ` · ${LAMP_WORD[claimant.lamp]}` : '';
+  const lamp = claimant.kind === 'mast' && claimant.lamp ? ` · ${lampName(claimant.lamp)}` : '';
   return `${partName}${lamp}, until Done`;
 }
 

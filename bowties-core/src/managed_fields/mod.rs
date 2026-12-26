@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use crate::channel_events::resolve_connector_input_path_prefix;
 use crate::facility_check::{
     compile_saved_facility, panel_pin_clashes, signal_board_pins_by_channel, CannotCheckReason, PinClash, SavedFacilityCompile,
-    SignalBoardPins, UncheckedPart,
+    SignalBoardPin, UncheckedPart,
 };
 use crate::layout::capture::flatten_tree_leaves;
 use crate::layout::channels::{ChannelBinding, InformationChannel};
@@ -302,7 +302,7 @@ pub struct LayoutCheck {
     /// Panel lamps whose pin another owner also selects. Informational only.
     pub pin_clashes: Vec<PinClash>,
     /// The pins each ABS signal channel's lamps use on its board, keyed by channel id.
-    pub signal_board_pins: HashMap<String, SignalBoardPins>,
+    pub signal_board_pins: HashMap<String, Vec<SignalBoardPin>>,
 }
 
 /// The one layout-level expectation source. Channel expectations come from

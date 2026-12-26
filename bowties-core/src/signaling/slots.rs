@@ -792,10 +792,11 @@ mod tests {
     #[test]
     fn every_edit_compiled_for_a_real_signal_lcc_tree_resolves_with_matching_kinds() {
         use crate::signaling::compiler::{
-            compile_block_signals, BlockOccupancyEvents, CompileInput, SignalWiring, TWO_DRIVER_RG_STYLE,
+            compile_block_signals, BlockOccupancyEvents, CompileInput, SignalWiring,
         };
+        use crate::signaling::lamp_set::{SignalLamp, TWO_DRIVER_RG_STYLE};
         use crate::signaling::{
-            BlockSignalsRequest, SelectedBlock, SignalAppearanceSet, SignalDriver, SignalHardwareEvidence,
+            BlockSignalsRequest, SelectedBlock, SignalHardwareEvidence,
             SignalHardwareFacts, SignalHardwareHost, SignalOutput, SignalStyle,
         };
         let mut tree = zeroed_tree();
@@ -824,11 +825,6 @@ mod tests {
             style: SignalStyle {
                 style_id: TWO_DRIVER_RG_STYLE.into(),
                 binding_kind: "signalLccRgOutputs".into(),
-                appearances: SignalAppearanceSet {
-                    stop: vec![SignalDriver::Red],
-                    approach: vec![SignalDriver::Red, SignalDriver::Green],
-                    clear: vec![SignalDriver::Green],
-                },
             },
             evidence: SignalHardwareEvidence::Complete,
             evidence_detail: None,
@@ -838,7 +834,7 @@ mod tests {
         };
         let compiled = compile_block_signals(&CompileInput {
             line,
-            wiring: vec![SignalWiring { signal_id, node_key: NODE.into(), red_output: 3, green_output: 1 }],
+            wiring: vec![SignalWiring { signal_id, node_key: NODE.into(), pins: [(SignalLamp::Stop, 3), (SignalLamp::Clear, 1)].into() }],
             hardware: SignalHardwareFacts { hosts: vec![host] },
             nodes: vec![node_slot_facts(NODE, &tree, &[])],
             occupancy: vec![BlockOccupancyEvents {

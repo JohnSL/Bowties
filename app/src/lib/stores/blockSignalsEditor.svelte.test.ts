@@ -21,7 +21,7 @@ function seed(): BlockSignalsEditSeed {
       signalNames: { 'sig-1': 'Cedar Hill East' },
       release: [],
     },
-    wiring: { 'sig-1': { nodeKey: 'node-a', redOutput: 1, greenOutput: 2 } },
+    wiring: { 'sig-1': { nodeKey: 'node-a', pins: { stop: 1, clear: 2 } } },
   };
 }
 
@@ -113,30 +113,30 @@ describe('blockSignalsEditorStore seating a lamp', () => {
   });
 
   it('places a lamp on a free pin', () => {
-    store.seatLamp('s1', 'red', 1);
-    store.seatLamp('s1', 'green', 2);
-    expect(store.wiringFor('s1')).toEqual({ nodeKey: 'node-a', redOutput: 1, greenOutput: 2 });
+    store.seatLamp('s1', 'stop', 1);
+    store.seatLamp('s1', 'clear', 2);
+    expect(store.wiringFor('s1')).toEqual({ nodeKey: 'node-a', pins: { stop: 1, clear: 2 } });
   });
 
   it('clears the lamp when its own pin is chosen again, so wiring is no longer complete', () => {
-    store.seatLamp('s1', 'red', 1);
-    store.seatLamp('s1', 'green', 2);
-    store.seatLamp('s1', 'red', 1);
-    expect(store.wiringFor('s1')).toEqual({ nodeKey: 'node-a', redOutput: null, greenOutput: 2 });
+    store.seatLamp('s1', 'stop', 1);
+    store.seatLamp('s1', 'clear', 2);
+    store.seatLamp('s1', 'stop', 1);
+    expect(store.wiringFor('s1')).toEqual({ nodeKey: 'node-a', pins: { stop: null, clear: 2 } });
     expect(store.wiringComplete).toBe(false);
   });
 
   it("swaps the lamps when the other lamp's pin is chosen", () => {
-    store.seatLamp('s1', 'red', 1);
-    store.seatLamp('s1', 'green', 2);
-    store.seatLamp('s1', 'red', 2);
-    expect(store.wiringFor('s1')).toEqual({ nodeKey: 'node-a', redOutput: 2, greenOutput: 1 });
+    store.seatLamp('s1', 'stop', 1);
+    store.seatLamp('s1', 'clear', 2);
+    store.seatLamp('s1', 'stop', 2);
+    expect(store.wiringFor('s1')).toEqual({ nodeKey: 'node-a', pins: { stop: 2, clear: 1 } });
   });
 
   it('moves the other lamp off the pin when the selected lamp had none', () => {
-    store.seatLamp('s1', 'green', 2);
-    store.seatLamp('s1', 'red', 2);
-    expect(store.wiringFor('s1')).toEqual({ nodeKey: 'node-a', redOutput: 2, greenOutput: null });
+    store.seatLamp('s1', 'clear', 2);
+    store.seatLamp('s1', 'stop', 2);
+    expect(store.wiringFor('s1')).toEqual({ nodeKey: 'node-a', pins: { stop: 2, clear: null } });
   });
 });
 
@@ -148,14 +148,14 @@ describe('blockSignalsEditorStore pins held by other signals in the edit', () =>
     store.start('Main');
     store.acceptPreview(previewWith([previewWith().signals[0], sig2]));
     store.chooseWiringNode('sig-1', '020157000001');
-    store.seatLamp('sig-1', 'red', 3);
-    store.seatLamp('sig-1', 'green', 4);
+    store.seatLamp('sig-1', 'stop', 3);
+    store.seatLamp('sig-1', 'clear', 4);
     store.chooseWiringNode('sig-2', '02.01.57.00.00.01');
   });
 
   it('names the other signal and lamp holding a pin, comparing nodes canonically', () => {
-    expect(store.pinHolder('sig-2', '020157000001', 3)).toEqual({ signalId: 'sig-1', name: 'Cedar Hill East', lamp: 'red' });
-    expect(store.pinHolder('sig-2', '020157000001', 4)).toEqual({ signalId: 'sig-1', name: 'Cedar Hill East', lamp: 'green' });
+    expect(store.pinHolder('sig-2', '020157000001', 3)).toEqual({ signalId: 'sig-1', name: 'Cedar Hill East', lamp: 'stop' });
+    expect(store.pinHolder('sig-2', '020157000001', 4)).toEqual({ signalId: 'sig-1', name: 'Cedar Hill East', lamp: 'clear' });
   });
 
   it('reports no holder for a free pin, its own pin, or another node', () => {
@@ -165,11 +165,11 @@ describe('blockSignalsEditorStore pins held by other signals in the edit', () =>
   });
 
   it('refuses to seat a lamp on a pin another signal holds', () => {
-    store.seatLamp('sig-2', 'red', 3);
-    expect(store.wiringFor('sig-2')).toMatchObject({ redOutput: null, greenOutput: null });
-    expect(store.wiringFor('sig-1')).toMatchObject({ redOutput: 3, greenOutput: 4 });
-    store.seatLamp('sig-2', 'red', 5);
-    expect(store.wiringFor('sig-2')).toMatchObject({ redOutput: 5 });
+    store.seatLamp('sig-2', 'stop', 3);
+    expect(store.wiringFor('sig-2')).toMatchObject({ pins: { stop: null, clear: null } });
+    expect(store.wiringFor('sig-1')).toMatchObject({ pins: { stop: 3, clear: 4 } });
+    store.seatLamp('sig-2', 'stop', 5);
+    expect(store.wiringFor('sig-2')).toMatchObject({ pins: { stop: 5 } });
   });
 });
 
@@ -201,20 +201,20 @@ describe('blockSignalsEditorStore released owners (E2c B1)', () => {
   it('releases an owner and places the clicked pin as one intent', () => {
     store.start('Main');
     store.chooseWiringNode('s1', '050101018800');
-    store.releaseAndPlace('s1', 'red', owner, 4);
+    store.releaseAndPlace('s1', 'stop', owner, 4);
     expect(store.released).toEqual([owner]);
-    expect(store.wiringFor('s1')).toMatchObject({ redOutput: 4, greenOutput: null });
-    store.releaseAndPlace('s1', 'green', { nodeKey: '050101018800', owner: 'Mast 3' }, 5);
-    expect(store.wiringFor('s1')).toMatchObject({ redOutput: 4, greenOutput: 5 });
+    expect(store.wiringFor('s1')).toMatchObject({ pins: { stop: 4, clear: null } });
+    store.releaseAndPlace('s1', 'clear', { nodeKey: '050101018800', owner: 'Mast 3' }, 5);
+    expect(store.wiringFor('s1')).toMatchObject({ pins: { stop: 4, clear: 5 } });
     expect(store.released).toHaveLength(2);
   });
 
   it('keeps a lamp already on the released pin instead of clearing it', () => {
     store.start('Main');
     store.chooseWiringNode('s1', '050101018800');
-    store.seatLamp('s1', 'red', 4);
-    store.releaseAndPlace('s1', 'red', owner, 4);
-    expect(store.wiringFor('s1')).toMatchObject({ redOutput: 4, greenOutput: null });
+    store.seatLamp('s1', 'stop', 4);
+    store.releaseAndPlace('s1', 'stop', owner, 4);
+    expect(store.wiringFor('s1')).toMatchObject({ pins: { stop: 4, clear: null } });
   });
 });
 
@@ -227,24 +227,24 @@ describe('blockSignalsEditorStore wiring attention', () => {
   beforeEach(() => store.reset());
 
   it('names a lamp the board shows on several pins as mixed, in place of "choose a pin", until it is picked', () => {
-    store.startEdit({ ...seed(), wiring: { 'sig-1': { nodeKey: 'node-a', redOutput: null, greenOutput: 2 } } });
-    const mixed = { kind: 'signalLampMixed' as const, signalId: 'sig-1', lamp: 'red' as const, pins: [{ pin: 1, aspects: ['stop' as const] }, { pin: 3, aspects: ['clear' as const] }] };
+    store.startEdit({ ...seed(), wiring: { 'sig-1': { nodeKey: 'node-a', pins: { stop: null, clear: 2 } } } });
+    const mixed = { kind: 'signalLampMixed' as const, signalId: 'sig-1', lamp: 'stop' as const, pins: [{ pin: 1, aspects: ['stop' as const] }, { pin: 3, aspects: ['clear' as const] }] };
     store.acceptPreview({ ...previewWith(), issues: [mixed] });
     expect(store.wiringAttentionFor('sig-1')).toEqual([{ kind: 'mixed', issue: mixed }]);
-    store.seatLamp('sig-1', 'red', 3);
+    store.seatLamp('sig-1', 'stop', 3);
     expect(store.wiringAttentionFor('sig-1')).toEqual([]);
   });
 
   it('flags an unwired signal: Wiring needs attention and the signal names what is missing', () => {
-    store.startEdit({ ...seed(), wiring: { 'sig-1': { nodeKey: 'node-a', redOutput: 1, greenOutput: 2 } } });
+    store.startEdit({ ...seed(), wiring: { 'sig-1': { nodeKey: 'node-a', pins: { stop: 1, clear: 2 } } } });
     store.acceptPreview(twoSignals());
     expect(store.steps[3].status).toBe('needsWork');
     expect(store.wiringAttentionFor('sig-2')).toEqual([{ kind: 'missing', what: 'signalLcc' }]);
     expect(store.wiringAttentionFor('sig-1')).toEqual([]);
     expect(store.wiringAttentionCounts).toEqual({ 'sig-2': 1 });
     store.chooseWiringNode('sig-2', 'node-a');
-    store.seatLamp('sig-2', 'green', 3);
-    expect(store.wiringAttentionFor('sig-2')).toEqual([{ kind: 'missing', what: 'redPin' }]);
+    store.seatLamp('sig-2', 'clear', 3);
+    expect(store.wiringAttentionFor('sig-2')).toEqual([{ kind: 'missing', what: 'pin', lamp: 'stop' }]);
   });
 
   it('is not complete when wiring is complete but the accepted check has an issue for a signal', () => {
@@ -262,8 +262,8 @@ describe('blockSignalsEditorStore wiring attention', () => {
     store.startEdit({
       ...seed(),
       wiring: {
-        'sig-1': { nodeKey: 'node-a', redOutput: 1, greenOutput: 2 },
-        'sig-2': { nodeKey: 'node-a', redOutput: 3, greenOutput: 4 },
+        'sig-1': { nodeKey: 'node-a', pins: { stop: 1, clear: 2 } },
+        'sig-2': { nodeKey: 'node-a', pins: { stop: 3, clear: 4 } },
       },
     });
     store.acceptPreview(twoSignals());
@@ -279,7 +279,7 @@ describe('blockSignalsEditorStore wiring attention', () => {
   });
 
   it('counts wired signals and finds the next signal needing attention, wrapping', () => {
-    store.startEdit({ ...seed(), wiring: { 'sig-1': { nodeKey: 'node-a', redOutput: 1, greenOutput: 2 } } });
+    store.startEdit({ ...seed(), wiring: { 'sig-1': { nodeKey: 'node-a', pins: { stop: 1, clear: 2 } } } });
     store.acceptPreview(twoSignals());
     expect(store.signalCount).toBe(2);
     expect(store.wiredCount).toBe(1);

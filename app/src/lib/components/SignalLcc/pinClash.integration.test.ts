@@ -63,7 +63,7 @@ describe('ABS wiring step with a pin clash', () => {
     style: {
       styleId: 'two-driver-rg-signal',
       bindingKind: 'signalLccRgOutputs',
-      appearances: { stop: ['red'], approach: ['red', 'green'], clear: ['green'] },
+
     },
     evidence: 'complete',
     outputs: [
@@ -84,7 +84,7 @@ describe('ABS wiring step with a pin clash', () => {
         view: fakeView({
           step: 'wiring',
           outputHosts: [HOST],
-          wiringFor: () => ({ nodeKey: ABS_NODE, redOutput: 7, greenOutput: null }),
+          wiringFor: () => ({ nodeKey: ABS_NODE, pins: { stop: 7, clear: null } }),
           wiringAttentionFor: () => [{
             kind: 'issue',
             issue: {

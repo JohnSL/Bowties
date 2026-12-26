@@ -30,8 +30,9 @@ use crate::node_key::NodeKey;
 use crate::node_tree::NodeConfigTree;
 use crate::signaling::compiler::{
     aspect_events_of, link_address_of, mast_lamp_selection_paths, scope_issues, usable, NodeConfigEdit,
-    NodeSlotFacts, SignalLamp, SignalWiring,
+    NodeSlotFacts, SignalWiring,
 };
+use crate::signaling::lamp_set::{LampPins, LampSet, SignalLamp};
 use crate::signaling::outputs::{mast_lamp_board_pins, signal_lamp_records};
 use crate::signaling::detection::block_occupancy_events;
 use crate::signaling::emit::{emit_block_signals, BlockSignalsEmitInput, NextSignalEmit, SignalEmit};
@@ -165,36 +166,31 @@ pub fn saved_signal_boards_from_layout(layout: &LayoutState, facility_id: &str) 
         .collect()
 }
 
-/// The pin each lamp of a signal uses on its board: a lamp shows one only when
+/// The pin one lamp of a signal uses on its board: a lamp shows one only when
 /// the board settles it on a single pin. Derived from the board, never saved.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SignalBoardPins {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub red: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub green: Option<u32>,
+pub struct SignalBoardPin {
+    pub lamp: SignalLamp,
+    pub pin: Option<u32>,
 }
 
-/// The board pins of one saved signal's recorded mast, read from the effective
-/// tree ([`mast_lamp_board_pins`]). `None` when the board's tree is not loaded.
-fn signal_board_pins(layout: &LayoutState, signal: &crate::layout::facilities::SignalRecord) -> Option<SignalBoardPins> {
+/// The board pins of one saved signal's recorded mast, one entry per lamp in
+/// lamp-set order, read from the effective tree ([`mast_lamp_board_pins`]).
+/// `None` when the board's tree is not loaded.
+fn signal_board_pins(layout: &LayoutState, signal: &crate::layout::facilities::SignalRecord) -> Option<Vec<SignalBoardPin>> {
     let key = NodeKey::parse(&signal.resources.node_key).ok()?;
     let tree = layout.effective_config_tree(&key)?;
-    let lamps = mast_lamp_board_pins(&tree, signal.resources.mast);
-    let pin_of = |lamp: SignalLamp| {
-        let lamp = lamps.iter().find(|l| l.lamp == lamp)?;
-        match lamp.pins.as_slice() {
-            [only] => Some(only.pin),
-            _ => None,
-        }
-    };
-    Some(SignalBoardPins { red: pin_of(SignalLamp::Red), green: pin_of(SignalLamp::Green) })
+    let pins = mast_lamp_board_pins(&tree, signal.resources.mast)
+        .into_iter()
+        .map(|board| SignalBoardPin { lamp: board.lamp, pin: board.settled_pin() })
+        .collect();
+    Some(pins)
 }
 
 /// Board pins of every saved ABS signal, keyed by the signal's channel id, for
 /// the channel listing. A signal with no loaded board tree has no entry.
-pub fn signal_board_pins_by_channel(layout: &LayoutState) -> HashMap<String, SignalBoardPins> {
+pub fn signal_board_pins_by_channel(layout: &LayoutState) -> HashMap<String, Vec<SignalBoardPin>> {
     layout
         .effective_facilities()
         .facilities
@@ -213,10 +209,7 @@ pub fn signal_board_pins_by_channel(layout: &LayoutState) -> HashMap<String, Sig
 pub struct SavedSignalWiring {
     pub signal_id: String,
     pub node_key: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub red_output: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub green_output: Option<u32>,
+    pub pins: LampPins,
 }
 
 /// The one mapping from a saved Automatic Block Signals record and its channel
@@ -265,12 +258,12 @@ pub fn saved_block_signals_input(
             let channel = channels.iter().find(|c| c.id == signal.channel_id)?;
             match &channel.binding {
                 ChannelBinding::SignalLccRgOutputs { node_key, .. } => {
-                    let pins = signal_board_pins(layout, signal).unwrap_or_default();
+                    let board = signal_board_pins(layout, signal).unwrap_or_default();
+                    let pins = board.into_iter().filter_map(|b| Some((b.lamp, b.pin?))).collect();
                     Some(SavedSignalWiring {
                         signal_id: signal.signal_id.clone(),
                         node_key: node_key.clone(),
-                        red_output: pins.red,
-                        green_output: pins.green,
+                        pins,
                     })
                 }
                 _ => None,
@@ -328,6 +321,15 @@ fn block_signals_node_keys(layout: &LayoutState, facility: &Facility, record: &B
         }
     }
     keys
+}
+
+/// The LED color that names a lamp in an explanation.
+fn lamp_color(lamp: SignalLamp) -> &'static str {
+    match lamp {
+        SignalLamp::Stop => "red",
+        SignalLamp::Clear => "green",
+        SignalLamp::Unused => "unused",
+    }
 }
 
 /// Whether a saved signal's lamp is set to several different pins on its board
@@ -401,15 +403,13 @@ fn compile_block_signals_record(
                 part: None,
             });
         };
-        match (saved.red_output, saved.green_output) {
-            (Some(red_output), Some(green_output)) => Ok(SignalWiring {
+        match LampSet::TwoLed.lamps().iter().copied().find(|lamp| !saved.pins.contains_key(lamp)) {
+            None => Ok(SignalWiring {
                 signal_id: saved.signal_id.clone(),
                 node_key: saved.node_key.clone(),
-                red_output,
-                green_output,
+                pins: saved.pins.clone(),
             }),
-            (red, _) => {
-                let lamp = if red.is_none() { SignalLamp::Red } else { SignalLamp::Green };
+            Some(lamp) => {
                 let reason = if lamp_is_mixed(layout, record, &signal.signal_id, lamp) {
                     CannotCheckReason::SignalLampMixed
                 } else {
@@ -419,7 +419,7 @@ fn compile_block_signals_record(
                     reason,
                     detail: format!(
                         "The {} lamp of {} is not on a single output pin of its board.",
-                        if red.is_none() { "red" } else { "green" },
+                        lamp_color(lamp),
                         signal.name
                     ),
                     part: Some(UncheckedPart { part_id: signal.signal_id.clone(), lamp }),
@@ -513,8 +513,7 @@ fn compile_block_signals_record(
             signal_id: signal.signal_id.clone(),
             name: signal.name.clone(),
             node_key: wired.node_key.clone(),
-            red_output: wired.red_output,
-            green_output: wired.green_output,
+            pins: wired.pins.clone(),
             mast: resources.mast,
             first_logic: group.first,
             occupancy,

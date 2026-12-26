@@ -2,7 +2,7 @@
 
 Branch: 024-abs-heads-both-directions
 Generated: 2026-12-25
-Status: 0/8 slices complete
+Status: 1/8 slices complete
 
 Source: [plan.md](plan.md) (Architecture Assessment), [spec.md](spec.md), [data-model.md](data-model.md), [contracts/tauri-ipc.md](contracts/tauri-ipc.md). Bench steps are in [quickstart.md](quickstart.md).
 
@@ -90,7 +90,7 @@ flowchart LR
 
 | # | Slice title | Label | Blocked by | Status |
 |---|---|---|---|---|
-| S1 | Name lamps by aspect and keep one lamp table | REFACTOR | None | sketched |
+| S1 | Name lamps by aspect and keep one lamp table | REFACTOR | None | done |
 | S2 | Build a three-LED searchlight facility | HITL (bench) | S1 | sketched |
 | S3 | Wire a head by picking a header | AFK | S2 | sketched |
 | S4 | Offer color, position and color position lights | AFK, then bench | S2 + S3 | sketched |
@@ -106,12 +106,26 @@ S4 waits for S3 because the Story 1 bench and the user guide use headers.
 **Intent**: Invariant preserved: two-LED facilities look, save and configure boards exactly as before.
 **Boundary**: Component → Store → Orchestrator → API → Backend command → Core
 **Blocked by**: None
-**Status**: sketched
+**Status**: done (validated by the user in the app, 2026-12-26)
+**Complexity**: large (wide rename, no new behavior)
+**User stories**: groundwork for US1
 
 **Acceptance criteria**:
-- [ ] A two-block, two-LED facility produces the same full list of board edits before and after
-- [ ] Wiring, the facility card, channels panel, node overview and re-read messages still say "Red" and "Green"
-- [ ] Existing layouts open with no unsaved changes
+- [x] A two-block, two-LED facility produces the same full list of board edits before and after
+- [x] Wiring, the facility card, channels panel, node overview and re-read messages still say "Red" and "Green"
+- [x] Existing layouts open with no unsaved changes
+
+**Left to S2**: `SignalType`, the third lamp, the preview's `lampSet`, `outputHosts[].styles`, and taking the style from the type. Nothing in S1 would read them.
+
+**Tasks**:
+- [x] S1-T1: Invariant test: the full ordered edit list of a two-block, two-LED facility is pinned as literal paths and values, passes before the rename and is not edited by it
+- [x] S1-T2: Core: add `signaling/lamp_set.rs` (`SignalLamp` stop/clear/unused, lamp order, lamps lit per aspect, channel style, `LampPins`); the recipe, emit, board reader, node-read list and field roles all read it
+- [x] S1-T3: Core: `SignalWiring`, `SignalBindingSelection`, `SavedSignalWiring` carry `pins` by lamp; `signalBoardPins` becomes an ordered `{ lamp, pin }[]`
+- [x] S1-T4: Core and profile: delete `signalAppearances` from the Signal LCC profile, with `SignalAppearanceMap`, `SignalDriver`, `SignalAppearanceSet` and `SignalAppearance`; the profile declares the supported style only
+- [x] S1-T5: Backend: `signaling`, `reread` and `facility_seed` payloads follow; JSON tests pin the new shapes
+- [x] S1-T6: Frontend: API types, editor store, orchestrator, facade and components use lamps by aspect; one `utils/signalTypes.ts` owns the names "Red" and "Green" in place of three copies
+- [x] S1-T7: Docs: ADR-0013 extension (one lamp table, replaces the 2026-11-08 profile appearance map); `aiwiki/owners.md`, `seams.md`
+- [x] S1-T8: Validate: complete test runner green, `npm run check` 0 errors, no old lamp field names or duplicate lamp-name tables left
 
 ### S2: Build a three-LED searchlight facility [HITL]
 
@@ -132,6 +146,11 @@ S4 waits for S3 because the Story 1 bench and the user guide use headers.
 - [ ] The signal type can't be changed on a saved facility yet
 
 **Architecture note** *(HITL, new pattern)*: Makes the lamp set the only source for writing, reading and channel style, and adds the layer-matched reader, so a wrong lamp set can't be paired with a board. Raises the manifest to version 7 and the facilities document to 4.0, because an older Bowties would read a three-pin facility as two-LED.
+
+**From S1**:
+- `LampSet::TwoLed` is named directly in `compiler.rs`, `outputs.rs`, `signaling/mod.rs` and `facility_check/mod.rs`. Each of these must take the set from the facility's signal type.
+- `lamp_color` in `facility_check/mod.rs` puts "red" or "green" in the can't-check detail text. It needs a word for the Approach lamp.
+- `SIGNAL_LAMPS` and `lampName` in `utils/signalTypes.ts` cover only two lamps. The editor and the Wiring step loop over the list, so the change stays in one place. Some fixed texts in `wiringText.ts` still say "a red and a green pin".
 
 ### S3: Wire a head by picking a header [AFK]
 
@@ -232,3 +251,5 @@ S4 waits for S3 because the Story 1 bench and the user guide use headers.
 - [ ] Adding or removing a direction shows in the Save toolbar and the close prompt, and Discard restores it
 - [ ] Removing the facility resets its masts and Logic and frees all its pins
 - [ ] The Story 4 bench passes, and the user guide describes both directions
+
+<!-- Session: 2026-12-25 — Completed S1, validated by the user 2026-12-26. Next: S2 (HITL: present the architecture and decisions before tasking). -->

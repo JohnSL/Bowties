@@ -56,7 +56,7 @@ const PANEL = {
 } as unknown as Facility;
 
 /** B3 East's red lamp, which the board now has on #8 (saved on #10), and a Panel lamp for B4 also on #8. */
-const MAST: PinClaimant = { kind: 'mast', mast: 1, lamp: 'red', facility: { facilityId: 'f-1', name: 'Test' }, partId: 'sig-a' };
+const MAST: PinClaimant = { kind: 'mast', mast: 1, lamp: 'stop', facility: { facilityId: 'f-1', name: 'Test' }, partId: 'sig-a' };
 const LAMP: PinClaimant = { kind: 'directLamp', row: 8, facility: { facilityId: 'p-1', name: 'Test Panel' }, partId: 'e1' };
 const CLASH: PinClashDto = { facilityId: 'p-1', entryId: 'e1', nodeKey: BOARD_NODE, pin: 8, claimant: MAST };
 
@@ -66,7 +66,7 @@ const hostWith = (eight: PinClaimant[]): SignalOutputHost => ({
   style: {
     styleId: 'two-driver-rg-signal',
     bindingKind: 'signalLccRgOutputs',
-    appearances: { stop: ['red'], approach: ['red', 'green'], clear: ['green'] },
+
   },
   evidence: 'complete',
   outputs: [
@@ -76,11 +76,11 @@ const hostWith = (eight: PinClaimant[]): SignalOutputHost => ({
   ],
 });
 
-const MOVED_RED: SignalLampPreview = { lamp: 'red', pins: [{ pin: 8, aspects: ['stop', 'approach', 'clear'] }], savedPin: 10 };
+const MOVED_RED: SignalLampPreview = { lamp: 'stop', pins: [{ pin: 8, aspects: ['stop', 'approach', 'clear'] }], savedPin: 10 };
 const MIXED_RED: SignalLampPreview = {
-  lamp: 'red', pins: [{ pin: 8, aspects: ['stop'] }, { pin: 10, aspects: ['approach', 'clear'] }],
+  lamp: 'stop', pins: [{ pin: 8, aspects: ['stop'] }, { pin: 10, aspects: ['approach', 'clear'] }],
 };
-const GREEN: SignalLampPreview = { lamp: 'green', pins: [{ pin: 7, aspects: ['clear'] }], savedPin: 7 };
+const GREEN: SignalLampPreview = { lamp: 'clear', pins: [{ pin: 7, aspects: ['clear'] }], savedPin: 7 };
 const MIXED_TEXT = 'Red is set to two different pins on the board: #8 H2-L for Stop and #10 H3-Y for Approach and Clear. Choose one pin for Red.';
 
 beforeEach(() => {
@@ -96,7 +96,7 @@ beforeEach(() => {
 });
 
 interface Scenario {
-  redPin: number | null;
+  stopPin: number | null;
   redLamp: SignalLampPreview;
   eight: PinClaimant[];
   clash?: boolean;
@@ -106,10 +106,10 @@ interface Scenario {
 
 const UNCHECKED_MIXED = {
   facilityId: 'f-1', name: 'Test', nodeKeys: [BOARD_NODE], reason: 'signalLampMixed' as const, detail: 'mixed',
-  partId: 'sig-a', lamp: 'red' as const,
+  partId: 'sig-a', lamp: 'stop' as const,
 };
 
-async function openAbs({ redPin, redLamp, eight, clash, uncheckedMixed }: Scenario) {
+async function openAbs({ stopPin, redLamp, eight, clash, uncheckedMixed }: Scenario) {
   mismatchesStore.replace({ mismatches: [], unchecked: uncheckedMixed ? [UNCHECKED_MIXED] : [], pinClashes: clash ? [CLASH] : [] }, 1);
   getFacilityEditSeedMock.mockResolvedValue({
     kind: 'blockSignals',
@@ -120,16 +120,16 @@ async function openAbs({ redPin, redLamp, eight, clash, uncheckedMixed }: Scenar
       settings: { aspects: 3, turnoutNotLined: 'stop', approachLighting: 'alwaysLit' },
       signalOverrides: [], signalNames: {}, release: [],
     },
-    wiring: [{ signalId: 'sig-a', nodeKey: BOARD_NODE, redOutput: redPin, greenOutput: 7 }],
+    wiring: [{ signalId: 'sig-a', nodeKey: BOARD_NODE, pins: { stop: stopPin, clear: 7 } }],
   });
   // The core reports a mixed lamp only while the user has not picked its pin.
   previewBlockSignalsMock.mockImplementation(async (request: BlockSignalsPreviewRequest) => {
-    const picked = request.bindings?.find((b) => b.signalId === 'sig-a')?.redOutput;
+    const picked = request.bindings?.find((b) => b.signalId === 'sig-a')?.pins.stop;
     return {
       ...previewWith([{ ...SIGNAL, signalId: 'sig-a', name: 'B3 East', lamps: [redLamp, GREEN] }]),
       outputHosts: [hostWith(eight)],
       issues: redLamp.pins.length > 1 && picked === undefined
-        ? [{ kind: 'signalLampMixed', signalId: 'sig-a', lamp: 'red', pins: redLamp.pins }]
+        ? [{ kind: 'signalLampMixed', signalId: 'sig-a', lamp: 'stop', pins: redLamp.pins }]
         : [],
     };
   });
@@ -154,7 +154,7 @@ const pin = (re: RegExp) => screen.getByRole('button', { name: re });
 const done = () => screen.getByRole('button', { name: 'Done' });
 
 describe('a lamp the board moved to a pin another facility also uses', () => {
-  const CLASHED: Scenario = { redPin: 8, redLamp: MOVED_RED, eight: [MAST, LAMP], clash: true };
+  const CLASHED: Scenario = { stopPin: 8, redLamp: MOVED_RED, eight: [MAST, LAMP], clash: true };
 
   it('selects the board pin in conflict, names the saved pin in the lamp pane, and disables Done', async () => {
     const lamps = await openAbs(CLASHED);
@@ -190,7 +190,7 @@ describe('a lamp the board moved to a pin another facility also uses', () => {
 
 describe('a lamp the board moved to a pin nothing else uses', () => {
   it('shows no mismatch or "Done puts back" warning, and Done is enabled', async () => {
-    const lamps = await openAbs({ redPin: 8, redLamp: MOVED_RED, eight: [MAST] });
+    const lamps = await openAbs({ stopPin: 8, redLamp: MOVED_RED, eight: [MAST] });
     await waitFor(() => expect(done()).toBeEnabled());
     expect(pin(/^#8 H2-L/)).toHaveClass('selected');
     expect(screen.queryByText(/Done puts back/)).toBeNull();
@@ -200,7 +200,7 @@ describe('a lamp the board moved to a pin nothing else uses', () => {
 });
 
 describe('a lamp the board shows on two pins', () => {
-  const MIXED: Scenario = { redPin: null, redLamp: MIXED_RED, eight: [MAST] };
+  const MIXED: Scenario = { stopPin: null, redLamp: MIXED_RED, eight: [MAST] };
 
   it('highlights both pins as the lamp\'s, marks the lamp, says what each pin does, and disables Done', async () => {
     const lamps = await openAbs(MIXED);

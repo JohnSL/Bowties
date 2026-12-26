@@ -1,8 +1,9 @@
 /** Product wording for the problems found when checking the signals' wiring. */
-import type { ComposeIssue, ComposeIssueCode, SignalOutputHost } from '$lib/api/signaling';
+import type { ComposeIssue, ComposeIssueCode, SignalLamp, SignalOutputHost } from '$lib/api/signaling';
 import type { WiringAttentionItem } from '$lib/stores/blockSignalsEditor.svelte';
 import type { ClaimantNaming } from '$lib/utils/pinOwnerText';
 import { outputInUseText, signalLampMixedText } from '$lib/utils/wiringIssueText';
+import { lampName } from '$lib/utils/signalTypes';
 import type { FacilityWarning } from '$lib/utils/facilityWarningText';
 
 /** Issues worded from the Logic numbers they name, so they are not in `ISSUE_TEXT`. */
@@ -36,7 +37,7 @@ const ISSUE_TEXT: Record<Exclude<ComposeIssueCode, LogicIssueCode | DetailIssueC
  * The lamp a mismatch warning is about, from the structured role its emit stage set; null for a
  * warning about the signal as a whole (an unused lamp, a panel field, no role).
  */
-export function lampOfWarning(warning: FacilityWarning): 'red' | 'green' | null {
+export function lampOfWarning(warning: FacilityWarning): SignalLamp | null {
   if (warning.kind !== 'mismatch' || warning.role?.kind !== 'signalLamp') return null;
   return warning.role.lamp === 'unused' ? null : warning.role.lamp;
 }
@@ -68,15 +69,15 @@ function logicIssueText(issue: ComposeIssue & { code: LogicIssueCode }): string 
 /** Names facilities only, for a caller that cannot resolve parts. */
 const NO_PARTS: ClaimantNaming = { partName: () => null };
 
-const MISSING_TEXT: Record<Extract<WiringAttentionItem, { kind: 'missing' }>['what'], string> = {
-  signalLcc: 'Choose a Signal LCC for this signal.',
-  redPin: 'Choose a pin for the red lamp.',
-  greenPin: 'Choose a pin for the green lamp.',
-};
+function missingText(item: Extract<WiringAttentionItem, { kind: 'missing' }>): string {
+  return item.what === 'signalLcc'
+    ? 'Choose a Signal LCC for this signal.'
+    : `Choose a pin for the ${lampName(item.lamp).toLowerCase()} lamp.`;
+}
 
 /** One Wiring attention item in words: a missing choice or a check issue. */
 export function attentionText(item: WiringAttentionItem, outputs: SignalOutputHost['outputs'], naming: ClaimantNaming = NO_PARTS): string {
-  if (item.kind === 'missing') return MISSING_TEXT[item.what];
+  if (item.kind === 'missing') return missingText(item);
   if (item.kind === 'mixed') return signalLampMixedText(item.issue.lamp, item.issue.pins, outputs);
   return issueText(item.issue, outputs, naming);
 }

@@ -79,8 +79,8 @@ async function stageTwoBoardFacility() {
     name: 'Cedar Hill',
     line: { facilityId: 'abs-1', facilityName: 'Cedar Hill' } as never,
     wiring: [
-      { signalId: 's1', nodeKey: WEST, redOutput: 1, greenOutput: 2 },
-      { signalId: 's2', nodeKey: EAST, redOutput: 1, greenOutput: 2 },
+      { signalId: 's1', nodeKey: WEST, pins: { stop: 1, clear: 2 } },
+      { signalId: 's2', nodeKey: EAST, pins: { stop: 1, clear: 2 } },
     ],
     signals: [
       { signalId: 's1', name: 'Signal West', protectedBlock: 'b1' },

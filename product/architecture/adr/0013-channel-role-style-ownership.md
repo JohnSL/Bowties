@@ -82,6 +82,8 @@ This extension does not change the channel schema, the role/style/ownership deco
 
 ## 2026-11-08 extension: transient Automatic Block Signals indication selection
 
+_Amended: the board owns the pins (2026-12-21), and core owns which lamps each aspect lights (2026-12-25)._
+
 Automatic Block Signals S2 adds `signal-indication` to the existing role universe and
 `signalLccRgOutputs { nodeKey, greenOutput, redOutput }` to the existing
 binding union. They describe one semantic signal indication, not two
@@ -254,3 +256,13 @@ The 2026-11-25 principle now covers ABS signal lamps too. A lamp is a place in t
 Rejected:
 - Keeping the stored pins and copying the board's pin into them. That leaves two copies of one fact, the copy step would stage a draft from a read path, and a stored pair cannot hold a mixed lamp.
 - Deciding mixed or conflict in the frontend. That would be a second Done gate.
+
+## 2026-12-25 extension: one lamp table in core, lamps named by aspect (Spec 024 S1)
+
+Core `signaling::lamp_set` is the only table of a signal's lamps: which lamps it has and in what order, which of them each aspect lights, and the channel style it is saved as. The mast writer, the board-pin reader, the node-read list and the field roles all read it. `MAST_RECIPE` keeps only each rule's aspect, Rule Name and Track Speed.
+
+This replaces the profile-owned appearance map of the 2026-11-08 extension. `signalAppearances` is removed from the Signal LCC profile and from the profile schema. The profile still declares which signal styles a board supports, because that is a fact about the hardware. Which lamp shows Stop is a fact about the signal, and the recipe, not the profile, always decided what was written to the board. The original rejection of styles in code therefore still holds for hardware metadata.
+
+A lamp is named by the aspect it shows (`stop`, `clear`), not by its color. Pins travel as a map from lamp to pin, and a missing entry means no pin. "Red" and "Green" are display text, which the frontend owns in `utils/signalTypes.ts`. Nothing saved to disk changes: the style ID, channels and facility record are as before.
+
+Rejected: keeping the map in the profile and making the recipe read it. A profile could then declare lamps that the recipe, the reader and the wiring steps cannot handle, and every reader of a board would need the profile to interpret a mast.

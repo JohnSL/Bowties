@@ -76,8 +76,7 @@ export interface SignalBindingSelection {
   role: 'signal-indication';
   style: 'two-driver-rg-signal';
   binding: Extract<ChannelBinding, { kind: 'signalLccRgOutputs' }>;
-  greenOutput?: number;
-  redOutput?: number;
+  pins: LampPins;
 }
 
 /** An untracked owner named for release; the backend never releases one that is not listed. */
@@ -95,11 +94,6 @@ export interface SignalOutputHost {
   style: {
     styleId: 'two-driver-rg-signal';
     bindingKind: 'signalLccRgOutputs';
-    appearances: {
-      stop: Array<'red' | 'green'>;
-      approach: Array<'red' | 'green'>;
-      clear: Array<'red' | 'green'>;
-    };
   };
   evidence: 'complete' | 'unavailable' | 'invalid';
   evidenceDetail?: string;
@@ -124,7 +118,7 @@ export interface PinClaimantFacility {
  * `partId` is the facility part (ABS signalId, Panel entryId) the claim belongs to.
  */
 export type PinClaimant =
-  | { kind: 'mast'; mast: number; facility?: PinClaimantFacility; partId?: string; lamp?: 'red' | 'green' }
+  | { kind: 'mast'; mast: number; facility?: PinClaimantFacility; partId?: string; lamp?: SignalLamp }
   | { kind: 'directLamp'; row: number; facility?: PinClaimantFacility; partId?: string; description?: string };
 
 export type NextSignal =
@@ -189,9 +183,13 @@ export type ProposalIssue =
   }
   | { kind: 'unsupportedSignalStyle'; signalId: string; style: string; nodeKey: string }
   | { kind: 'unavailableSignalHardware'; signalId: string; reason: string }
-  | { kind: 'signalLampMixed'; signalId: string; lamp: LampColor; pins: LampPinReading[] };
+  | { kind: 'signalLampMixed'; signalId: string; lamp: SignalLamp; pins: LampPinReading[] };
 
-export type LampColor = 'red' | 'green';
+/** A lamp of a signal, named by the aspect it shows on its own. */
+export type SignalLamp = 'stop' | 'clear';
+
+/** The pin chosen for each lamp; a lamp with no pin is absent. */
+export type LampPins = Partial<Record<SignalLamp, number>>;
 
 /** One pin a lamp's rules select on the board, with the aspects that light it there. */
 export interface LampPinReading {
@@ -201,7 +199,7 @@ export interface LampPinReading {
 
 /** How the board shows one lamp: one pin settled, several mixed, none unset. */
 export interface SignalLampPreview {
-  lamp: LampColor;
+  lamp: SignalLamp;
   pins: LampPinReading[];
   /** The lamp's pin as of the last Save; present only when that reading was settled. */
   savedPin?: number;
@@ -246,12 +244,11 @@ export async function previewBlockSignals(
   return invoke<BlockSignalsPreview>('preview_block_signals', { request });
 }
 
-/** The red/green wiring chosen for one signal. */
+/** The wiring chosen for one signal. */
 export interface SignalWiring {
   signalId: string;
   nodeKey: string;
-  redOutput: number;
-  greenOutput: number;
+  pins: LampPins;
 }
 
 /** An unsaved configuration edit, keyed as the draft store keys it. */

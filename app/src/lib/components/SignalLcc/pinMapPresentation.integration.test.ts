@@ -56,7 +56,7 @@ const PANEL = {
 } as unknown as Facility;
 
 /** The ABS signal's red lamp (mast 1) and the Panel's lamp for block B4, both on #8. */
-const MAST: PinClaimant = { kind: 'mast', mast: 1, lamp: 'red', facility: { facilityId: 'f-1', name: 'Test' }, partId: 'sig-a' };
+const MAST: PinClaimant = { kind: 'mast', mast: 1, lamp: 'stop', facility: { facilityId: 'f-1', name: 'Test' }, partId: 'sig-a' };
 const LAMP: PinClaimant = { kind: 'directLamp', row: 8, facility: { facilityId: 'p-1', name: 'Test Panel' }, partId: 'e1' };
 const CLASH: PinClashDto = { facilityId: 'p-1', entryId: 'e1', nodeKey: BOARD_NODE, pin: 8, claimant: MAST };
 
@@ -69,7 +69,7 @@ const HOST: SignalOutputHost = {
   style: {
     styleId: 'two-driver-rg-signal',
     bindingKind: 'signalLccRgOutputs',
-    appearances: { stop: ['red'], approach: ['red', 'green'], clear: ['green'] },
+
   },
   evidence: 'complete',
   outputs: [
@@ -122,7 +122,7 @@ async function openAbsLampPane() {
       settings: { aspects: 3, turnoutNotLined: 'stop', approachLighting: 'alwaysLit' },
       signalOverrides: [], signalNames: {}, release: [],
     },
-    wiring: [{ signalId: 'sig-a', nodeKey: BOARD_NODE, redOutput: 8, greenOutput: 7 }],
+    wiring: [{ signalId: 'sig-a', nodeKey: BOARD_NODE, pins: { stop: 8, clear: 7 } }],
   });
   previewBlockSignalsMock.mockResolvedValue({
     ...previewWith([{ ...SIGNAL, signalId: 'sig-a', name: 'B3 East' }]),

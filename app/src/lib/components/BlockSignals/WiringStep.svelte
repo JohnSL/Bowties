@@ -5,7 +5,8 @@
    * and green lamps, with the problems the last check found. It renders the
    * store's view and emits wiring intents; the check itself is the store's.
    */
-  import type { SignalOutputHost } from '$lib/api/signaling';
+  import type { SignalLamp, SignalOutputHost } from '$lib/api/signaling';
+  import { SIGNAL_LAMPS, lampName } from '$lib/utils/signalTypes';
   import { canonicalizeNodeId } from '$lib/utils/nodeRoster';
   import type { NodeConfigTree } from '$lib/types/nodeTree';
   import { effectiveLayoutStore } from '$lib/layout';
@@ -29,9 +30,6 @@
   import { aspectDisplayNames, lampPinConflictText, savedPinNoteText, type IssueNaming } from '$lib/utils/wiringIssueText';
   import { pinLegend, pinView, type PinHold, type PinViewContext } from '$lib/utils/pinView';
 
-  type Lamp = 'red' | 'green';
-  const LAMPS: Array<[Lamp, string]> = [['red', 'Red'], ['green', 'Green']];
-
   let {
     view,
     actions,
@@ -49,14 +47,14 @@
   } = $props();
 
   /** The lamp the user picked to place next; otherwise the first lamp still without a pin. */
-  let pickedLamp = $state<Lamp | null>(null);
+  let pickedLamp = $state<SignalLamp | null>(null);
 
   const signals = $derived(view.preview?.signals ?? []);
   const signal = $derived(signals.find((candidate) => candidate.signalId === selectedSignalId) ?? signals[0]);
   const wiring = $derived(signal ? view.wiringFor(signal.signalId) : null);
   const host = $derived(view.outputHosts.find((candidate) => candidate.nodeKey === wiring?.nodeKey));
-  const pinOf = (lamp: Lamp) => (lamp === 'red' ? wiring?.redOutput : wiring?.greenOutput) ?? null;
-  const selectedLamp = $derived<Lamp>(pickedLamp ?? (pinOf('red') === null || pinOf('green') !== null ? 'red' : 'green'));
+  const pinOf = (lamp: SignalLamp) => wiring?.pins[lamp] ?? null;
+  const selectedLamp = $derived<SignalLamp>(pickedLamp ?? SIGNAL_LAMPS.find((lamp) => pinOf(lamp) === null) ?? SIGNAL_LAMPS[0]);
   const evidenceText = (h: SignalOutputHost): string =>
     h.evidence === 'unavailable'
       ? [`This Signal LCC's configuration hasn't been read yet, so its pins can't be shown.`, h.evidenceDetail].filter(Boolean).join(' ')
@@ -66,7 +64,7 @@
   const attention = $derived(signal ? view.wiringAttentionFor(signal.signalId) : []);
   const nextUnwiredId = $derived(signal ? view.nextAttentionSignalId(signal.signalId) : null);
   /** The lamp's mixed board reading, while it has no pick. */
-  const mixedOf = (lamp: Lamp) => {
+  const mixedOf = (lamp: SignalLamp) => {
     const item = attention.find((candidate) => candidate.kind === 'mixed' && candidate.issue.lamp === lamp);
     return item?.kind === 'mixed' ? item.issue : null;
   };
@@ -80,7 +78,7 @@
   );
   /** The selected lamp's note when the board has moved its pin off the saved one (the board's pin is kept). */
   const savedPinNotes = $derived<PartMessage[]>(
-    (['red', 'green'] as const).flatMap((lamp) => {
+    SIGNAL_LAMPS.flatMap((lamp) => {
       const pin = pinOf(lamp);
       const saved = signal?.lamps?.find((entry) => entry.lamp === lamp)?.savedPin;
       return lamp === selectedLamp && pin !== null && saved !== undefined && saved !== pin
@@ -109,7 +107,7 @@
   const lampHolds = $derived<LampHolds>(
     new Map(signals.map((s) => {
       const choice = view.wiringFor(s.signalId);
-      return [s.signalId, { red: choice?.redOutput ?? null, green: choice?.greenOutput ?? null }] as const;
+      return [s.signalId, choice?.pins ?? {}] as const;
     })),
   );
   /** The facility's warnings the edit has not yet resolved (a saved facility only); the marks and the lamp pane read them. */
@@ -120,15 +118,15 @@
   const signalWarnings = $derived(signal ? warningsForPart(facilityWarnings, signal.signalId) : []);
   /** Signals of the facility with any warning, for the diagram's marker. */
   const warnedSignalIds = $derived(warnedPartIds(facilityWarnings, signals.map((s) => s.signalId)));
-  const lampWarned = (lamp: Lamp) => signalWarnings.some((warning) => lampOfWarning(warning) === lamp);
+  const lampWarned = (lamp: SignalLamp) => signalWarnings.some((warning) => lampOfWarning(warning) === lamp);
   /** A lamp whose pin another user also holds (a facility or something outside Bowties). */
-  const lampInConflict = (lamp: Lamp) => {
+  const lampInConflict = (lamp: SignalLamp) => {
     const ordinal = pinOf(lamp);
     const output = ordinal === null ? undefined : host?.outputs.find((candidate) => candidate.ordinal === ordinal);
     return !!output?.claimants?.some((claimant) => claimant.facility?.facilityId !== view.facilityId);
   };
   /** A lamp the editor cannot save as it is: mixed on the board, or in conflict. */
-  const lampNeedsAttention = (lamp: Lamp) => mixedOf(lamp) !== null || lampInConflict(lamp);
+  const lampNeedsAttention = (lamp: SignalLamp) => mixedOf(lamp) !== null || lampInConflict(lamp);
 
   type PinOutput = SignalOutputHost['outputs'][number];
 
@@ -143,8 +141,11 @@
   const siblingOf = (output: PinOutput) =>
     wiring && signal ? view.pinHolder(signal.signalId, wiring.nodeKey, output.ordinal) : null;
 
-  const lampName = (output: PinOutput) => LAMPS.find(([lamp]) => pinOf(lamp) === output.ordinal)?.[1] ?? '';
-  const lampOf = (output: PinOutput): Lamp | null => LAMPS.find(([lamp]) => pinOf(lamp) === output.ordinal)?.[0] ?? null;
+  const lampOf = (output: PinOutput): SignalLamp | null => SIGNAL_LAMPS.find((lamp) => pinOf(lamp) === output.ordinal) ?? null;
+  const ownLampName = (output: PinOutput) => {
+    const lamp = lampOf(output);
+    return lamp ? lampName(lamp) : '';
+  };
   /** A pin this signal chose that something outside Bowties still holds. */
   const heldOutside = (output: PinOutput) => lampOf(output) !== null && !!output.claimants?.length && !output.claimants[0].facility;
 
@@ -152,14 +153,14 @@
   function heldBy(ordinal: number): PinHold | null {
     const output = host?.outputs.find((candidate) => candidate.ordinal === ordinal);
     if (!output) return null;
-    for (const [lamp, title] of LAMPS) {
+    for (const lamp of SIGNAL_LAMPS) {
       const reading = mixedOf(lamp)?.pins.find((candidate) => candidate.pin === ordinal);
-      if (reading) return { kind: 'onBoard', who: title, aspects: aspectDisplayNames(reading.aspects), selectedLamp: lamp === selectedLamp };
+      if (reading) return { kind: 'onBoard', who: lampName(lamp), aspects: aspectDisplayNames(reading.aspects), selectedLamp: lamp === selectedLamp };
     }
-    if (ordinal === pinOf(selectedLamp)) return { kind: 'selected', who: lampName(output) };
-    if (ordinal === wiring?.redOutput || ordinal === wiring?.greenOutput) return { kind: 'ownOther', who: lampName(output) };
+    if (ordinal === pinOf(selectedLamp)) return { kind: 'selected', who: ownLampName(output) };
+    if (lampOf(output) !== null) return { kind: 'ownOther', who: ownLampName(output) };
     const holder = siblingOf(output);
-    return holder ? { kind: 'sibling', who: `${holder.name} · ${holder.lamp === 'red' ? 'Red' : 'Green'}` } : null;
+    return holder ? { kind: 'sibling', who: `${holder.name} · ${lampName(holder.lamp)}` } : null;
   }
 
   const pinContext = $derived<PinViewContext>({ ...naming, partNoun: 'signal', held: heldBy });
@@ -237,7 +238,7 @@
   /** The pin the user clicked to open the card; the lamp goes there when the release is confirmed. */
   let inspectedPin = $state<number | null>(null);
   /** The lamp already on the clicked pin, when it is one this signal chose; otherwise null. */
-  let inspectedLamp = $state<Lamp | null>(null);
+  let inspectedLamp = $state<SignalLamp | null>(null);
 
   function pinClicked(output: PinOutput, state: PinGridState): void {
     if (state === 'sibling') return;
@@ -301,7 +302,8 @@
         <h3>Lamps</h3>
         <div class="head-card">
           <h4>Head 1 · {SEARCHLIGHT_TYPE_NAME}</h4>
-          {#each LAMPS as [lamp, title] (lamp)}
+          {#each SIGNAL_LAMPS as lamp (lamp)}
+            {@const title = lampName(lamp)}
             {@const pin = pinOf(lamp)}
             {@const pinText = pin === null ? 'No pin' : pinLabel(pin)}
             <div class="lamp-row" class:active={selectedLamp === lamp}>
@@ -367,7 +369,7 @@
               mentionsOtherSenders={card.isMast}
               releaseLabel={inspectedLamp
                 ? `Release ${card.owner}`
-                : `Release and put ${selectedLamp === 'red' ? 'Red' : 'Green'} on ${pinLabel(inspectedPin ?? card.pins[0].ordinal)}`}
+                : `Release and put ${lampName(selectedLamp)} on ${pinLabel(inspectedPin ?? card.pins[0].ordinal)}`}
               onRelease={() => releaseAndUse(card, inspectedPin ?? card.pins[0].ordinal)}
               onClose={closeCard}
               onShowInConfiguration={target

@@ -43,7 +43,7 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke }));
 describe('Edit a saved Automatic Block Signals facility (E2a-T1)', () => {
   let editValue = 3;
   /** The pins the fake board shows for the saved signal; the layout check reports them. */
-  let board = { red: 3, green: 1 };
+  let board = { stop: 3, clear: 1 };
   let refresh: MismatchRefreshOrchestrator;
 
   beforeEach(async () => {
@@ -54,7 +54,7 @@ describe('Edit a saved Automatic Block Signals facility (E2a-T1)', () => {
     cancelBlockSignalsEditor();
     invoke.mockReset();
     editValue = 3;
-    board = { red: 3, green: 1 };
+    board = { stop: 3, clear: 1 };
     seedSavedBlockSignals();
     mockIpc(invoke, {
       ...signalIpc(() => [], () => editValue),
@@ -103,7 +103,7 @@ describe('Edit a saved Automatic Block Signals facility (E2a-T1)', () => {
 
     // change red then green
     editValue = 5;
-    board = { red: 2, green: 4 };
+    board = { stop: 2, clear: 4 };
     await fireEvent.click(within(grid).getByRole('button', { name: '#2 H2-R: Free' }));
     await fireEvent.click(within(editor).getByRole('button', { name: /Green lamp/ }));
     await fireEvent.click(within(grid).getByRole('button', { name: '#4 H2-G: Free' }));
@@ -125,7 +125,7 @@ describe('Edit a saved Automatic Block Signals facility (E2a-T1)', () => {
     expect(effectiveNodeStore.dirtyBreakdown).toMatchObject({ channels: 0, config: 1, configNodes: 1 });
 
     // Discard restores the saved pins
-    board = { red: 3, green: 1 };
+    board = { stop: 3, clear: 1 };
     await fireEvent.click(within(toolbar).getByRole('button', { name: 'Discard pending changes' }));
     await fireEvent.click(await screen.findByRole('button', { name: 'Revert' }));
     await waitFor(() => expect(signalRow()).toHaveTextContent('#3 / #1'));

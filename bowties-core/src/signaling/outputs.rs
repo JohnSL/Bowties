@@ -9,7 +9,8 @@
 //! output capacity.
 
 
-use super::compiler::{appearance_lamp_path, SignalAspect, SignalLamp, MAST_RECIPE};
+use super::compiler::{appearance_lamp_path, SignalAspect, MAST_RECIPE};
+use super::lamp_set::{LampSet, SignalLamp};
 use super::slots::LeafPathIndex;
 use super::{OutputClaim, OutputFacility, PinClaimant, SignalHardwareHost, SignalOutput, SignalOutputOwner};
 use crate::layout::channels::ChannelsDocument;
@@ -238,7 +239,7 @@ pub struct LampPin {
     pub aspects: Vec<SignalAspect>,
 }
 
-/// The board pins one mast lamp (red or green) uses, read from the mast's rules.
+/// The board pins one mast lamp uses, read from the mast's rules.
 /// One pin is settled, several are mixed, none is unset.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LampBoardPins {
@@ -246,18 +247,27 @@ pub struct LampBoardPins {
     pub pins: Vec<LampPin>,
 }
 
-/// Red then green board pins of mast `mast`, read from its rules on `tree`
-/// through the same recipe table the emit stage writes ([`MAST_RECIPE`]): slot
-/// `n` of rule `r` holds the recipe's `n`th lamp for that aspect. A zero or
-/// unreadable selection is no pin.
+impl LampBoardPins {
+    /// The lamp's pin when the board settles it on exactly one.
+    pub fn settled_pin(&self) -> Option<u32> {
+        match self.pins.as_slice() {
+            [only] => Some(only.pin),
+            _ => None,
+        }
+    }
+}
+
+/// The board pins of each lamp of mast `mast`, in lamp-set order, read from its
+/// rules on `tree` through the tables the emit stage writes from
+/// ([`MAST_RECIPE`] and [`LampSet`]): slot `n` of rule `r` holds the `n`th lamp
+/// lit for that rule's aspect. A zero or unreadable selection is no pin.
 pub fn mast_lamp_board_pins(tree: &NodeConfigTree, mast: u32) -> Vec<LampBoardPins> {
     let index = LeafPathIndex::new(tree);
-    let mut lamps = vec![
-        LampBoardPins { lamp: SignalLamp::Red, pins: Vec::new() },
-        LampBoardPins { lamp: SignalLamp::Green, pins: Vec::new() },
-    ];
+    let lamp_set = LampSet::TwoLed;
+    let mut lamps: Vec<LampBoardPins> =
+        lamp_set.lamps().iter().map(|&lamp| LampBoardPins { lamp, pins: Vec::new() }).collect();
     for (rule, recipe) in MAST_RECIPE.iter().enumerate() {
-        for (slot, lamp) in recipe.lamps.iter().enumerate() {
+        for (slot, lamp) in lamp_set.lit(recipe.aspect).iter().enumerate() {
             let path = appearance_lamp_path(mast, rule as u32 + 1, slot as u32 + 1);
             let pin = match index.leaf(&path).and_then(|leaf| leaf.value.as_ref()) {
                 Some(ConfigValue::Int { value }) => u32::try_from(*value).ok().filter(|pin| *pin != 0),
@@ -273,7 +283,7 @@ pub fn mast_lamp_board_pins(tree: &NodeConfigTree, mast: u32) -> Vec<LampBoardPi
     lamps
 }
 
-/// The red and green lamp records of mast `mast`: the pins on the `effective`
+/// The lamp records of mast `mast`: the pins on the `effective`
 /// tree and the settled pin on the `saved` (last Save) tree, when there is one.
 pub fn signal_lamp_records(
     effective: &NodeConfigTree,
@@ -287,16 +297,14 @@ pub fn signal_lamp_records(
             let saved_pin = saved_lamps
                 .as_ref()
                 .and_then(|lamps| lamps.iter().find(|l| l.lamp == board.lamp))
-                .and_then(|l| match l.pins.as_slice() {
-                    [only] => Some(only.pin),
-                    _ => None,
-                });
+                .and_then(LampBoardPins::settled_pin);
             super::SignalLampRecord { lamp: board.lamp, pins: board.pins, saved_pin }
         })
         .collect()
 }
 
-/// Which lamp of mast `mast` uses `pin` on the board: red when both do.
+/// Which lamp of mast `mast` uses `pin` on the board: the first in lamp-set order
+/// when several do.
 fn lamp_on_pin(tree: &NodeConfigTree, mast: u32, pin: u32) -> Option<SignalLamp> {
     mast_lamp_board_pins(tree, mast)
         .into_iter()
@@ -478,11 +486,6 @@ mod tests {
             style: crate::signaling::SignalStyle {
                 style_id: "s".into(),
                 binding_kind: "signalLccRgOutputs".into(),
-                appearances: crate::signaling::SignalAppearanceSet {
-                    stop: vec![],
-                    approach: vec![],
-                    clear: vec![],
-                },
             },
             evidence: crate::signaling::SignalHardwareEvidence::Complete,
             evidence_detail: None,
@@ -539,7 +542,6 @@ mod tests {
             style: crate::signaling::SignalStyle {
                 style_id: "s".into(),
                 binding_kind: "signalLccRgOutputs".into(),
-                appearances: crate::signaling::SignalAppearanceSet { stop: vec![], approach: vec![], clear: vec![] },
             },
             evidence: crate::signaling::SignalHardwareEvidence::Complete,
             evidence_detail: None,
@@ -587,7 +589,6 @@ mod tests {
             style: crate::signaling::SignalStyle {
                 style_id: "s".into(),
                 binding_kind: "signalLccRgOutputs".into(),
-                appearances: crate::signaling::SignalAppearanceSet { stop: vec![], approach: vec![], clear: vec![] },
             },
             evidence: crate::signaling::SignalHardwareEvidence::Complete,
             evidence_detail: None,
@@ -632,8 +633,8 @@ mod tests {
         set_int(&mut tree, &mast_lamp(1, 2, 2), 1); // Approach slot 2 is the recipe's green
         let pins = attributed_pins(&tree, &mast_facility_doc("050101010700", 1), &signal_channels());
         let mast = |lamp| PinClaimant::Mast { mast: 1, facility: east(), part_id: Some("sig-1".into()), lamp: Some(lamp) };
-        assert_eq!(pins[2].pin_claimants, vec![mast(crate::signaling::compiler::SignalLamp::Red)]);
-        assert_eq!(pins[0].pin_claimants, vec![mast(crate::signaling::compiler::SignalLamp::Green)]);
+        assert_eq!(pins[2].pin_claimants, vec![mast(crate::signaling::lamp_set::SignalLamp::Stop)]);
+        assert_eq!(pins[0].pin_claimants, vec![mast(crate::signaling::lamp_set::SignalLamp::Clear)]);
         assert!(pins[1].pin_claimants.is_empty(), "a free pin has no claimants");
     }
 
@@ -654,8 +655,8 @@ mod tests {
         set_int(&mut tree, &mast_lamp(1, 2, 1), 10); // Approach: red
         set_int(&mut tree, &mast_lamp(1, 2, 2), 4); // Approach: green
         let pins = mast_lamp_board_pins(&tree, 1);
-        assert_eq!(pins_of(&pins, SignalLamp::Red), vec![(10, vec![SignalAspect::Stop, SignalAspect::Approach])]);
-        assert_eq!(pins_of(&pins, SignalLamp::Green), vec![(4, vec![SignalAspect::Approach])]);
+        assert_eq!(pins_of(&pins, SignalLamp::Stop), vec![(10, vec![SignalAspect::Stop, SignalAspect::Approach])]);
+        assert_eq!(pins_of(&pins, SignalLamp::Clear), vec![(4, vec![SignalAspect::Approach])]);
     }
 
     #[test]
@@ -665,7 +666,7 @@ mod tests {
         set_int(&mut tree, &mast_lamp(1, 2, 1), 10); // Approach: red
         let pins = mast_lamp_board_pins(&tree, 1);
         assert_eq!(
-            pins_of(&pins, SignalLamp::Red),
+            pins_of(&pins, SignalLamp::Stop),
             vec![(8, vec![SignalAspect::Stop]), (10, vec![SignalAspect::Approach])]
         );
     }
@@ -680,19 +681,19 @@ mod tests {
         set_int(&mut board, &mast_lamp(1, 2, 1), 8);
 
         let records = signal_lamp_records(&board, Some(&saved), 1);
-        let red = records.iter().find(|r| r.lamp == SignalLamp::Red).expect("red");
+        let red = records.iter().find(|r| r.lamp == SignalLamp::Stop).expect("red");
         assert_eq!(red.pins, vec![LampPin { pin: 8, aspects: vec![SignalAspect::Stop, SignalAspect::Approach] }]);
         assert_eq!(red.saved_pin, Some(10));
 
         let unsaved = signal_lamp_records(&board, None, 1);
-        assert_eq!(unsaved.iter().find(|r| r.lamp == SignalLamp::Red).expect("red").saved_pin, None);
+        assert_eq!(unsaved.iter().find(|r| r.lamp == SignalLamp::Stop).expect("red").saved_pin, None);
     }
 
     #[test]
     fn a_lamp_with_no_pin_on_the_board_is_unset() {
         let pins = mast_lamp_board_pins(&tree(), 1);
-        assert!(pins_of(&pins, SignalLamp::Red).is_empty());
-        assert!(pins_of(&pins, SignalLamp::Green).is_empty());
+        assert!(pins_of(&pins, SignalLamp::Stop).is_empty());
+        assert!(pins_of(&pins, SignalLamp::Clear).is_empty());
     }
 
     #[test]
@@ -708,20 +709,20 @@ mod tests {
                 mast: 1,
                 facility: east(),
                 part_id: Some("sig-1".into()),
-                lamp: Some(SignalLamp::Red),
+                lamp: Some(SignalLamp::Stop),
             }]
         );
     }
 
     #[test]
-    fn a_pin_both_lamps_use_is_named_red() {
+    fn a_pin_both_lamps_use_is_named_stop() {
         let mut tree = tree();
         set_int(&mut tree, &mast_processing(1), 1);
         set_int(&mut tree, &mast_lamp(1, 1, 1), 8); // Stop: red
         set_int(&mut tree, &mast_lamp(1, 3, 1), 8); // Clear: green
         let pins = attributed_pins(&tree, &mast_facility_doc("050101010700", 1), &signal_channels());
         let PinClaimant::Mast { lamp, .. } = &pins[7].pin_claimants[0] else { panic!("mast claimant") };
-        assert_eq!(*lamp, Some(SignalLamp::Red), "red wins a pin both lamps use");
+        assert_eq!(*lamp, Some(SignalLamp::Stop), "Stop wins a pin both lamps use");
     }
 
     #[test]
@@ -783,14 +784,14 @@ mod tests {
                     mast: 1,
                     facility: east(),
                     part_id: Some("sig-1".into()),
-                    lamp: Some(crate::signaling::compiler::SignalLamp::Red),
+                    lamp: Some(crate::signaling::lamp_set::SignalLamp::Stop),
                 },
             ]
         );
         let json = serde_json::to_value(&pins[2].pin_claimants).unwrap();
         assert_eq!(json[0]["kind"], "directLamp");
         assert_eq!(json[1]["partId"], "sig-1");
-        assert_eq!(json[1]["lamp"], "red");
+        assert_eq!(json[1]["lamp"], "stop");
     }
 
     #[test]

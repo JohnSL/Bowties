@@ -6,7 +6,7 @@ const TEST = { facilityId: 'f-1', name: 'Test' };
 const PANEL = { facilityId: 'p-1', name: 'Test Panel' };
 const naming = { partName: (c: PinClaimant) => (c.partId === 's1' ? 'B3 East' : c.partId === 'e1' ? 'B4' : null) };
 
-const mast: PinClaimant = { kind: 'mast', mast: 1, facility: TEST, partId: 's1', lamp: 'red' };
+const mast: PinClaimant = { kind: 'mast', mast: 1, facility: TEST, partId: 's1', lamp: 'stop' };
 const lamp: PinClaimant = { kind: 'directLamp', row: 4, facility: PANEL, partId: 'e1' };
 const outside: PinClaimant = { kind: 'mast', mast: 3 };
 
@@ -65,18 +65,18 @@ describe('a lamp that follows the board', () => {
   ];
 
   it('words a mixed lamp by pin, grouping each pin\'s aspects', () => {
-    expect(signalLampMixedText('red', [{ pin: 8, aspects: ['stop'] }, { pin: 10, aspects: ['approach', 'clear'] }], pins)).toBe(
+    expect(signalLampMixedText('stop', [{ pin: 8, aspects: ['stop'] }, { pin: 10, aspects: ['approach', 'clear'] }], pins)).toBe(
       'Red is set to two different pins on the board: #8 H2-L for Stop and #10 H3-Y for Approach and Clear. Choose one pin for Red.',
     );
   });
 
   it('words three pins as a list and falls back to the pin number for an unknown pin', () => {
     expect(
-      signalLampMixedText('green', [{ pin: 8, aspects: ['stop'] }, { pin: 10, aspects: ['approach'] }, { pin: 99, aspects: ['clear'] }], pins),
+      signalLampMixedText('clear', [{ pin: 8, aspects: ['stop'] }, { pin: 10, aspects: ['approach'] }, { pin: 99, aspects: ['clear'] }], pins),
     ).toBe('Green is set to several different pins on the board: #8 H2-L for Stop, #10 H3-Y for Approach and #99 for Clear. Choose one pin for Green.');
   });
 
   it('notes the saved pin of a lamp the board moved', () => {
-    expect(savedPinNoteText('red', 8, 10, pins)).toBe('Red is #8 H2-L on the board. Its saved setting was #10 H3-Y.');
+    expect(savedPinNoteText('stop', 8, 10, pins)).toBe('Red is #8 H2-L on the board. Its saved setting was #10 H3-Y.');
   });
 });

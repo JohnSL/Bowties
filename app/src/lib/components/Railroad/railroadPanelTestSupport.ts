@@ -223,7 +223,7 @@ export const hosts = [{
   style: {
     styleId: 'two-driver-rg-signal',
     bindingKind: 'signalLccRgOutputs',
-    appearances: { stop: ['red'], approach: ['red', 'green'], clear: ['green'] },
+
   },
   evidence: 'complete',
   outputs: [
@@ -404,13 +404,14 @@ export async function wireFirstSignal(editor: HTMLElement) {
 export const SAVED_FACILITY_NAME = 'Cedar Hill — Eastward';
 export const SAVED_FACILITY_ID = 'b01e7a6a-51a3-41d3-a340-b83ca1aa7c34';
 /** The pins the fake board shows for the saved signal (the board owns pins; the binding no longer stores them). */
-const SAVED_BOARD_PINS = { redOutput: 3, greenOutput: 1 };
+const SAVED_BOARD_PINS = { pins: { stop: 3, clear: 1 } };
 
 export const SAVED_SIGNAL_CHANNEL_ID = 'f741d85e-a696-4741-b79a-21a857f9d867';
 
 /** The layout check as the backend derives it when the saved signal's board shows `pins` (red/green output numbers). */
-export function layoutCheckWithBoardPins(pins: { red: number; green: number }) {
-  return { mismatches: [], unchecked: [], pinClashes: [], signalBoardPins: { [SAVED_SIGNAL_CHANNEL_ID]: pins } };
+export function layoutCheckWithBoardPins(pins: { stop: number; clear: number }) {
+  const boardPins = [{ lamp: 'stop', pin: pins.stop }, { lamp: 'clear', pin: pins.clear }];
+  return { mismatches: [], unchecked: [], pinClashes: [], signalBoardPins: { [SAVED_SIGNAL_CHANNEL_ID]: boardPins } };
 }
 
 /** The layout as it loads from disk: one saved one-block Automatic Block Signals facility on the Signal LCC (red #3, green #1). */

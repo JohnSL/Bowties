@@ -189,7 +189,7 @@ pub async fn preview(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use bowties_core::signaling::{SelectedBlock, SignalIndication};
+    use bowties_core::signaling::SelectedBlock;
     use bowties_core::layout::channels::{
         ChannelBinding, ChannelOwnership, ChannelsDocument, InformationChannel,
     };
@@ -578,7 +578,7 @@ pub(crate) mod tests {
         use bowties_core::layout::facilities::{
             BlockSignalsRecord, FacilitiesDocument, Facility, SignalRecord, SignalResources,
         };
-        use bowties_core::signaling::compiler::SignalLamp;
+        use bowties_core::signaling::lamp_set::SignalLamp;
 
         let signal_id = "signal:abs:westbound-main:block-west-yard:eastward".to_string();
         let facility = Facility {
@@ -626,8 +626,8 @@ pub(crate) mod tests {
         assert_eq!(previewed.signals[0].signal_id, signal_id);
         assert_eq!(
             lamps.iter().map(|l| l.lamp).collect::<Vec<_>>(),
-            vec![SignalLamp::Red, SignalLamp::Green],
-            "the preview carries the saved signal's red and green lamp records"
+            vec![SignalLamp::Stop, SignalLamp::Clear],
+            "the preview carries the saved signal's stop and clear lamp records"
         );
     }
 
@@ -661,8 +661,11 @@ pub(crate) mod tests {
                 role: ChannelRole::SignalIndication,
                 style: "two-driver-rg-signal".to_string(),
                 binding: ChannelBinding::SignalLccRgOutputs { node_key: "05010101FF02".to_string() },
-                green_output: Some(1),
-                red_output: Some(3),
+                pins: [
+                    (bowties_core::signaling::lamp_set::SignalLamp::Stop, 3),
+                    (bowties_core::signaling::lamp_set::SignalLamp::Clear, 1),
+                ]
+                .into(),
             }],
             ..test_request(vec![test_block("block-west-yard", "stale client name")])
         };
@@ -701,10 +704,6 @@ pub(crate) mod tests {
         );
         let pin = bowties_core::signaling::PinFact::from(&guided.output_hosts[0].outputs[1]);
         assert_eq!(serde_json::to_value(&pin).unwrap()["claimants"][0]["kind"], "mast");
-        assert_eq!(
-            guided.signals[0].display.as_ref().unwrap().appearances[1].indication,
-            SignalIndication::Approach,
-        );
         let layout = state.layout_state.read().await;
         let layout = layout.as_ref().expect("test layout remains loaded");
         assert!(layout.pending_changes().is_empty());

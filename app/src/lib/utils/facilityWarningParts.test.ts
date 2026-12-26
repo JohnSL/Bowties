@@ -4,9 +4,9 @@ import { withoutResolvedByEdit, splitWarningsByPart, warnedPartIds, warningPartI
 
 const mismatch = (partId: string | null): FacilityWarning => ({
   kind: 'mismatch', nodeKey: '050101010101', space: 253, address: 16, label: 'Red lamp · Stop',
-  boardValue: '#8', savedValue: '#10', restorable: true, partName: 'B3 East', partId, role: { kind: 'signalLamp', lamp: 'red', lampIndex: 1, aspect: 'stop' },
+  boardValue: '#8', savedValue: '#10', restorable: true, partName: 'B3 East', partId, role: { kind: 'signalLamp', lamp: 'stop', lampIndex: 1, aspect: 'stop' },
 });
-const clash: FacilityWarning = { kind: 'pinClash', entryId: 'e1', nodeKey: '050101010101', pin: 8, pinLabel: '#8', claimant: { kind: 'mast', mast: 1, facility: { facilityId: 'f-1', name: 'Test' }, partId: 's1', lamp: 'red' }, claimantPartName: 'B3 East' };
+const clash: FacilityWarning = { kind: 'pinClash', entryId: 'e1', nodeKey: '050101010101', pin: 8, pinLabel: '#8', claimant: { kind: 'mast', mast: 1, facility: { facilityId: 'f-1', name: 'Test' }, partId: 's1', lamp: 'stop' }, claimantPartName: 'B3 East' };
 const unchecked: FacilityWarning = { kind: 'unchecked', reason: 'signalWiringMissing', detail: 'no signal wiring saved' };
 
 describe('facility warnings grouped by part', () => {
@@ -53,13 +53,13 @@ describe('warnings the edit already resolves', () => {
 });
 
 describe('a mixed-lamp can\'t-check the edit picks a pin for', () => {
-  const mixed: FacilityWarning = { kind: 'unchecked', reason: 'signalLampMixed', detail: 'mixed', partId: 'sig-a', lamp: 'red' };
+  const mixed: FacilityWarning = { kind: 'unchecked', reason: 'signalLampMixed', detail: 'mixed', partId: 'sig-a', lamp: 'stop' };
 
   it('drops it once the edit holds a pin for that signal lamp, keeps it for another lamp, signal or no pick', () => {
-    expect(withoutResolvedByEdit([mixed, unchecked], undefined, new Map([['sig-a', { red: 10 }]]))).toEqual([unchecked]);
-    expect(withoutResolvedByEdit([mixed], undefined, new Map([['sig-a', { green: 10 }]]))).toEqual([mixed]);
-    expect(withoutResolvedByEdit([mixed], undefined, new Map([['sig-b', { red: 10 }]]))).toEqual([mixed]);
-    expect(withoutResolvedByEdit([mixed], undefined, new Map([['sig-a', { red: null }]]))).toEqual([mixed]);
+    expect(withoutResolvedByEdit([mixed, unchecked], undefined, new Map([['sig-a', { stop: 10 }]]))).toEqual([unchecked]);
+    expect(withoutResolvedByEdit([mixed], undefined, new Map([['sig-a', { clear: 10 }]]))).toEqual([mixed]);
+    expect(withoutResolvedByEdit([mixed], undefined, new Map([['sig-b', { stop: 10 }]]))).toEqual([mixed]);
+    expect(withoutResolvedByEdit([mixed], undefined, new Map([['sig-a', { stop: null }]]))).toEqual([mixed]);
     expect(withoutResolvedByEdit([mixed], undefined, undefined)).toEqual([mixed]);
   });
 });

@@ -29,7 +29,7 @@ describe('facilityWarningText', () => {
   it('words a pin clash the same in both forms', () => {
     const clash: FacilityWarning = {
       kind: 'pinClash', entryId: 'e1', nodeKey: '020157000001', pin: 8, pinLabel: '#8 H2-L',
-      claimant: { kind: 'mast', mast: 1, facility: { facilityId: 'f-1', name: 'Test' }, partId: 's1', lamp: 'red' }, claimantPartName: 'B3 East',
+      claimant: { kind: 'mast', mast: 1, facility: { facilityId: 'f-1', name: 'Test' }, partId: 's1', lamp: 'stop' }, claimantPartName: 'B3 East',
     };
     expect(facilityWarningText(clash)).toBe('Pin #8 H2-L is also used by B3 East · Red (Test)');
     expect(facilityWarningText(clash, {})).toBe('Pin #8 H2-L is also used by B3 East · Red (Test)');
@@ -46,7 +46,7 @@ describe('facilityWarningText', () => {
   it('words a mixed lamp on the card by its signal and lamp, and sends the user to Edit', () => {
     const mixed: FacilityWarning = {
       kind: 'unchecked', reason: 'signalLampMixed', detail: 'The red lamp of B3 East is not on a single output pin of its board.',
-      partId: 'sig-a', partName: 'B3 East', lamp: 'red',
+      partId: 'sig-a', partName: 'B3 East', lamp: 'stop',
     };
     expect(facilityWarningText(mixed)).toBe("B3 East's red lamp is set to two different pins on the board. Open Edit to choose one.");
     const unnamed: FacilityWarning = { ...mixed, partName: null };
@@ -56,8 +56,8 @@ describe('facilityWarningText', () => {
 
 describe('fieldRoleText', () => {
   it('words a signal lamp by its colour and aspect, and an unused slot by its number', () => {
-    expect(fieldRoleText({ kind: 'signalLamp', lamp: 'red', lampIndex: 1, aspect: 'stop' })).toBe('Red lamp · Stop');
-    expect(fieldRoleText({ kind: 'signalLamp', lamp: 'green', lampIndex: 1, aspect: 'clear' })).toBe('Green lamp · Clear');
+    expect(fieldRoleText({ kind: 'signalLamp', lamp: 'stop', lampIndex: 1, aspect: 'stop' })).toBe('Red lamp · Stop');
+    expect(fieldRoleText({ kind: 'signalLamp', lamp: 'clear', lampIndex: 1, aspect: 'clear' })).toBe('Green lamp · Clear');
     expect(fieldRoleText({ kind: 'signalLamp', lamp: 'unused', lampIndex: 3, aspect: 'approach' })).toBe('Unused lamp 3 · Approach');
   });
 

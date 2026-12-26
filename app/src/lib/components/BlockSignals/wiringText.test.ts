@@ -98,8 +98,8 @@ describe('issueText two-block issues', () => {
 describe('attentionText', () => {
   it('words each missing choice and defers an issue item to issueText', () => {
     expect(attentionText({ kind: 'missing', what: 'signalLcc' }, [])).toMatch(/Signal LCC/);
-    expect(attentionText({ kind: 'missing', what: 'redPin' }, [])).toMatch(/red lamp/);
-    expect(attentionText({ kind: 'missing', what: 'greenPin' }, [])).toMatch(/green lamp/);
+    expect(attentionText({ kind: 'missing', what: 'pin', lamp: 'stop' }, [])).toMatch(/red lamp/);
+    expect(attentionText({ kind: 'missing', what: 'pin', lamp: 'clear' }, [])).toMatch(/green lamp/);
     const issue = conflict(10, 'Mast 1');
     expect(attentionText({ kind: 'issue', issue }, OUTPUTS)).toBe(issueText(issue, OUTPUTS));
   });
@@ -112,8 +112,8 @@ describe('lampOfWarning', () => {
   });
 
   it('reads the lamp from the structured role, not from wording', () => {
-    expect(lampOfWarning(mismatch({ kind: 'signalLamp', lamp: 'red', lampIndex: 1, aspect: 'stop' }))).toBe('red');
-    expect(lampOfWarning(mismatch({ kind: 'signalLamp', lamp: 'green', lampIndex: 2, aspect: 'approach' }))).toBe('green');
+    expect(lampOfWarning(mismatch({ kind: 'signalLamp', lamp: 'stop', lampIndex: 1, aspect: 'stop' }))).toBe('stop');
+    expect(lampOfWarning(mismatch({ kind: 'signalLamp', lamp: 'clear', lampIndex: 2, aspect: 'approach' }))).toBe('clear');
   });
 
   it('is null for an unused lamp, a panel lamp field, no role, or another warning kind', () => {

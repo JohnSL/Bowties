@@ -166,13 +166,17 @@ fn shipping_signal_lcc_profile_declares_the_supported_two_driver_rg_signal_style
         .find(|style| style.style_id == "two-driver-rg-signal")
         .expect("the shipped profile must own the supported signal display style");
     assert_eq!(style.binding_kind, "signalLccRgOutputs");
-    let appearances = style
-        .signal_appearances
-        .as_ref()
-        .expect("the style must declare its semantic indication appearances");
-    assert_eq!(appearances.stop, ["red"]);
-    assert_eq!(appearances.approach, ["red", "green"]);
-    assert_eq!(appearances.clear, ["green"]);
+    let raw: serde_yaml_ng::Value = serde_yaml_ng::from_str(&profile_yaml).expect("bundled Signal-LCC profile is YAML");
+    let declared = raw["styles"]
+        .as_sequence()
+        .expect("the profile lists its styles")
+        .iter()
+        .find(|style| style["styleId"].as_str() == Some("two-driver-rg-signal"))
+        .expect("the style is declared");
+    assert!(
+        declared.get("signalAppearances").is_none(),
+        "the profile only says which styles the board supports; core owns the lit lamps"
+    );
 }
 
 #[test]

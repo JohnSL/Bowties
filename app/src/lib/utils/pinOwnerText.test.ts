@@ -21,9 +21,9 @@ describe('pin claimant words', () => {
 
 describe('claimantText', () => {
   it('names a facility mast by its signal, lamp and facility', () => {
-    const mast: PinClaimant = { kind: 'mast', mast: 1, facility: TEST, partId: 's1', lamp: 'red' };
+    const mast: PinClaimant = { kind: 'mast', mast: 1, facility: TEST, partId: 's1', lamp: 'stop' };
     expect(claimantText(mast, 'B3 East')).toBe('B3 East · Red (Test)');
-    expect(claimantText({ ...mast, lamp: 'green' }, 'B3 East')).toBe('B3 East · Green (Test)');
+    expect(claimantText({ ...mast, lamp: 'clear' }, 'B3 East')).toBe('B3 East · Green (Test)');
     expect(claimantText({ ...mast, lamp: undefined }, 'B3 East')).toBe('B3 East (Test)');
   });
 
@@ -44,7 +44,7 @@ describe('claimantText', () => {
 });
 
 describe('claimantNames', () => {
-  const mast: PinClaimant = { kind: 'mast', mast: 1, facility: TEST, partId: 's1', lamp: 'red' };
+  const mast: PinClaimant = { kind: 'mast', mast: 1, facility: TEST, partId: 's1', lamp: 'stop' };
   const lamp: PinClaimant = { kind: 'directLamp', row: 4, facility: PANEL, partId: 'e1' };
   const partName = (claimant: PinClaimant) => (claimant.partId === 's1' ? 'B3 East' : claimant.partId === 'e1' ? 'B4' : null);
 

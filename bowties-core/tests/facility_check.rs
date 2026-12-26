@@ -20,6 +20,7 @@ use bowties_core::panel::compiler::{
     compile_panel, PanelBoardFacts, PanelCompileInput, PanelLampRequest, PanelRowAssignment,
 };
 use bowties_core::signaling::{OutputFacility, SignalOutput, SignalOutputOwner};
+use bowties_core::signaling::lamp_set::SignalLamp;
 use bowties_core::layout::io::LayoutDirectoryReadData;
 use bowties_core::layout::manifest::LayoutManifest;
 use bowties_core::layout::state::LayoutState;
@@ -379,8 +380,7 @@ fn proposal_compile(layout: &LayoutState) -> bowties_core::signaling::compiler::
             .map(|w| SignalWiring {
                 signal_id: w.signal_id.clone(),
                 node_key: w.node_key.clone(),
-                red_output: w.red_output.expect("fixture red pin"),
-                green_output: w.green_output.expect("fixture green pin"),
+                pins: w.pins.clone(),
             })
             .collect(),
         hardware: signal_hardware_facts(&trees, &profiles),
@@ -475,7 +475,7 @@ fn a_signals_pins_are_read_from_the_board_not_the_binding() {
     let (_, wiring) = saved_block_signals_input(&layout_with(channels(), board), FACILITY).expect("saved input maps");
 
     let a = wiring.iter().find(|w| w.signal_id == "sig-a").expect("sig-a is wired");
-    assert_eq!((a.red_output, a.green_output), (Some(8), Some(1)));
+    assert_eq!(a.pins, [(SignalLamp::Stop, 8), (SignalLamp::Clear, 1)].into());
 }
 
 #[test]
@@ -488,9 +488,12 @@ fn a_signal_channels_board_pins_follow_the_board_and_are_never_saved() {
     let by_channel = signal_board_pins_by_channel(&layout);
 
     let a = by_channel.get("ch-sig-a").expect("a signal channel has pins");
-    assert_eq!((a.red, a.green), (Some(8), Some(1)));
+    assert_eq!(
+        a.iter().map(|p| (p.lamp, p.pin)).collect::<Vec<_>>(),
+        [(SignalLamp::Stop, Some(8)), (SignalLamp::Clear, Some(1))]
+    );
     let yaml = serde_yaml_ng::to_string(layout.effective_channels()).unwrap();
-    assert!(!yaml.contains("boardPins") && !yaml.contains("redOutput") && !yaml.contains("red:"), "{yaml}");
+    assert!(!yaml.contains("boardPins") && !yaml.contains("redOutput") && !yaml.contains("red:") && !yaml.contains("pins:"), "{yaml}");
 }
 
 #[test]
@@ -502,7 +505,10 @@ fn the_layout_check_carries_each_signal_channels_board_pins() {
     let check = derive_layout_mismatches(&layout);
 
     let a = check.signal_board_pins.get("ch-sig-a").expect("a signal channel has pins in the check");
-    assert_eq!((a.red, a.green), (Some(8), Some(1)));
+    assert_eq!(
+        a.iter().map(|p| (p.lamp, p.pin)).collect::<Vec<_>>(),
+        [(SignalLamp::Stop, Some(8)), (SignalLamp::Clear, Some(1))]
+    );
     assert_eq!(check.signal_board_pins, signal_board_pins_by_channel(&layout));
 }
 
@@ -518,7 +524,7 @@ fn a_lamp_on_different_pins_or_no_pin_gives_no_pin_and_cannot_be_checked() {
 
     let pins = |id: &str| {
         let w = wiring.iter().find(|w| w.signal_id == id).expect("wired");
-        (w.red_output, w.green_output)
+        (w.pins.get(&SignalLamp::Stop).copied(), w.pins.get(&SignalLamp::Clear).copied())
     };
     assert_eq!(pins("sig-a"), (None, Some(1)));
     assert_eq!(pins("sig-b"), (Some(4), None));
@@ -557,7 +563,7 @@ fn a_mixed_lamp_names_its_signal_and_lamp_in_the_cannot_check() {
         SavedFacilityCompile::CannotCheck { part, .. } => {
             let part = part.expect("a mixed lamp names its part");
             assert_eq!(part.part_id, "sig-a");
-            assert_eq!(part.lamp, SignalLamp::Red);
+            assert_eq!(part.lamp, SignalLamp::Stop);
         }
         other => panic!("expected CannotCheck, got {other:?}"),
     }
@@ -595,8 +601,8 @@ fn the_saved_mapping_is_the_line_and_wiring_the_editor_builds() {
     assert_eq!(
         wiring,
         vec![
-            SavedSignalWiring { signal_id: "sig-a".into(), node_key: BOARD.into(), red_output: Some(3), green_output: Some(1) },
-            SavedSignalWiring { signal_id: "sig-b".into(), node_key: BOARD.into(), red_output: Some(4), green_output: Some(2) },
+            SavedSignalWiring { signal_id: "sig-a".into(), node_key: BOARD.into(), pins: [(SignalLamp::Stop, 3), (SignalLamp::Clear, 1)].into() },
+            SavedSignalWiring { signal_id: "sig-b".into(), node_key: BOARD.into(), pins: [(SignalLamp::Stop, 4), (SignalLamp::Clear, 2)].into() },
         ]
     );
 }
@@ -933,7 +939,7 @@ use bowties_core::managed_fields::{
     derive_layout_mismatches, ExpectationOwner, ExpectationRule, MismatchKind, Resolution,
 };
 use bowties_core::node_tree::ConnectorScalarValue;
-use bowties_core::signaling::compiler::{EditValue, FieldRole, PanelLampField, SignalAspect, SignalLamp};
+use bowties_core::signaling::compiler::{EditValue, FieldRole, PanelLampField, SignalAspect};
 
 #[test]
 fn a_drifted_abs_mast_field_is_a_facility_mismatch_with_restore_and_change_setup_but_no_accept() {
@@ -1239,7 +1245,7 @@ fn a_panel_lamp_pin_that_a_mast_also_drives_is_a_clash_naming_the_mast() {
             entry_id: "e1".into(),
             node_key: BOARD.into(),
             pin: 9,
-            claimant: PinClaimant::Mast { mast: 1, facility: None, part_id: None, lamp: Some(SignalLamp::Red) },
+            claimant: PinClaimant::Mast { mast: 1, facility: None, part_id: None, lamp: Some(SignalLamp::Stop) },
         }]
     );
 }
@@ -1366,7 +1372,7 @@ fn the_layout_check_carries_the_pin_clashes_with_the_mismatches_and_unchecked() 
 #[test]
 fn a_signals_board_record_has_the_board_pins_and_the_pin_as_of_the_last_save() {
     use bowties_core::layout::node_snapshot::{CaptureStatus, CdiReference, NodeSnapshot, NodeSnapshotLifecycle, SnipSnapshot};
-    use bowties_core::signaling::compiler::{SignalAspect, SignalLamp};
+    use bowties_core::signaling::compiler::SignalAspect;
     use bowties_core::signaling::outputs::LampPin;
 
     // The saved layer has mast 1's red on #3; the board (captured) moved it to #8.
@@ -1393,7 +1399,47 @@ fn a_signals_board_record_has_the_board_pins_and_the_pin_as_of_the_last_save() {
 
     let a = boards.iter().find(|b| b.signal_id == "sig-a").expect("sig-a has a board record");
     assert_eq!((a.node_key.as_str(), a.mast), (BOARD, 1));
-    let red = a.lamps.iter().find(|l| l.lamp == SignalLamp::Red).expect("red");
+    let red = a.lamps.iter().find(|l| l.lamp == SignalLamp::Stop).expect("red");
     assert_eq!(red.pins, vec![LampPin { pin: 8, aspects: vec![SignalAspect::Stop, SignalAspect::Approach] }]);
     assert_eq!(red.saved_pin, Some(3));
+}
+
+#[test]
+fn saved_lamps_are_named_by_aspect_and_carry_their_pins_by_lamp() {
+    let layout = saved_layout();
+
+    let (_, wiring) = saved_block_signals_input(&layout, FACILITY).expect("saved input maps");
+    assert_eq!(
+        serde_json::to_value(&wiring[0]).unwrap(),
+        serde_json::json!({ "signalId": "sig-a", "nodeKey": BOARD, "pins": { "stop": 3, "clear": 1 } })
+    );
+
+    let edits = produced_edits(compile_saved_facility(&layout, FACILITY));
+    let approach: Vec<_> = (1..=4)
+        .map(|slot| {
+            let path = format!("Rule to Aspect/Mast[1]/Rule[2]/Appearance[{slot}]/Lamp Selection");
+            let edit = edits.iter().find(|e| e.path == path).expect("the slot is written");
+            serde_json::to_value(edit.role).unwrap()["lamp"].clone()
+        })
+        .collect();
+    assert_eq!(approach, ["stop", "clear", "unused", "unused"]);
+
+    let boards = serde_json::to_value(saved_signal_boards_from_layout(&layout, FACILITY)).unwrap();
+    let lamps: Vec<_> = boards[0]["lamps"].as_array().unwrap().iter().map(|l| l["lamp"].clone()).collect();
+    assert_eq!(lamps, ["stop", "clear"]);
+}
+
+#[test]
+fn a_signal_channels_board_pins_list_every_lamp_in_order_with_null_for_an_unsettled_one() {
+    // Mast 1's Stop lamp is on #8 in Stop but #3 in Approach.
+    let mut board = board_tree();
+    set_int(&mut board, "Rule to Aspect/Mast[1]/Rule[1]/Appearance[1]/Lamp Selection", 8);
+    let layout = layout_with(channels(), board);
+
+    let check = derive_layout_mismatches(&layout);
+
+    assert_eq!(
+        serde_json::to_value(&check.signal_board_pins["ch-sig-a"]).unwrap(),
+        serde_json::json!([{ "lamp": "stop", "pin": null }, { "lamp": "clear", "pin": 1 }])
+    );
 }

@@ -144,7 +144,7 @@ describe('BlockSignalsEditor warning placement (Spec 022 / S8c T10)', () => {
   const drift: MismatchDto = {
     nodeKey: NODE, path: 'seg:0/elem:0', space: 253, offset: '0x00000010', elementPath: null,
     kind: 'valueBreaksRule', effectiveValue: '8', rule: { kind: 'fixed', value: '10' },
-    owner: { kind: 'facility', facilityId: 'facility-under-edit', name: 'Cedar Hill', partId: 'sig-1', role: { kind: 'signalLamp', lamp: 'red', lampIndex: 1, aspect: 'stop' } },
+    owner: { kind: 'facility', facilityId: 'facility-under-edit', name: 'Cedar Hill', partId: 'sig-1', role: { kind: 'signalLamp', lamp: 'stop', lampIndex: 1, aspect: 'stop' } },
     restoreValue: '10', resolutions: ['restore', 'changeSetup', 'leave'], explanations: [],
   };
   const unchecked = { facilityId: 'facility-under-edit', name: 'Cedar Hill', nodeKeys: [NODE], reason: 'signalWiringMissing' as const, detail: 'no wiring saved' };

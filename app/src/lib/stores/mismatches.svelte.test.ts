@@ -12,6 +12,8 @@ const m = (nodeKey: string): MismatchDto => ({
 const emptyCheck: LayoutCheckDto = { mismatches: [], unchecked: [], pinClashes: [] };
 const withList = (list: MismatchDto[]): LayoutCheckDto => ({ ...emptyCheck, mismatches: list });
 
+const EIGHT_AND_ONE = [{ lamp: 'stop' as const, pin: 8 }, { lamp: 'clear' as const, pin: 1 }];
+
 describe('mismatchesStore', () => {
   beforeEach(() => mismatchesStore.reset());
 
@@ -40,13 +42,13 @@ describe('mismatchesStore', () => {
   });
 
   it('holds each signal channel\'s board pins, replaced on every check and cleared by reset', () => {
-    mismatchesStore.replace({ ...emptyCheck, signalBoardPins: { 'ch-a': { red: 8, green: 1 } } }, 1);
-    expect(mismatchesStore.signalBoardPins).toEqual({ 'ch-a': { red: 8, green: 1 } });
+    mismatchesStore.replace({ ...emptyCheck, signalBoardPins: { 'ch-a': EIGHT_AND_ONE } }, 1);
+    expect(mismatchesStore.signalBoardPins).toEqual({ 'ch-a': EIGHT_AND_ONE });
 
     mismatchesStore.replace(emptyCheck, 2);
     expect(mismatchesStore.signalBoardPins).toEqual({});
 
-    mismatchesStore.replace({ ...emptyCheck, signalBoardPins: { 'ch-a': { red: 3 } } }, 3);
+    mismatchesStore.replace({ ...emptyCheck, signalBoardPins: { 'ch-a': [{ lamp: 'stop' as const, pin: 3 }, { lamp: 'clear' as const, pin: null }] } }, 3);
     mismatchesStore.reset();
     expect(mismatchesStore.signalBoardPins).toEqual({});
   });

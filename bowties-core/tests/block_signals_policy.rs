@@ -2,11 +2,12 @@ use bowties_core::layout::channels::{ChannelBinding, ChannelRole};
 use bowties_core::signaling::{
     preview_block_signals, preview_block_signals_with_hardware, ApproachLighting, BlockSignalsPreview,
     BlockSignalsRequest, EntranceEnd, ExitEnd, Movements, NextSignal, Observation,
-    PlaceholderTurnout, ProposalIssue, RuleCondition, SelectedBlock, SignalAppearance,
-    SignalAppearanceSet, SignalAspectRule, SignalBindingSelection, SignalDriver,
+    PlaceholderTurnout, ProposalIssue, RuleCondition, SelectedBlock,
+    SignalAspectRule, SignalBindingSelection,
     SignalHardwareEvidence, SignalHardwareFacts, SignalHardwareHost, SignalIndication,
     SignalOutput, SignalOverride, SignalRun, SignalStyle, TravelDirection, TurnoutNotLined,
 };
+use bowties_core::signaling::lamp_set::SignalLamp;
 use serde_json::json;
 
 const FACILITY: &str = "abs:westbound-main";
@@ -442,11 +443,6 @@ fn two_driver_rg_style() -> SignalStyle {
     SignalStyle {
         style_id: "two-driver-rg-signal".to_string(),
         binding_kind: "signalLccRgOutputs".to_string(),
-        appearances: SignalAppearanceSet {
-            stop: vec![SignalDriver::Red],
-            approach: vec![SignalDriver::Red, SignalDriver::Green],
-            clear: vec![SignalDriver::Green],
-        },
     }
 }
 
@@ -457,8 +453,7 @@ fn rg_request(green_output: u32, red_output: u32) -> BlockSignalsRequest {
             role: ChannelRole::SignalIndication,
             style: "two-driver-rg-signal".to_string(),
             binding: ChannelBinding::SignalLccRgOutputs { node_key: "05010101FF000101".to_string() },
-            green_output: Some(green_output),
-            red_output: Some(red_output),
+            pins: [(SignalLamp::Stop, red_output), (SignalLamp::Clear, green_output)].into(),
         }],
         ..request(vec![block("block:west-yard", "West Yard")])
     }
@@ -495,18 +490,6 @@ fn projects_a_typed_rg_signal_binding_through_the_shared_hardware_style() {
         .expect("the selected signal receives the profile-backed display projection");
     assert_eq!(display.role, ChannelRole::SignalIndication);
     assert_eq!(display.style, "two-driver-rg-signal");
-    assert_eq!(
-        display.appearances,
-        vec![
-            SignalAppearance { indication: SignalIndication::Stop, outputs: vec![SignalDriver::Red] },
-            SignalAppearance {
-                indication: SignalIndication::Approach,
-                outputs: vec![SignalDriver::Red, SignalDriver::Green],
-            },
-            SignalAppearance { indication: SignalIndication::Clear, outputs: vec![SignalDriver::Green] },
-        ],
-        "the shared style, not independent lamp semantics, defines Stop/Approach/Clear appearances",
-    );
     assert_eq!(preview.output_hosts.len(), 1);
     assert_eq!(preview.capability, bowties_core::signaling::ProposalCapability::IncompletePreview {
         stage: bowties_core::signaling::ProposalActionAvailability::Unavailable,
@@ -653,7 +636,7 @@ fn reports_the_current_owner_of_a_selected_conflicting_output() {
 
 mod lamps_follow_the_board {
     use super::*;
-    use bowties_core::signaling::compiler::{SignalAspect, SignalLamp};
+    use bowties_core::signaling::compiler::SignalAspect;
     use bowties_core::signaling::outputs::LampPin;
     use bowties_core::signaling::{SavedSignalBoard, SignalLampRecord, SignalOutputOwner};
 
@@ -673,8 +656,10 @@ mod lamps_follow_the_board {
 
     fn request_with(green: Option<u32>, red: Option<u32>, boards: Vec<SavedSignalBoard>) -> BlockSignalsRequest {
         let mut request = rg_request(0, 0);
-        request.bindings[0].green_output = green;
-        request.bindings[0].red_output = red;
+        request.bindings[0].pins = [(SignalLamp::Stop, red), (SignalLamp::Clear, green)]
+            .into_iter()
+            .filter_map(|(lamp, pin)| Some((lamp, pin?)))
+            .collect();
         request.signal_boards = boards;
         request
     }
@@ -697,11 +682,11 @@ mod lamps_follow_the_board {
     #[test]
     fn a_lamp_with_no_pick_that_the_board_shows_on_several_pins_is_a_blocking_mixed_issue() {
         let mixed_red = lamp(
-            SignalLamp::Red,
+            SignalLamp::Stop,
             vec![(8, vec![SignalAspect::Stop]), (10, vec![SignalAspect::Approach])],
             Some(10),
         );
-        let settled_green = lamp(SignalLamp::Green, vec![(1, vec![SignalAspect::Clear])], Some(1));
+        let settled_green = lamp(SignalLamp::Clear, vec![(1, vec![SignalAspect::Clear])], Some(1));
         let request = request_with(Some(1), None, vec![board(1, vec![mixed_red.clone(), settled_green])]);
 
         let preview = preview_block_signals_with_hardware(request, complete_rg_facts(free_outputs()));
@@ -710,7 +695,7 @@ mod lamps_follow_the_board {
             preview.issues,
             vec![ProposalIssue::SignalLampMixed {
                 signal_id: WEST_YARD_EAST.to_string(),
-                lamp: SignalLamp::Red,
+                lamp: SignalLamp::Stop,
                 pins: mixed_red.pins.clone(),
             }],
             "the mixed lamp is reported with its pins and aspects, and no other missing-pin issue",
@@ -721,7 +706,7 @@ mod lamps_follow_the_board {
             json!({
                 "kind": "signalLampMixed",
                 "signalId": WEST_YARD_EAST,
-                "lamp": "red",
+                "lamp": "stop",
                 "pins": [
                     {"pin": 8, "aspects": ["stop"]},
                     {"pin": 10, "aspects": ["approach"]},
@@ -733,7 +718,7 @@ mod lamps_follow_the_board {
     #[test]
     fn picking_a_pin_for_the_mixed_lamp_clears_the_mixed_issue() {
         let mixed_red = lamp(
-            SignalLamp::Red,
+            SignalLamp::Stop,
             vec![(8, vec![SignalAspect::Stop]), (10, vec![SignalAspect::Approach])],
             None,
         );
@@ -783,7 +768,7 @@ mod lamps_follow_the_board {
 
     #[test]
     fn the_preview_ships_each_lamps_board_pins_and_saved_pin_per_signal() {
-        let red = lamp(SignalLamp::Red, vec![(8, vec![SignalAspect::Stop, SignalAspect::Approach])], Some(10));
+        let red = lamp(SignalLamp::Stop, vec![(8, vec![SignalAspect::Stop, SignalAspect::Approach])], Some(10));
         let request = request_with(Some(1), Some(8), vec![board(1, vec![red.clone()])]);
 
         let preview = preview_block_signals_with_hardware(request, complete_rg_facts(free_outputs()));
@@ -791,7 +776,7 @@ mod lamps_follow_the_board {
         assert_eq!(preview.signals[0].lamps, vec![red]);
         assert_eq!(
             serde_json::to_value(&preview.signals[0].lamps).unwrap(),
-            json!([{"lamp": "red", "pins": [{"pin": 8, "aspects": ["stop", "approach"]}], "savedPin": 10}])
+            json!([{"lamp": "stop", "pins": [{"pin": 8, "aspects": ["stop", "approach"]}], "savedPin": 10}])
         );
     }
 }
