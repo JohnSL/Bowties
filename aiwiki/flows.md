@@ -85,7 +85,7 @@ Which modules participate in each major workflow. For full ownership rules, see 
 - **Orchestrator:** `configDraftOrchestrator.ts` (`stageDraftsForOfflineSave()`)
 - **Store:** `configChanges.svelte.ts`, `pendingChanges.svelte.ts`
 - **API:** `sync.ts`
-- **Backend:** `commands/sync_panel.rs` (`set_pending_change`, `revert_pending_change`)
+- **Backend:** `commands/sync_panel.rs` (`record_pending_changes`, `revert_pending_change`)
 - **No protocol** — local-only until sync apply
 
 ## Configuration Target Navigation

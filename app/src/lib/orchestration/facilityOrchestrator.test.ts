@@ -135,20 +135,22 @@ const { composeFacilityRemoval } = await import('$lib/api/facilities');
 vi.mock('$lib/api/sync', () => ({
   listPendingChanges: vi.fn(async () => []),
   revertPendingChange: vi.fn(),
-  setPendingChange: vi.fn(async () => 'row-id'),
+  recordPendingChanges: vi.fn(async (changes: unknown[]) => changes.map(() => 'row-id')),
 }));
-const { setPendingChange } = await import('$lib/api/sync');
+const { recordPendingChanges } = await import('$lib/api/sync');
 const { pendingChangesStore } = await import('$lib/stores/pendingChanges.svelte');
 const { stageConfigDraftsAsPendingChanges } = await import('$lib/orchestration/configDraftOrchestrator');
 
 /** The origin each Save would record, by field address (the IPC payload's offset). */
 async function savedOrigins(): Promise<Record<string, unknown>> {
   pendingChangesStore.clear();
-  vi.mocked(setPendingChange).mockClear();
+  vi.mocked(recordPendingChanges).mockClear();
   stageConfigDraftsAsPendingChanges();
   await pendingChangesStore.recordDraftsToBackend();
   return Object.fromEntries(
-    vi.mocked(setPendingChange).mock.calls.map(([row]) => [row.offset, row.origin]),
+    vi.mocked(recordPendingChanges).mock.calls.flatMap(([changes]) =>
+      changes.map((row) => [row.offset, row.origin]),
+    ),
   );
 }
 

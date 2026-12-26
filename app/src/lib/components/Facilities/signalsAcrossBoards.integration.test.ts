@@ -27,7 +27,7 @@ vi.mock('$lib/api/signaling', () => ({
 vi.mock('$lib/api/sync', () => ({
   listPendingChanges: vi.fn(async () => []),
   revertPendingChange: vi.fn(),
-  setPendingChange: vi.fn(async () => 'row-id'),
+  recordPendingChanges: vi.fn(async (changes: unknown[]) => changes.map(() => 'row-id')),
 }));
 
 const { facilitiesStore } = await import('$lib/stores/facilities.svelte');
@@ -37,7 +37,7 @@ const { configChangesStore } = await import('$lib/stores/configChanges.svelte');
 const { pendingChangesStore } = await import('$lib/stores/pendingChanges.svelte');
 const { composeBlockSignals } = await import('$lib/api/signaling');
 const { composeFacilityRemoval } = await import('$lib/api/facilities');
-const { listPendingChanges, setPendingChange } = await import('$lib/api/sync');
+const { listPendingChanges, recordPendingChanges } = await import('$lib/api/sync');
 const orch = await import('$lib/orchestration/facilityOrchestrator');
 const { stageConfigDraftsAsPendingChanges } = await import('$lib/orchestration/configDraftOrchestrator');
 const FacilitiesSection = (await import('./FacilitiesSection.svelte')).default;
@@ -93,11 +93,10 @@ async function stageTwoBoardFacility() {
 /** Save as the app does, and answer the reload with each row's result by board. */
 async function saveWithEastFailing(): Promise<PendingChangeRow[]> {
   stageConfigDraftsAsPendingChanges();
-  const calls: Array<Parameters<typeof setPendingChange>[0]> = [];
-  vi.mocked(setPendingChange).mockImplementation(async (row) => {
-    calls.push(row);
-    return `row-${calls.length}`;
-  });
+  const calls: Parameters<typeof recordPendingChanges>[0] = [];
+  vi.mocked(recordPendingChanges).mockImplementation(async (changes) =>
+    changes.map((row) => `row-${calls.push(row)}`),
+  );
   vi.mocked(listPendingChanges).mockImplementation(async () =>
     calls.map((row, i) => {
       const onEast = row.nodeId?.replace(/\./g, '').toUpperCase() === EAST;

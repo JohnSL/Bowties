@@ -48,7 +48,7 @@ vi.mock('$lib/api/signaling', () => ({
 vi.mock('$lib/api/sync', () => ({
   listPendingChanges: vi.fn(async () => []),
   revertPendingChange: vi.fn(),
-  setPendingChange: vi.fn(async () => 'row-id'),
+  recordPendingChanges: vi.fn(async (changes: unknown[]) => changes.map(() => 'row-id')),
 }));
 
 const { facilitiesStore } = await import('$lib/stores/facilities.svelte');

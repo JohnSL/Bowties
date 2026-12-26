@@ -79,8 +79,15 @@ export interface ApplySyncResult {
   readOnlyCleared: string[];
 }
 
-export async function setPendingChange(change: PendingChangeInput): Promise<string> {
-  return invoke<string>('set_pending_change', { change });
+/**
+ * Record `changes` and remove `removeChangeIds` in one all-or-nothing call.
+ * Returns the row IDs for `changes`, in order.
+ */
+export async function recordPendingChanges(
+  changes: PendingChangeInput[],
+  removeChangeIds: string[],
+): Promise<string[]> {
+  return invoke<string[]>('record_pending_changes', { changes, removeChangeIds });
 }
 
 export async function revertPendingChange(changeId: string): Promise<{ removed: boolean }> {
