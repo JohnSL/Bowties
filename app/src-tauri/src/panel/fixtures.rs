@@ -81,6 +81,48 @@ pub fn block_channel(id: &str) -> InformationChannel {
     InformationChannel { id: id.into(), name: id.into(), ..detected_block() }
 }
 
+/// Sets many leaves at once, indexing the tree only once.
+pub fn set_values(tree: &mut NodeConfigTree, values: &[(String, ConfigValue)]) {
+    let at: Vec<(u8, u32, &ConfigValue)> = {
+        let index = LeafPathIndex::new(tree);
+        values.iter().map(|(path, value)| index.leaf(path).map(|l| (l.space, l.address, value)).expect(path)).collect()
+    };
+    for (space, address, value) in at {
+        for seg in &mut tree.segments {
+            set_at(&mut seg.children, space, address, value);
+        }
+    }
+}
+
+/// The detector node with four block detector inputs, each with its own events
+/// (input N: occupied `..(2N-1)`, clear `..(2N)`).
+pub fn four_input_detector_tree() -> NodeConfigTree {
+    let mut tree = detected_block_tree();
+    let ConfigNode::Group(first) = tree.segments[0].children[0].clone() else { panic!("a Line group") };
+    let paths = &mut tree.connector_profile.as_mut().unwrap().slots[0].resolved_affected_paths;
+    for input in 2..=4u8 {
+        let element = format!("elem:0#{input}");
+        let mut group = first.clone();
+        group.instance = input.into();
+        group.path[1] = element.clone();
+        for (i, child) in group.children.iter_mut().enumerate() {
+            let ConfigNode::Leaf(leaf) = child else { panic!("an event leaf") };
+            leaf.path[1] = element.clone();
+            let hex = format!("05010101010000{:02X}", 2 * input - 1 + i as u8);
+            leaf.value = Some(ConfigValue::EventId { bytes: [0; 8], hex });
+        }
+        paths.push(group.path.clone());
+        tree.segments[0].children.push(ConfigNode::Group(group));
+    }
+    tree
+}
+
+/// The block channel on detector input `input`.
+pub fn block_channel_on(id: &str, input: u32) -> InformationChannel {
+    let binding = ChannelBinding::ConnectorInput { node_key: "05010101FF01".into(), connector: "detector".into(), input };
+    InformationChannel { binding, ..block_channel(id) }
+}
+
 pub fn lamp_channel(id: &str, row: u32) -> InformationChannel {
     InformationChannel {
         id: id.into(),

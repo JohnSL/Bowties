@@ -454,9 +454,37 @@ describe('effectiveLayoutStore.detectedBlocks', () => {
     ]);
 
     expect(effectiveLayoutStore.detectedBlocks).toEqual([
-      { blockId: 'blk-1', name: 'Block 1', board: nodeIdToDisplayHex(NODE_ID), facility: 'Main line' },
-      { blockId: 'blk-2', name: 'Block 2', board: nodeIdToDisplayHex(NODE_ID), facility: undefined },
+      { blockId: 'blk-1', name: 'Block 1', board: nodeIdToDisplayHex(NODE_ID), facilities: ['Main line'] },
+      { blockId: 'blk-2', name: 'Block 2', board: nodeIdToDisplayHex(NODE_ID), facilities: [] },
     ]);
+  });
+
+  it('names every Automatic Block Signals facility that lists a block, once each, and no panel', async () => {
+    const { channelsStore } = await import('$lib/stores/channels.svelte');
+    const { facilitiesStore } = await import('$lib/stores/facilities.svelte');
+    channelsStore.setChannels(['shared', 'east-only', 'panel-only'].map((id, index) => (
+      { id, name: id, role: 'block-occupancy' as const, style: 's', ownership: 'hardware-owned' as const,
+        binding: { kind: 'connectorInput' as const, nodeKey: NODE_ID, connector: 'A', input: index + 1 } }
+    )));
+    facilitiesStore.hydrateBaseline([
+      { facilityId: 'abs-east', templateId: 'automatic-block-signals', name: 'Eastward', slotBindings: {},
+        blockSignals: { blocks: [{ blockId: 'shared' }, { blockId: 'east-only' }, { blockId: 'shared' }] } },
+      { facilityId: 'abs-west', templateId: 'automatic-block-signals', name: 'Westward', slotBindings: {},
+        blockSignals: { blocks: [{ blockId: 'shared' }] } },
+      { facilityId: 'panel-1', templateId: 'panel', name: 'Fascia', slotBindings: {},
+        panel: { entries: [{ entryId: 'e1', blockId: 'shared' }, { entryId: 'e2', blockId: 'panel-only' }] } },
+    ] as never);
+
+    try {
+      expect(effectiveLayoutStore.detectedBlocks.map(({ blockId, facilities }) => ({ blockId, facilities }))).toEqual([
+        { blockId: 'shared', facilities: ['Eastward', 'Westward'] },
+        { blockId: 'east-only', facilities: ['Eastward'] },
+        { blockId: 'panel-only', facilities: [] },
+      ]);
+    } finally {
+      channelsStore.setChannels([]);
+      facilitiesStore.hydrateBaseline([]);
+    }
   });
 });
 

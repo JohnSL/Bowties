@@ -98,7 +98,7 @@ For each derived signal, in list order for its run:
 3. If that ID belongs to any saved or already derived signal, add the lowest free number.
 
 **Default names**: a new signal is named from its entrance block and compass direction, such as
-"B1 East". If another signal in the facility, saved or already derived, has that name, add the lowest
+"B1 East". If another signal in the layout, in this or another facility, saved or already derived, has that name, add the lowest
 free number from 2: "B1 East 2". Saved names and names the modeler typed never change.
 
 Saved signals nobody claims are removed. Their masts, Track Circuits and Logic are reset, their pins

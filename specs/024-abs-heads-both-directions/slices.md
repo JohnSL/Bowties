@@ -2,7 +2,7 @@
 
 Branch: 024-abs-heads-both-directions
 Generated: 2026-12-25
-Status: 6/9 slices complete
+Status: 8/10 slices complete
 
 Source: [plan.md](plan.md) (Architecture Assessment), [spec.md](spec.md), [data-model.md](data-model.md), [contracts/tauri-ipc.md](contracts/tauri-ipc.md). Bench steps are in [quickstart.md](quickstart.md).
 
@@ -96,7 +96,8 @@ flowchart LR
 | S3 | Wire a head by picking a header | AFK | S2 + F1 | done |
 | S4 | Offer color, position and color position lights | AFK, then bench | S2 + S3 | done |
 | S5 | Change a saved facility's signal type | AFK, then bench | S2 + S4 | done |
-| S6 | Prove two facilities sharing blocks | HITL (bench) | S3 + S4 | sketched |
+| F2 | Name every signal facility that uses a block | BUGFIX | S5 | done |
+| S6 | Prove two facilities sharing blocks | HITL (bench) | F2 | done |
 | S7 | Recognize a signal by run and block | HITL | S2 | sketched |
 | S8 | Signal both directions in one facility | AFK, then bench | S7 | sketched |
 
@@ -311,22 +312,54 @@ S4 waits for S3 because the Story 1 bench and the user guide use headers.
 
 **Validation (2026-12-26)**: The complete test runner had 4,047 passes and 2 failures, both 5-second timeouts in `RailroadPanel.integration.test.ts`, which passes 18/18 alone. `npm run check` reports 0 errors. The user then validated the slice.
 
+### F2: Name every signal facility that uses a block [BUGFIX]
+
+**Intent**: The Panel's Blocks step names all the signal facilities that use a block.
+**Boundary**: Component → Layout facade
+**Blocked by**: S5
+**Status**: done (Option A, approved by the user; validated by the user, 2026-12-26)
+
+**Acceptance criteria**:
+- [x] A block in two signal facilities names both, in the block list and under the blocks on the panel
+- [x] A facility is named once, and only for blocks it lists. Panels are not named
+- [x] "Used by" in the channels panel is unchanged
+
+**Cause**: `detectedBlocks` in `effectiveLayoutStore.svelte.ts` keeps the first signal facility per block, with its own scan separate from the one behind "Used by". The bug predates this spec (Spec 021). The user confirmed it in the running app on 2026-12-26.
+
+**Tasks**:
+- [x] F2-T1: Facade and Panel components: one block-use derivation feeds "Used by" and the block list, which lists every signal facility
+- [x] F2-T2: Docs and validate: `aiwiki`, tests, `npm run check`
+
+**Validation (2026-12-26)**: Vitest had 2,523 passes and 2 failures, both 5-second timeouts in `RailroadPanel.integration.test.ts`, which passes 18/18 alone. `npm run check` reports 0 errors. No Rust changed.
+
 ### S6: Prove two facilities sharing blocks [HITL]
 
 **Intent**: The modeler runs the complete four-block layout with Eastward, Westward and Panel facilities.
 **Boundary**: Tests across Core → Backend → Orchestrator, plus the bench; no production change expected
-**Blocked by**: S3 + S4
-**Status**: sketched
+**Blocked by**: F2
+**Status**: done (validated by the user, 2026-12-26)
+
+**Decided 2026-12-26**: F2 fixes the Panel block list first. Default names unique across the layout are built in S7. The H1-G fault was the LED simulator board, since replaced.
 
 **Acceptance criteria**:
-- [ ] Eight header picks wire all eight signals, and the saved layout uses 28 pins with four free and no conflicts
-- [ ] All five rows of the bench table match for the eight signals, and only the occupied block's LED is lit
-- [ ] With two blocks occupied, each facility's signals follow only their own direction
-- [ ] Editing or removing one signal facility leaves the other, the Panel, the blocks and the detectors working
-- [ ] The same independence holds when two facilities share only some blocks
-- [ ] The user guide describes the two-facility setup
+- [x] Eight header picks wire all eight signals, and the saved layout uses 28 pins with four free and no conflicts
+- [x] All five rows of the bench table match for the eight signals, and only the occupied block's LED is lit
+- [x] With two blocks occupied, each facility's signals follow only their own direction
+- [x] Editing or removing one signal facility leaves the other, the Panel, the blocks and the detectors working
+- [x] The same independence holds when two facilities share only some blocks
+- [x] The user guide describes the two-facility setup
 
 **Architecture note** *(HITL, bench evidence)*: Tests the finding that nothing claims a block exclusively. If production code must change, stop and use `architecture-first-fix` instead of patching it here.
+
+**Tasks**:
+- [x] S6-T1: Backend integration test: two facilities, eastward and westward, on the same four blocks plus a Panel. Eight header picks use 28 pins with no conflicts, and each signal's Logic follows only its own direction
+- [x] S6-T2: Backend: editing or removing one facility leaves the other's and the Panel's board values unchanged, with full and partial block overlap
+- [x] S6-T3: Orchestrator: removing one facility leaves the other facility, the Panel, the blocks and the detector channels
+- [x] S6-T4: Docs: user guide two-facility setup and the shared-board Logic correction; quickstart Panel LEDs on lunar pins
+- [x] S6-T5: Validate: complete test runner, `npm run check`
+- [x] S6-T6: Story 3 bench (user)
+
+**Automated checks (2026-12-26)**: The complete test runner passes (Vitest 2,526, bowties-core 832, app backend 219, `lcc-rs` 477) and `npm run check` reports 0 errors. An earlier run in the same state had one Vitest failure that was not captured. The two-facility tests needed no production change. The user then validated the slice, including the bench.
 
 ### S7: Recognize a signal by run and block [HITL]
 
@@ -338,7 +371,7 @@ S4 waits for S3 because the Story 1 bench and the user guide use headers.
 **Acceptance criteria**:
 - [ ] Join two blocks, reorder, save, then separate them: Wiring shows two distinct signals, and the saved one keeps its name, board and pins
 - [ ] After a reorder, join, separate, add or remove, each remaining signal keeps its own name, board and pins on the card, in the channels panel and in Wiring
-- [ ] A new signal whose default name is taken gets a number, such as "B1 East 2"; saved and typed names don't change
+- [ ] A new signal whose default name is taken anywhere in the layout, including by another facility, gets a number, such as "B1 East 2"; saved and typed names don't change
 - [ ] Changing between eastward and westward changes only the drawing
 - [ ] Facilities saved before this slice open with the same signals and no unsaved changes
 
@@ -371,3 +404,5 @@ S4 waits for S3 because the Story 1 bench and the user guide use headers.
 <!-- Session: 2026-12-26 — Completed S4, validated by the user, and committed. Next: S5 (AFK, then bench). -->
 
 <!-- Session: 2026-12-26 — Completed S5, validated by the user, and committed. Next: S6 (HITL, bench). -->
+
+<!-- Session: 2026-12-26 — Completed F2 and S6, validated by the user, and committed. Next: S7 (HITL). -->

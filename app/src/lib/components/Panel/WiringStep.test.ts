@@ -23,8 +23,8 @@ const { panelEditorStore } = await import('$lib/stores/panelEditor.svelte');
 const { panelEditorActions } = await import('$lib/orchestration/panelEditorOrchestrator');
 
 const DETECTED = [
-  { blockId: 'block:a', name: 'Main 1' },
-  { blockId: 'block:b', name: 'Main 2' },
+  { blockId: 'block:a', name: 'Main 1', facilities: [] },
+  { blockId: 'block:b', name: 'Main 2', facilities: [] },
 ];
 
 async function openOnWiring(owners: Record<number, PinClaimant> = {}, blocks = DETECTED) {

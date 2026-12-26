@@ -32,7 +32,7 @@
   const onPanel = (blockId: string) => view.entries.some((entry) => entry.blockId === blockId);
   const metaFor = (blockId: string) => {
     const block = detectedBlocks.find((candidate) => candidate.blockId === blockId);
-    return [block?.board, block?.facility].filter(Boolean).join(' · ');
+    return [block?.board, block?.facilities.join(', ')].filter(Boolean).join(' · ');
   };
 
   /** The block the user last added, moved or clicked; display only, so a move stays visible. */
@@ -102,7 +102,7 @@
             <div class="list-item" class:on-panel={onPanel(block.blockId)}>
               <div class="grow">
                 <div>{block.name}</div>
-                <div class="meta">{block.facility ? `In ${block.facility}` : ' '}</div>
+                <div class="meta">{block.facilities.length ? `In ${block.facilities.join(', ')}` : ' '}</div>
               </div>
               {#if onPanel(block.blockId)}
                 <span class="chip">on panel</span>

@@ -49,7 +49,8 @@ pwsh -NoProfile -File .\app\run-all-tests.ps1
 
 ## Story 3: two facilities and a Panel
 
-1. Build the Eastward and Westward facilities from the spec. Pick eight headers (SC-003).
+1. Put the Panel's four block LEDs on lunar pins, since the eight heads use every header. Then build
+   the Eastward and Westward facilities from the spec. Pick eight headers (SC-003).
 2. Save and check that 28 pins are used and four are free.
 3. Check all five rows of the [bench table](spec.md#bench-expectations) and the block LEDs.
 4. Run a train each way, then occupy two blocks at once.

@@ -233,6 +233,26 @@ class EffectiveLayoutStore {
   }
 
   /**
+   * blockId → every facility that uses the block (an Automatic Block Signals
+   * facility listing it, a panel with an entry for it), once per facility, in
+   * facility record order.
+   */
+  private get blockUses(): Map<string, Array<{ facilityId: string; facilityName: string; kind: 'signals' | 'panel' }>> {
+    const map = new Map<string, Array<{ facilityId: string; facilityName: string; kind: 'signals' | 'panel' }>>();
+    for (const { facilityId, name, blockSignals, panel } of facilitiesStore.facilities) {
+      const add = (blockId: string, kind: 'signals' | 'panel') => {
+        const list = map.get(blockId) ?? [];
+        if (list.some((use) => use.facilityId === facilityId)) return;
+        list.push({ facilityId, facilityName: name, kind });
+        map.set(blockId, list);
+      };
+      for (const block of blockSignals?.blocks ?? []) add(block.blockId, 'signals');
+      for (const entry of panel?.entries ?? []) add(entry.blockId, 'panel');
+    }
+    return map;
+  }
+
+  /**
    * Map of channelId → everything that uses it: the slot usage of `channelUsageMap`
    * plus block uses (an Automatic Block Signals facility listing the block, a panel
    * with an entry for it), one entry per facility. The Channels panel's "Used by"
@@ -242,15 +262,13 @@ class EffectiveLayoutStore {
   get channelUsedByMap(): Map<string, ChannelUsageEntry[]> {
     const map = new Map<string, ChannelUsageEntry[]>();
     for (const [channelId, entries] of this.channelUsageMap) map.set(channelId, [...entries]);
-    const addBlockUse = (channelId: string, facility: { facilityId: string; name: string }) => {
-      const list = map.get(channelId) ?? [];
-      if (list.some((entry) => entry.facilityId === facility.facilityId)) return;
-      list.push({ facilityId: facility.facilityId, facilityName: facility.name, slotLabel: 'blocks' });
-      map.set(channelId, list);
-    };
-    for (const facility of facilitiesStore.facilities) {
-      for (const block of facility.blockSignals?.blocks ?? []) addBlockUse(block.blockId, facility);
-      for (const entry of facility.panel?.entries ?? []) addBlockUse(entry.blockId, facility);
+    for (const [blockId, uses] of this.blockUses) {
+      const list = map.get(blockId) ?? [];
+      for (const { facilityId, facilityName } of uses) {
+        if (list.some((entry) => entry.facilityId === facilityId)) continue;
+        list.push({ facilityId, facilityName, slotLabel: 'blocks' });
+      }
+      map.set(blockId, list);
     }
     return map;
   }
@@ -282,22 +300,19 @@ class EffectiveLayoutStore {
 
   /**
    * Named hardware-detected blocks available to the block-list editors, each with
-   * its detector board and the Automatic Block Signals facility that lists it.
+   * its detector board and every Automatic Block Signals facility that lists it.
    */
-  get detectedBlocks(): Array<{ blockId: string; name: string; board: string; facility?: string }> {
-    const facilityByBlock = new Map<string, string>();
-    for (const facility of facilitiesStore.facilities) {
-      for (const block of facility.blockSignals?.blocks ?? []) {
-        if (!facilityByBlock.has(block.blockId)) facilityByBlock.set(block.blockId, facility.name);
-      }
-    }
+  get detectedBlocks(): Array<{ blockId: string; name: string; board: string; facilities: string[] }> {
+    const blockUses = this.blockUses;
     return channelsStore.channels
       .filter((channel) => channel.role === 'block-occupancy')
       .map((channel) => ({
         blockId: channel.id,
         name: channel.name,
         board: resolveNodeNameForKey(channel.binding.nodeKey),
-        facility: facilityByBlock.get(channel.id),
+        facilities: (blockUses.get(channel.id) ?? [])
+          .filter((use) => use.kind === 'signals')
+          .map((use) => use.facilityName),
       }));
   }
 

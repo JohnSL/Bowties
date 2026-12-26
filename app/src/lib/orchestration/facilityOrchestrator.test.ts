@@ -830,6 +830,76 @@ describe('removeFacility on Automatic Block Signals (Spec 020 / E2b — facility
     expect(facilitiesStore.facilities).toHaveLength(0);
     expect(configChangesStore.draftEntries()).toHaveLength(2);
   });
+
+  it('leaves a second facility on the same blocks, the Panel, their drafts and the detectors unchanged', async () => {
+    const abs = (facilityId: string, signalId: string, channelId: string, blockIds: string[], mast: number) => ({
+      facilityId,
+      templateId: 'automatic-block-signals',
+      name: facilityId,
+      slotBindings: { signals: [channelId] },
+      blockSignals: {
+        direction: 'eastward', movements: 'oneDirection', entranceEnd: 'a', exitEnd: 'b',
+        blocks: blockIds.map((blockId) => ({ blockId })), settings: {},
+        signals: [{
+          signalId, name: signalId, protectedBlock: blockIds[0], channelId,
+          resources: { nodeKey: ABS_NODE, mast, trackCircuits: [mast] },
+        }],
+      },
+    });
+    const panel = {
+      facilityId: 'panel-1',
+      templateId: 'panel',
+      name: 'Yard',
+      slotBindings: { lamps: ['ch-lamp-1'] },
+      panel: {
+        litWhen: 'occupied',
+        entries: [
+          { entryId: 'e1', blockId: 'ch-bod-1', lampChannelId: 'ch-lamp-1' },
+          { entryId: 'e2', blockId: 'ch-bod-2' },
+        ],
+      },
+    };
+    const westChannel = { ...savedChannel(), id: 'ch-sig-2', name: 'Signal B' } as InformationChannel;
+    const westGroup = { facilityId: 'abs-2', signalId: 's2', first: 7, length: 2 };
+    channelsStore.hydrateBaseline([bod(1), bod(2), lamp(), savedChannel(), westChannel]);
+    facilitiesStore.hydrateBaseline(
+      [
+        abs('abs-1', 's1', 'ch-sig-1', ['ch-bod-1', 'ch-bod-2'], 9),
+        abs('abs-2', 's2', 'ch-sig-2', ['ch-bod-2', 'ch-bod-1'], 10),
+        panel,
+      ] as never,
+      [{ nodeKey: ABS_NODE, groups: [...SAVED_PLACEMENT.groups, westGroup] }],
+    );
+    const unsaved = [
+      { key: editKeyForLeaf(ABS_NODE, 253, 30), value: { type: 'int' as const, value: 3 } },
+      { key: editKeyForLeaf(OTHER_NODE, 253, 40), value: { type: 'int' as const, value: 4 } },
+    ];
+    for (const draft of unsaved) configEditor.applyEdit(draft.key, draft.value);
+    vi.mocked(composeFacilityRemoval).mockResolvedValue(
+      { ...RELEASE, logicPlacement: [{ nodeKey: ABS_NODE, groups: [westGroup] }] } as never,
+    );
+    const copy = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
+    const otherFacilities = copy(facilitiesStore.facilities.filter((f) => f.facilityId !== 'abs-1'));
+    const otherChannels = copy(channelsStore.channels.filter((c) => c.id !== 'ch-sig-1'));
+    expect(otherFacilities.map((f) => f.facilityId)).toEqual(['abs-2', 'panel-1']);
+    expect(otherChannels.map((c) => c.id).sort()).toEqual(['ch-bod-1', 'ch-bod-2', 'ch-lamp-1', 'ch-sig-2']);
+
+    const result = await orch.removeFacility({ facilityId: 'abs-1' });
+
+    expect(result).toEqual({ ok: true });
+    expect(copy(facilitiesStore.facilities)).toEqual(otherFacilities);
+    expect(copy(channelsStore.channels)).toEqual(otherChannels);
+    expect(configChangesStore.draftEntries()).toEqual([
+      ...unsaved,
+      { key: editKeyForLeaf(ABS_NODE, 253, 10), value: { type: 'int', value: 0 }, origin: { facilityId: 'abs-1' } },
+      { key: editKeyForLeaf(ABS_NODE, 253, 20), value: { type: 'string', value: '' }, origin: { facilityId: 'abs-1' } },
+    ]);
+    expect(facilitiesStore.logicPlacement).toEqual([{ nodeKey: ABS_NODE, groups: [westGroup] }]);
+    expect(facilitiesStore.collectDeltas()).toEqual([{ type: 'deleteFacility', facilityId: 'abs-1' }]);
+    expect(channelsStore.collectDeltas()).toEqual([
+      expect.objectContaining({ channelId: 'ch-sig-1' }),
+    ]);
+  });
 });
 
 describe('createBlockSignalsFacility with released owners (Spec 020 / E2c B3)', () => {

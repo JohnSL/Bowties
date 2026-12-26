@@ -64,7 +64,7 @@ interface BlockSignalsPreview {
 2. A missing pin for a needed lamp returns `wiringMissing` with no edits.
 3. A pin sent for a lamp the type doesn't use is ignored.
 4. All `signalId` values in a response are unique.
-5. A default signal name never repeats another signal's name in the facility.
+5. A default signal name never repeats another signal's name in the layout, including other facilities' signals.
 
 ## `get_facility_edit_seed`
 

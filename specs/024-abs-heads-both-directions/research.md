@@ -182,7 +182,8 @@ from an old ID's suffix (wrong after a direction change).
 
 **Added by `/design` (F1)**: default names have the same problem. Save B1 as eastward, change to
 westward and add the other direction: both signals are named "B1 East". A taken default name gets the
-lowest free number ("B1 East 2").
+lowest free number ("B1 East 2"). Names in other facilities count as taken too, so two facilities
+that partly share blocks don't both write "B2 East" to their boards.
 
 ## 11. Blocks shared by facilities
 

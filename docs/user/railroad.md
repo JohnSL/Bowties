@@ -101,7 +101,7 @@ Automatic Block Signals configures signals for a sequence of detected blocks on 
 
 The currently supported ABS arrangement is:
 
-- One direction of travel.
+- One direction of travel in each facility. For signals in both directions, [use two facilities](#signal-both-directions-with-two-facilities).
 - Three aspects: **Stop**, **Approach**, and **Clear**.
 - One always-lit head per signal: a searchlight, color light, position light or color position light.
 
@@ -177,12 +177,12 @@ Disabled choices indicate arrangements not currently supported, rather than sett
 For each signal:
 
 1. Choose its Signal-LCC.
-2. Choose the pins wired to its lamps. To place a whole head at once, pick its header, **H1** to **H4**, above the pin map: the first lamp in the table above takes the header's R pin, the second Y and the third G. A two-LED searchlight uses R and G. The lunar (L) pin stays free. To place or move one lamp, pick the lamp and then a pin. A header that holds a pin in use elsewhere is unavailable and says what holds it. Bowties never picks a pin for you, and **Done** stays unavailable until every lamp has one.
+2. Choose the pins wired to its lamps. To place a whole head at once, pick its header, **H1** to **H4**, beside its row of the pin map: the first lamp in the table above takes the header's R pin, the second Y and the third G. A two-LED searchlight uses R and G. The lunar (L) pin stays free. To place or move one lamp, pick the lamp and then a pin. A header that holds a pin in use elsewhere is unavailable and says what holds it. Bowties never picks a pin for you, and **Done** stays unavailable until every lamp has one.
 3. Check the resource information and any reported problems.
 
 Pins already assigned to another facility cannot simply be reused. If outside configuration holds a resource, inspect the release proposal before accepting it. Bowties needs readable board configuration to assess those resources.
 
-Resolve all blocking wiring or composition issues before Done. A facility can span several Signal-LCC boards. Bowties allocates the necessary logic and may rearrange another facility's logic on a shared board to make room.
+Resolve all blocking wiring or composition issues before Done. A facility can span several Signal-LCC boards. Bowties allocates the necessary Logic lines on each board and does not move another facility's.
 
 <!-- Screenshot needed: signal Wiring page with board selection, lamp pins, and validation/resource information. -->
 
@@ -209,6 +209,18 @@ The card also shows the track diagram and available live occupancy. Occupancy re
 **Delete** on the signal facility card previews what will be reset on each board. Confirm only after reviewing that list. Removal resets the settings owned by the facility while keeping the blocks and detectors; Save or Sync carries the configuration changes to the hardware.
 
 Because facilities can share a board, review resource and logic changes when modifying or removing one.
+
+## Signal both directions with two facilities
+
+Two Automatic Block Signals facilities, and a Panel, can use the same detected blocks. This is how to signal both directions of one line.
+
+1. Create the first facility with the blocks in one direction's travel order, such as B1 to B4, and choose the matching direction on Blocks.
+2. Create the second with the same blocks listed in the opposite order, B4 to B1, and the opposite direction.
+3. Wire each signal to its own pins. A pin used by one facility shows as in use in the other's pin map.
+
+A Signal-LCC has four headers, so it holds four three-pin heads, and each header leaves its lunar (L) pin free. If signal heads take every header on your boards, wire a Panel's LEDs to lunar pins.
+
+Each facility can be edited or removed on its own. The other facility, the Panel, the blocks and the detectors keep their settings. The two facilities are not coordinated: nothing stops signals from clearing opposing trains into the same section of track.
 
 ## Opening layouts with Block Indicators
 

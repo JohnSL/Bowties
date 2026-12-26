@@ -44,7 +44,7 @@ describe('Panel wiring step with a pin clash', () => {
     panelWiringFactsMock.mockResolvedValue(facts);
     panelEditorActions.startPanelEditor('B4');
     panelEditorActions.addBlock({ blockId: 'block:a', name: 'Main 1' });
-    render(PanelEditor, { props: { view: panelEditorStore, actions: panelEditorActions, detectedBlocks: [{ blockId: 'block:a', name: 'Main 1' }] } });
+    render(PanelEditor, { props: { view: panelEditorStore, actions: panelEditorActions, detectedBlocks: [{ blockId: 'block:a', name: 'Main 1', facilities: [] }] } });
     await fireEvent.click(screen.getByRole('button', { name: 'Next: Wiring' }));
     await waitFor(() => expect(panelEditorStore.factsLoaded).toBe(true));
     await fireEvent.click(screen.getByRole('option', { name: /Main 1/ }));
