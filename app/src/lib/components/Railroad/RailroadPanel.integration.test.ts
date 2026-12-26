@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, onTestFinished } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import RailroadPanel from './RailroadPanel.svelte';
 import { channelsStore } from '$lib/stores/channels.svelte';
@@ -10,9 +10,16 @@ import { eventStateStore } from '$lib/stores/eventState.svelte';
 import { effectiveLayoutStore, effectiveNodeStore } from '$lib/layout';
 import { configChangesStore } from '$lib/stores/configChanges.svelte';
 import SaveControls from '../ElementCardDeck/SaveControls.svelte';
+import UnsavedChangesDialog from '../UnsavedChangesDialog.svelte';
+import { layoutStore } from '$lib/stores/layout.svelte';
+import { mismatchesStore } from '$lib/stores/mismatches.svelte';
+import { MismatchRefreshOrchestrator } from '$lib/orchestration/mismatchRefreshOrchestrator.svelte';
+import { syncLayoutDraftsToBackend } from '$lib/orchestration/facilityOrchestrator';
+import { getLayoutMismatches } from '$lib/api/reread';
 import {
   addBlock,
   bodChannel,
+  chooseWiringNode,
   fakePreview,
   lastRequest as lastRequestOf,
   openEditor as openEditorWith,
@@ -309,6 +316,101 @@ describe('RailroadPanel (Spec 018 / S3 — hardware-organised Channels panel)', 
         expect(effectiveNodeStore.isDirty).toBe(false);
         expect(effectiveNodeStore.dirtyBreakdown).toMatchObject({ facilities: 0, channels: 0, config: 0 });
         expect(screen.queryByRole('group', { name: 'Configuration save controls' })).not.toBeInTheDocument();
+      });
+
+      it('creates a three-LED searchlight only once red, yellow and green are placed, and Discard removes it', { timeout: 20000 }, async () => {
+        const editor = await openEditor('Cedar Hill — Eastward', undefined, {
+          ...ipc,
+          // the layout check reads the new signal's three lamps from its board
+          get_layout_mismatches: () => ({
+            mismatches: [],
+            unchecked: [],
+            pinClashes: [],
+            signalBoardPins: Object.fromEntries(channelsStore.channels
+              .filter((c) => c.role === 'signal-indication')
+              .map((c) => [c.id, [{ lamp: 'stop', pin: 3 }, { lamp: 'approach', pin: 2 }, { lamp: 'clear', pin: 1 }]])),
+          }),
+        });
+        render(SaveControls, { props: { toolbar: true } });
+        layoutStore.setActiveContext({ layoutId: 'L', rootPath: '', mode: 'legacy_file', pendingChangeCount: 0 });
+        const refresh = new MismatchRefreshOrchestrator({
+          push: syncLayoutDraftsToBackend,
+          getLayoutMismatches,
+          getManagedFields: async () => ({ owners: [] }),
+          listenLayoutStateChanged: async () => () => {},
+        });
+        await refresh.start();
+        onTestFinished(() => {
+          refresh.stop();
+          mismatchesStore.reset();
+          layoutStore.reset();
+        });
+
+        await addBlock('Cedar Hill');
+        await fireEvent.click(within(editor).getByRole('button', { name: 'Next: Aspects' }));
+        await fireEvent.click(await within(editor).findByRole('button', { name: 'Next: Appearance' }));
+        expect(within(editor).getByRole('radio', { name: /^Searchlight, two LEDs/ })).toBeChecked();
+        await fireEvent.click(within(editor).getByRole('radio', { name: /^Searchlight, three LEDs/ }));
+        await fireEvent.click(within(editor).getByRole('button', { name: 'Next: Wiring' }));
+        await chooseWiringNode(editor);
+        const grid = await within(editor).findByRole('group', { name: 'Pins on 02.01.57.00.00.01' });
+        const lamps = within(editor).getByRole('region', { name: 'Lamps' });
+        const done = within(editor).getByRole('button', { name: 'Done' });
+        for (const lamp of ['Red', 'Yellow', 'Green']) {
+          expect(within(lamps).getByRole('button', { name: `${lamp} lamp: No pin` })).toBeInTheDocument();
+        }
+        expect(done).toBeDisabled();
+
+        // red and green, which would wire two LEDs, are not enough
+        await fireEvent.click(within(grid).getByRole('button', { name: /H1-R/ }));
+        expect(done).toBeDisabled();
+        await fireEvent.click(within(lamps).getByRole('button', { name: /^Green lamp/ }));
+        await fireEvent.click(within(grid).getByRole('button', { name: /#1 H1-G/ }));
+        await waitFor(() => expect(within(lamps).getByRole('button', { name: /^Green lamp: #1 H1-G/ })).toBeInTheDocument());
+        expect(within(lamps).getByRole('button', { name: 'Yellow lamp: No pin' })).toBeInTheDocument();
+        expect(done).toBeDisabled();
+        expect(invoke.mock.calls.filter(([command]) => command === 'compose_block_signals')).toEqual([]);
+
+        await fireEvent.click(within(grid).getByRole('button', { name: /#2 H2-R/ }));
+        await waitFor(() => expect(done).toBeEnabled());
+        expect(effectiveNodeStore.isDirty).toBe(false);
+        await fireEvent.click(done);
+        await waitFor(() => expect(screen.queryByRole('dialog', { name: /new automatic block signals/i })).not.toBeInTheDocument());
+
+        // what Save would write
+        const deltas = facilitiesStore.collectDeltas();
+        expect(deltas.find((d) => d.type === 'addFacility')).toMatchObject({
+          facility: { blockSignals: { settings: { signalType: 'searchlightThreeLed' } } },
+        });
+        expect(channelsStore.channels.filter((c) => c.role === 'signal-indication').map((c) => c.style))
+          .toEqual(['three-lamp-signal']);
+        const row = within(screen.getByRole('table')).getByText('Cedar Hill East').closest('tr')!;
+        await waitFor(() => expect(row).toHaveTextContent('#3 / #2 / #1'));
+
+        // unsaved: the Save toolbar, and what the close prompt is shown from
+        expect(effectiveNodeStore.isDirty).toBe(true);
+        expect(effectiveNodeStore.dirtyBreakdown).toMatchObject({ facilities: 1, channels: 1, config: 1, configNodes: 1 });
+        const toolbar = await screen.findByRole('group', { name: 'Configuration save controls' });
+        expect(within(toolbar).getByRole('button', { name: 'Save' })).toBeEnabled();
+        const prompt = render(UnsavedChangesDialog, {
+          props: {
+            message: 'Close this layout?',
+            breakdown: effectiveNodeStore.dirtyBreakdown,
+            confirmLabel: 'Close without saving',
+            onConfirm: () => {},
+            onCancel: () => {},
+          },
+        });
+        expect(within(screen.getByRole('alertdialog')).getByText('Facility edits')).toBeInTheDocument();
+        prompt.unmount();
+
+        await fireEvent.click(within(toolbar).getByRole('button', { name: 'Discard pending changes' }));
+        await fireEvent.click(await screen.findByRole('button', { name: 'Revert' }));
+        await waitFor(() => expect(screen.queryByTestId('facility-card')).not.toBeInTheDocument());
+        expect(within(screen.getByRole('table')).queryByText('Cedar Hill East')).not.toBeInTheDocument();
+        expect(effectiveNodeStore.isDirty).toBe(false);
+        expect(facilitiesStore.collectDeltas()).toEqual([]);
+        expect(channelsStore.channels.map((c) => c.role)).not.toContain('signal-indication');
       });
 
       it('shows a compose issue on Wiring and keeps Done disabled', async () => {

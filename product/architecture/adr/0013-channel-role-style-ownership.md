@@ -82,7 +82,7 @@ This extension does not change the channel schema, the role/style/ownership deco
 
 ## 2026-11-08 extension: transient Automatic Block Signals indication selection
 
-_Amended: the board owns the pins (2026-12-21), and core owns which lamps each aspect lights (2026-12-25)._
+_Amended: the board owns the pins (2026-12-21), and core owns which lamps each aspect lights (2026-12-25). The payload and appearance map below are historical._
 
 Automatic Block Signals S2 adds `signal-indication` to the existing role universe and
 `signalLccRgOutputs { nodeKey, greenOutput, redOutput }` to the existing
@@ -247,6 +247,8 @@ Both editors run the same dry-run compose that Done runs, through one sequence (
 
 ## 2026-12-21 extension: signal lamp pins belong to the board (Spec 022 S8e)
 
+_Amended 2026-12-26: the reader is now `signaling::signal_lamps`, and the "pin as of the last Save" note is removed._
+
 The 2026-11-25 principle now covers ABS signal lamps too. A lamp is a place in the mast's rules, and its pin is whatever the board's rules say. This amends the 2026-11-08 and 2026-11-22 binding payload. `signalLccRgOutputs` keeps only `nodeKey`; it no longer stores `redOutput` and `greenOutput`. Old files that still carry those fields load, and the fields are ignored. It also amends S8 D4's ABS clause: a pin changed on the board is taken in, and Done no longer puts the saved pin back.
 
 - One core reader (`signaling::outputs::mast_lamp_board_pins`) works out each lamp's pins per aspect, using the same recipe table (`MAST_RECIPE`) that the emit stage writes. It returns one of three shapes: one pin (settled), several pins (mixed), or none (unset). The saved compile, the editor seed, the pin-claimant lamp colour and the "pin as of the last Save" note all read through it. For that note, the reader runs over the saved-layer tree.
@@ -266,3 +268,16 @@ This replaces the profile-owned appearance map of the 2026-11-08 extension. `sig
 A lamp is named by the aspect it shows (`stop`, `clear`), not by its color. Pins travel as a map from lamp to pin, and a missing entry means no pin. "Red" and "Green" are display text, which the frontend owns in `utils/signalTypes.ts`. Nothing saved to disk changes: the style ID, channels and facility record are as before.
 
 Rejected: keeping the map in the profile and making the recipe read it. A profile could then declare lamps that the recipe, the reader and the wiring steps cannot handle, and every reader of a board would need the profile to interpret a mast.
+
+## 2026-12-26 extension: signal types and one layer-matched lamp reader (Spec 024 S2)
+
+A facility saves a **signal type**. Core maps the five types to two lamp sets, so the four three-lamp types share one recipe and can't write different configuration. The lamp set also gives the channel style, `two-driver-rg-signal` or `three-lamp-signal`. The style is written from the type and never read back to choose a recipe. The binding kind `signalLccRgOutputs` is renamed `signalLccOutputs { nodeKey }`, because it names only the board and serves both lamp sets. Core still reads the old name, through a serde alias on `ChannelBinding`, and writes only the new one. Layout version 7 already keeps older versions of Bowties from opening these files, so the rename needs no version of its own.
+
+- **One reader.** `signaling::signal_lamps::signal_lamps(layout, facility_id, signal_id)` replaces `outputs::mast_lamp_board_pins`. Lamps are found by position in the mast's rules, so the same board reads differently for two and three lamps. The reader takes the type from the effective record and the pins from the effective tree. The scan that takes a tree and a lamp set is private, so no caller can pair them wrongly.
+- **Only the effective layer is read.** Every decision about pins already used it. The saved layer fed only the Wiring message "Its saved setting was", which is removed. The re-read results and the configuration field still show the old value.
+- **A mast outside Bowties names no lamp.** It has no signal type, so calling one of its pins "Red" was a guess.
+
+Rejected:
+- Passing a lamp set to the reader. Each caller would again pair a record with a tree.
+- Reading the saved layer as well. After an offline Save, the saved record is new but the saved tree is not, so they don't match.
+- A frontend copy of the lamps for each type. The preview carries core's whole table instead, so the editor always looks up the chosen type.

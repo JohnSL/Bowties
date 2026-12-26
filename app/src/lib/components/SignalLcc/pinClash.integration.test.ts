@@ -60,11 +60,7 @@ describe('ABS wiring step with a pin clash', () => {
   const HOST: SignalOutputHost = {
     nodeKey: ABS_NODE,
     nodeName: 'Signal-LCC · 02.01.57.10.09.97',
-    style: {
-      styleId: 'two-driver-rg-signal',
-      bindingKind: 'signalLccRgOutputs',
-
-    },
+    styles: ['two-driver-rg-signal'],
     evidence: 'complete',
     outputs: [
       { ordinal: 7, label: '#7 H2-G', owner: null },
@@ -84,7 +80,7 @@ describe('ABS wiring step with a pin clash', () => {
         view: fakeView({
           step: 'wiring',
           outputHosts: [HOST],
-          wiringFor: () => ({ nodeKey: ABS_NODE, pins: { stop: 7, clear: null } }),
+          wiringFor: () => ({ nodeKey: ABS_NODE, pins: { stop: 7, approach: null, clear: null } }),
           wiringAttentionFor: () => [{
             kind: 'issue',
             issue: {

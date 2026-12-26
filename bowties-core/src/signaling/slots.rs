@@ -797,7 +797,7 @@ mod tests {
         use crate::signaling::lamp_set::{SignalLamp, TWO_DRIVER_RG_STYLE};
         use crate::signaling::{
             BlockSignalsRequest, SelectedBlock, SignalHardwareEvidence,
-            SignalHardwareFacts, SignalHardwareHost, SignalOutput, SignalStyle,
+            SignalHardwareFacts, SignalHardwareHost, SignalOutput,
         };
         let mut tree = zeroed_tree();
         for rule in 1..=3u8 {
@@ -822,10 +822,7 @@ mod tests {
         let host = SignalHardwareHost {
             node_key: NODE.into(),
             node_name: "Signal LCC".into(),
-            style: SignalStyle {
-                style_id: TWO_DRIVER_RG_STYLE.into(),
-                binding_kind: "signalLccRgOutputs".into(),
-            },
+            styles: vec![TWO_DRIVER_RG_STYLE.into()],
             evidence: SignalHardwareEvidence::Complete,
             evidence_detail: None,
             outputs: (1..=16)

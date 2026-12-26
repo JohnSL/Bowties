@@ -149,9 +149,7 @@ pub(crate) fn proposal_facts_from_layout(
     let claimed = claimed_slots_from_facilities(layout.effective_facilities(), layout.effective_channels(), None);
     let overlay = overlay_releases(effective_trees(layout), release, &claimed);
     let mut hardware = signal_hardware_facts(&overlay.trees, profiles);
-    attribute_output_facilities(&mut hardware.hosts, layout.effective_facilities(), layout.effective_channels(), |key| {
-        overlay.trees.get(key)
-    });
+    attribute_output_facilities(&mut hardware.hosts, layout, |key| overlay.trees.get(key));
     let outside_owners = outside_mast_owners(&overlay.trees, &hardware.hosts, &claimed);
     ProposalFacts {
         release_edits: overlay.edits,
@@ -632,7 +630,7 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn app_state_adapter_and_headless_proposal_share_profile_backed_rg_hosts_without_detector_channels() {
+    async fn app_state_adapter_and_headless_proposal_share_profile_backed_signal_hosts_without_detector_channels() {
         let channel = detected_block();
         let mut layout = layout_with_authoritative_detection(
             vec![channel.clone()],
@@ -659,8 +657,7 @@ pub(crate) mod tests {
             bindings: vec![bowties_core::signaling::SignalBindingSelection {
                 signal_id: "signal:abs:westbound-main:block-west-yard:eastward".to_string(),
                 role: ChannelRole::SignalIndication,
-                style: "two-driver-rg-signal".to_string(),
-                binding: ChannelBinding::SignalLccRgOutputs { node_key: "05010101FF02".to_string() },
+                binding: ChannelBinding::SignalLccOutputs { node_key: "05010101FF02".to_string() },
                 pins: [
                     (bowties_core::signaling::lamp_set::SignalLamp::Stop, 3),
                     (bowties_core::signaling::lamp_set::SignalLamp::Clear, 1),

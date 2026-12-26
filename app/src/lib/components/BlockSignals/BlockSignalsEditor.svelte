@@ -111,7 +111,7 @@
       {:else if view.step === 'aspects'}
         <AspectsStep {view} actions={intents} {occupancy} bind:selectedSignalId />
       {:else if view.step === 'appearance'}
-        <AppearanceStep {view} />
+        <AppearanceStep {view} actions={intents} />
       {:else if view.step === 'wiring'}
         <WiringStep {view} actions={intents} {occupancy} {nodeTree} bind:selectedSignalId bind:pickerOpen />
       {/if}

@@ -7,13 +7,13 @@ import type { PinClaimant } from '$lib/api/signaling';
 import { lampName } from './signalTypes';
 
 /** "A", "A and B", "A, B and C". */
-export function joinClaimantNames(names: string[]): string {
+export function joinNames(names: string[]): string {
   return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : (names[0] ?? '');
 }
 
 /** "also used by A and B": the other users of a pin the selected lamp or block is on. */
 export function alsoUsedByText(names: string[]): string {
-  return `also used by ${joinClaimantNames(names)}`;
+  return `also used by ${joinNames(names)}`;
 }
 
 /** The pin map's sub-label for a selected pin in conflict. */

@@ -35,7 +35,7 @@ vi.mock('$lib/api/facilitySeed', () => ({
         { blockId: 'b3', name: 'Quarry', joinedToPrevious: false, turnouts: [] },
       ],
       entranceEnd: { kind: 'noPlant' }, exitEnd: { kind: 'nothingBeyond' },
-      settings: { aspects: 3, turnoutNotLined: 'stop', approachLighting: 'alwaysLit' },
+      settings: { aspects: 3, turnoutNotLined: 'stop', approachLighting: 'alwaysLit', signalType: 'searchlightTwoLed' },
       signalOverrides: [], signalNames: { s1: 'Cedar East' }, release: [],
     },
     wiring: [{ signalId: 's1', nodeKey: '050101018800', pins: { stop: 1, clear: 2 } }],
@@ -85,7 +85,7 @@ const SAVED_RECORD = {
   entranceEnd: { kind: 'noPlant' },
   exitEnd: { kind: 'nothingBeyond' },
   blocks: SAVED_BLOCKS,
-  settings: { aspects: 3, turnoutNotLined: 'stop', approachLighting: 'alwaysLit' },
+  settings: { aspects: 3, turnoutNotLined: 'stop', approachLighting: 'alwaysLit', signalType: 'searchlightTwoLed' },
   signals: [{
     signalId: 's1', name: 'Cedar East', protectedBlock: 'b1', channelId: 'ch-sig-1',
     resources: { nodeKey: HOST, mast: 1, trackCircuits: [] },
@@ -115,7 +115,7 @@ beforeEach(async () => {
     {
       id: 'ch-sig-1', name: 'Cedar East', role: 'signal-indication', style: 'two-driver-rg-signal',
       ownership: 'user-owned',
-      binding: { kind: 'signalLccRgOutputs', nodeKey: HOST },
+      binding: { kind: 'signalLccOutputs', nodeKey: HOST },
     },
     {
       id: 'ch-bod-1', name: 'BOD Cedar', role: 'block-occupancy', style: 'bod-block-detector-input',

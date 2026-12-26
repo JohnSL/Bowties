@@ -1,12 +1,19 @@
 /**
- * The lamps of the two-LED signal: the one owner of their display names and
- * display order.
+ * The one owner of the display names of signal types and their lamps. Which
+ * lamps a signal has comes from the preview's lamp sets.
  */
-import type { SignalLamp } from '$lib/api/signaling';
+import type { SignalLamp, SignalType } from '$lib/api/signaling';
 
-/** Every lamp, in display order. */
-export const SIGNAL_LAMPS: readonly SignalLamp[] = ['stop', 'clear'];
-
-const LAMP_NAMES: Record<SignalLamp, string> = { stop: 'Red', clear: 'Green' };
+const LAMP_NAMES: Record<SignalLamp, string> = { stop: 'Red', approach: 'Yellow', clear: 'Green' };
 
 export const lampName = (lamp: SignalLamp): string => LAMP_NAMES[lamp];
+
+const SIGNAL_TYPE_NAMES: Record<SignalType, string> = {
+  searchlightTwoLed: 'Searchlight, two LEDs',
+  searchlightThreeLed: 'Searchlight, three LEDs',
+  colorLight: 'Color light',
+  positionLight: 'Position light',
+  colorPositionLight: 'Color position light',
+};
+
+export const signalTypeName = (type: SignalType): string => SIGNAL_TYPE_NAMES[type];

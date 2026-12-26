@@ -200,6 +200,14 @@ _Avoid_: color, state, rule (a Rule is the Signal LCC CDI entry that selects an 
 The physical appearance that shows an **Aspect**: which lamps are lit, for example red for Stop, red plus green for Approach and green for Clear on a two-driver RG searchlight. Decided by the signal's **Style** and appearance, not by the aspect policy.
 _Avoid_: aspect (when lamps are meant), color
 
+**Signal Type**:
+What every signal of an **Automatic Block Signals** facility looks like: a searchlight with two or three LEDs, a color light, a position light or a color position light. It decides which **Lamp**s each signal has and the channel's **Style**. One type applies to the whole facility.
+_Avoid_: style (the channel's hardware shape), display type
+
+**Lamp**:
+One LED, or a row or pair of LEDs wired together, driven from one Signal LCC pin. A signal's lamp is named by the **Aspect** it shows (stop, approach or clear); "Red" or "Horizontal row" is its display name. On a two-LED searchlight, Approach lights both lamps. A **Panel** lamp shows a block instead of an aspect.
+_Avoid_: output, pin (the board connection a lamp uses), color (as the lamp's identity)
+
 **Claimed Resource**:
 A Signal LCC slot that a facility configured: a mast, Logic conditional or Track Circuit for **Automatic Block Signals**, or a Direct Lamp Control row for a **Panel**. Derived, never stored: from the ABS signals' resources and the recorded Logic placement, and from the lamp channels in a panel's `lamps` slot. Recomposition reuses the same slots; removal resets only claimed slots. A slot that is needed but already in use is a blocking issue, never silently overwritten.
 _Avoid_: allocation, reservation, owned resource

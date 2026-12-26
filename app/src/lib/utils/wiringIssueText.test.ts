@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ComposeIssue, PinClaimant } from '$lib/api/signaling';
-import { outputInUseText, pinOwnedElsewhereText, savedPinNoteText, signalLampMixedText } from './wiringIssueText';
+import { outputInUseText, pinOwnedElsewhereText, signalLampMixedText } from './wiringIssueText';
 
 const TEST = { facilityId: 'f-1', name: 'Test' };
 const PANEL = { facilityId: 'p-1', name: 'Test Panel' };
@@ -75,8 +75,12 @@ describe('a lamp that follows the board', () => {
       signalLampMixedText('clear', [{ pin: 8, aspects: ['stop'] }, { pin: 10, aspects: ['approach'] }, { pin: 99, aspects: ['clear'] }], pins),
     ).toBe('Green is set to several different pins on the board: #8 H2-L for Stop, #10 H3-Y for Approach and #99 for Clear. Choose one pin for Green.');
   });
+});
 
-  it('notes the saved pin of a lamp the board moved', () => {
-    expect(savedPinNoteText('stop', 8, 10, pins)).toBe('Red is #8 H2-L on the board. Its saved setting was #10 H3-Y.');
+describe('a mixed Approach lamp', () => {
+  it('is called yellow', () => {
+    expect(signalLampMixedText('approach', [{ pin: 8, aspects: ['approach'] }, { pin: 10, aspects: ['approach'] }], [])).toBe(
+      'Yellow is set to two different pins on the board: #8 for Approach and #10 for Approach. Choose one pin for Yellow.',
+    );
   });
 });

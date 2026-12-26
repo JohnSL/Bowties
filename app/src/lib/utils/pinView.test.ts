@@ -156,8 +156,8 @@ describe('legend', () => {
     expect(pinLegend('signal', true)).toEqual([
       { state: 'selected', text: 'Selected lamp' },
       { state: 'conflict', text: 'Selected · in conflict' },
-      { state: 'mine', text: 'This signal\'s other lamp' },
-      { state: 'mineConflict', text: 'This signal\'s other lamp · in conflict' },
+      { state: 'mine', text: 'Another lamp of this signal' },
+      { state: 'mineConflict', text: 'Another lamp of this signal · in conflict' },
       { state: 'onBoardSelected', text: 'On the board, selected lamp (choose one)' },
       { state: 'onBoard', text: 'On the board (lamp not chosen yet)' },
       { state: 'sibling', text: 'Used by another signal in this facility' },

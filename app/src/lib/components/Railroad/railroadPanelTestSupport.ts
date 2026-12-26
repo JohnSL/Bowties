@@ -8,10 +8,11 @@ import type { Facility } from '$lib/api/facilities';
 import { nodeTreeStore } from '$lib/stores/nodeTree.svelte';
 import { behaviorTemplatesStore } from '$lib/stores/behaviorTemplates.svelte';
 import type { InformationChannel } from '$lib/api/channels';
-import type { BlockSignalsPreview, BlockSignalsPreviewRequest, ListedBlock, TravelDirection } from '$lib/api/signaling';
+import type { BlockSignalsPreview, BlockSignalsPreviewRequest, ListedBlock, SignalLamp, SignalType, TravelDirection } from '$lib/api/signaling';
 import { effectiveLayoutStore } from '$lib/layout';
 import type { NodeRosterEntry } from '$lib/stores/nodeRoster.svelte';
 import { wiringFacts } from '../Panel/panelEditorTestSupport';
+import { LAMP_SETS } from '../BlockSignals/editorTestSupport';
 
 export type Invoke = Mock<(command: string, args?: unknown) => unknown>;
 export type IpcStubs = Record<string, (args?: unknown) => unknown>;
@@ -103,6 +104,7 @@ export function fakePreview(request: BlockSignalsPreviewRequest): BlockSignalsPr
     entranceEnd: request.entranceEnd,
     exitEnd: request.exitEnd,
     signals,
+    lampSets: LAMP_SETS,
     capability: { kind: 'incompletePreview', stage: 'unavailable', save: 'unavailable', apply: 'unavailable' },
     issues: request.blocks[0]?.blockId === 'block:river'
       ? [{ kind: 'missingDetectionFacts', blockId: 'block:river', missingStates: ['occupied', 'clear'] }]
@@ -165,8 +167,8 @@ export function fakeEditSeed(args: unknown) {
     },
     wiring: record.signals.flatMap((signal) => {
       const binding = channelsStore.channels.find((c) => c.id === signal.channelId)?.binding;
-      return binding?.kind === 'signalLccRgOutputs'
-        ? [{ signalId: signal.signalId, nodeKey: binding.nodeKey, ...SAVED_BOARD_PINS }]
+      return binding?.kind === 'signalLccOutputs'
+        ? [{ signalId: signal.signalId, nodeKey: binding.nodeKey, pins: SAVED_BOARD_PINS[record.settings.signalType] }]
         : [];
     }),
   };
@@ -220,11 +222,7 @@ export const SIGNAL_NODE = '020157000001';
 export const hosts = [{
   nodeKey: SIGNAL_NODE,
   nodeName: 'Signal LCC 1',
-  style: {
-    styleId: 'two-driver-rg-signal',
-    bindingKind: 'signalLccRgOutputs',
-
-  },
+  styles: ['two-driver-rg-signal', 'three-lamp-signal'],
   evidence: 'complete',
   outputs: [
     { ordinal: 1, label: '#1 H1-G', owner: null },
@@ -234,9 +232,14 @@ export const hosts = [{
   ],
 }];
 
-/** What compose plans for each wired signal: mast 1 and the lowest Logic, in wiring order. */
-function plannedFor(request: { facilityId: string; wiring: Array<{ signalId: string }> }) {
+/** What compose plans for each wired signal: mast 1 and the lowest Logic, in wiring order, and the type's channel style. */
+function plannedFor(request: {
+  facilityId: string;
+  line: { settings: { signalType: SignalType } };
+  wiring: Array<{ signalId: string }>;
+}) {
   return {
+    style: LAMP_SETS[request.line.settings.signalType].style,
     signalResources: request.wiring.map((w) => ({
       signalId: w.signalId,
       resources: { nodeKey: SIGNAL_NODE, mast: 1, trackCircuits: [] },
@@ -259,7 +262,7 @@ export function signalIpc(
       outputHosts: hosts,
     }),
     compose_block_signals: (args: unknown) => issues().length > 0
-      ? { edits: [], signalResources: [], logicPlacement: [], issues: issues() }
+      ? { edits: [], style: 'two-driver-rg-signal', signalResources: [], logicPlacement: [], issues: issues() }
       : {
         edits: [{ nodeKey: SIGNAL_NODE, space: 253, address: 100, path: 'mast#1', value: { type: 'int', value: editValue() } }],
         ...plannedFor((args as { request: Parameters<typeof plannedFor>[0] }).request),
@@ -404,7 +407,10 @@ export async function wireFirstSignal(editor: HTMLElement) {
 export const SAVED_FACILITY_NAME = 'Cedar Hill — Eastward';
 export const SAVED_FACILITY_ID = 'b01e7a6a-51a3-41d3-a340-b83ca1aa7c34';
 /** The pins the fake board shows for the saved signal (the board owns pins; the binding no longer stores them). */
-const SAVED_BOARD_PINS = { pins: { stop: 3, clear: 1 } };
+const SAVED_BOARD_PINS: Partial<Record<SignalType, Partial<Record<SignalLamp, number>>>> = {
+  searchlightTwoLed: { stop: 3, clear: 1 },
+  searchlightThreeLed: { stop: 3, approach: 2, clear: 1 },
+};
 
 export const SAVED_SIGNAL_CHANNEL_ID = 'f741d85e-a696-4741-b79a-21a857f9d867';
 
@@ -414,8 +420,11 @@ export function layoutCheckWithBoardPins(pins: { stop: number; clear: number }) 
   return { mismatches: [], unchecked: [], pinClashes: [], signalBoardPins: { [SAVED_SIGNAL_CHANNEL_ID]: boardPins } };
 }
 
-/** The layout as it loads from disk: one saved one-block Automatic Block Signals facility on the Signal LCC (red #3, green #1). */
-export function seedSavedBlockSignals() {
+/**
+ * The layout as it loads from disk: one saved one-block Automatic Block Signals
+ * facility on the Signal LCC (red #3, green #1; three LEDs add yellow #2).
+ */
+export function seedSavedBlockSignals(signalType: 'searchlightTwoLed' | 'searchlightThreeLed' = 'searchlightTwoLed') {
   const facility = {
     facilityId: SAVED_FACILITY_ID,
     templateId: 'automatic-block-signals',
@@ -427,7 +436,7 @@ export function seedSavedBlockSignals() {
       entranceEnd: { kind: 'noPlant' },
       exitEnd: { kind: 'nothingBeyond' },
       blocks: [{ blockId: 'block:cedar', name: 'Cedar Hill', joinedToPrevious: false, turnouts: [] }],
-      settings: { aspects: 3, turnoutNotLined: 'stop', approachLighting: 'alwaysLit' },
+      settings: { aspects: 3, turnoutNotLined: 'stop', approachLighting: 'alwaysLit', signalType },
       signals: [{
         signalId: `signal:${SAVED_FACILITY_ID}:block:cedar:eastward`,
         name: 'Cedar Hill East',
@@ -441,9 +450,9 @@ export function seedSavedBlockSignals() {
     id: SAVED_SIGNAL_CHANNEL_ID,
     name: 'Cedar Hill East',
     role: 'signal-indication',
-    style: 'two-driver-rg-signal',
+    style: LAMP_SETS[signalType].style,
     ownership: 'user-owned',
-    binding: { kind: 'signalLccRgOutputs', nodeKey: SIGNAL_NODE },
+    binding: { kind: 'signalLccOutputs', nodeKey: SIGNAL_NODE },
   } as InformationChannel;
   channelsStore.hydrateBaseline([...blocks, signalChannel]);
   facilitiesStore.hydrateBaseline([facility], [{

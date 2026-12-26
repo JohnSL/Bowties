@@ -182,6 +182,7 @@ const COMPOSED = {
   signalResources: [{ signalId: 's1', resources: { nodeKey: ABS_NODE, mast: 1, trackCircuits: [] } }],
   logicPlacement: [{ nodeKey: ABS_NODE, groups: [{ facilityId: 'abs-1', signalId: 's1', first: 1, length: 1 }] }],
   issues: [],
+  style: 'two-driver-rg-signal',
 };
 
 const SAVED_PLACEMENT = {
@@ -215,7 +216,7 @@ describe('createBlockSignalsFacility (Spec 020 / E1a — facilityOrchestrator)',
       role: 'signal-indication',
       style: 'two-driver-rg-signal',
       ownership: 'user-owned',
-      binding: { kind: 'signalLccRgOutputs', nodeKey: ABS_NODE },
+      binding: { kind: 'signalLccOutputs', nodeKey: ABS_NODE },
     });
     expect(facility.slotBindings.signals).toEqual([channel.id]);
     expect(facility.blockSignals?.signals).toEqual([
@@ -229,6 +230,16 @@ describe('createBlockSignalsFacility (Spec 020 / E1a — facilityOrchestrator)',
     ]);
     expect(effectiveNodeStore.isDirty).toBe(true);
     expect(effectiveNodeStore.dirtyBreakdown).toMatchObject({ config: 2, channels: 1, facilities: 1 });
+  });
+
+  it('saves the signal channel in the style core composed, and the type on the record', async () => {
+    vi.mocked(composeBlockSignals).mockResolvedValue({ ...COMPOSED, style: 'three-lamp-signal' } as never);
+    const settings = { signalType: 'searchlightThreeLed' };
+
+    await orch.createBlockSignalsFacility({ ...absArgs(), line: { ...absArgs().line, settings } as never });
+
+    expect(channelsStore.channels[0].style).toBe('three-lamp-signal');
+    expect(facilitiesStore.facilities[0].blockSignals?.settings).toEqual(settings);
   });
 
   it('records the staged edits as Pending Changes that carry the facility that staged them', async () => {
@@ -348,7 +359,7 @@ describe('updateBlockSignalsFacility (Spec 020 / E2a — facilityOrchestrator)',
       role: 'signal-indication',
       style: 'two-driver-rg-signal',
       ownership: 'user-owned',
-      binding: { kind: 'signalLccRgOutputs', nodeKey: ABS_NODE },
+      binding: { kind: 'signalLccOutputs', nodeKey: ABS_NODE },
     } as InformationChannel;
   }
 
@@ -399,7 +410,7 @@ describe('updateBlockSignalsFacility (Spec 020 / E2a — facilityOrchestrator)',
     expect(facilitiesStore.logicPlacement).toEqual(COMPOSED.logicPlacement);
     expect(facility.blockSignals?.signals[0].channelId).toBe('ch-sig-1');
     expect(channelsStore.channels).toHaveLength(1);
-    expect(channelsStore.channels[0].binding).toEqual({ kind: 'signalLccRgOutputs', nodeKey: ABS_NODE });
+    expect(channelsStore.channels[0].binding).toEqual({ kind: 'signalLccOutputs', nodeKey: ABS_NODE });
     expect(configChangesStore.draftEntries().map((d) => d.key)).toEqual([
       editKeyForLeaf(ABS_NODE, 253, 10),
       editKeyForLeaf(ABS_NODE, 253, 20),
@@ -528,12 +539,37 @@ describe('updateBlockSignalsFacility (Spec 020 / E2a — facilityOrchestrator)',
     expect(facility.name).toBe('Main line');
     expect(facility.blockSignals?.settings).toEqual({ mode: 'old' });
     expect(channelsStore.channels[0].name).toBe('Signal A');
-    expect(channelsStore.channels[0].binding).toEqual({ kind: 'signalLccRgOutputs', nodeKey: ABS_NODE });
+    expect(channelsStore.channels[0].binding).toEqual({ kind: 'signalLccOutputs', nodeKey: ABS_NODE });
     expect(configChangesStore.draftEntries()).toEqual([
       { key: editKeyForLeaf(ABS_NODE, 253, 10), value: { type: 'int', value: 5 } },
     ]);
     expect(facilitiesStore.collectDeltas()).toEqual([]);
     expect(channelsStore.collectDeltas()).toEqual([]);
+  });
+
+  it('gives a signal the update adds the style core composed', async () => {
+    vi.mocked(composeBlockSignals).mockResolvedValue({
+      ...COMPOSED,
+      style: 'three-lamp-signal',
+      signalResources: [
+        ...COMPOSED.signalResources,
+        { signalId: 's2', resources: { nodeKey: ABS_NODE, mast: 11, trackCircuits: [] } },
+      ],
+    } as never);
+
+    const result = await orch.updateBlockSignalsFacility(updateArgs({
+      wiring: [
+        { signalId: 's1', nodeKey: ABS_NODE, pins: { stop: 3, approach: 7, clear: 4 } },
+        { signalId: 's2', nodeKey: ABS_NODE, pins: { stop: 5, approach: 8, clear: 6 } },
+      ],
+      signals: [
+        { signalId: 's1', name: 'Signal A', protectedBlock: 'b1' },
+        { signalId: 's2', name: 'Signal B', protectedBlock: 'b2' },
+      ],
+    }));
+
+    expect(result).toEqual({ ok: true });
+    expect(channelsStore.channels.find((c) => c.name === 'Signal B')?.style).toBe('three-lamp-signal');
   });
 
   it('restores the stores exactly when the last staging step fails on an update that also adds a signal', async () => {
@@ -590,7 +626,7 @@ describe('removeFacility on Automatic Block Signals (Spec 020 / E2b — facility
     return {
       id: 'ch-sig-1', name: 'Signal A', role: 'signal-indication', style: 'two-driver-rg-signal',
       ownership: 'user-owned',
-      binding: { kind: 'signalLccRgOutputs', nodeKey: ABS_NODE },
+      binding: { kind: 'signalLccOutputs', nodeKey: ABS_NODE },
     } as InformationChannel;
   }
 
@@ -1190,7 +1226,7 @@ describe('previewFacilityRemoval and removeFacility for a Panel (Spec 021 S4 —
       {
         id: 'ch-sig-1', name: 'Signal A', role: 'signal-indication', style: 'two-driver-rg-signal',
         ownership: 'user-owned',
-        binding: { kind: 'signalLccRgOutputs', nodeKey: ABS_NODE },
+        binding: { kind: 'signalLccOutputs', nodeKey: ABS_NODE },
       } as InformationChannel,
     ]);
     facilitiesStore.hydrateBaseline([

@@ -21,14 +21,14 @@
 
 **Identity**: (`run`, `protectedBlock`) is unique within a facility.
 
-### InformationChannel (`channels.yaml`, shape unchanged)
+### InformationChannel (`channels.yaml`)
 
 A signal's `style` is `two-driver-rg-signal` or `three-lamp-signal`, written from the facility's type.
-Its binding is still `{ kind: signalLccRgOutputs, nodeKey }`. **Pins are never saved here.**
+Its binding is `{ kind: signalLccOutputs, nodeKey }`. Files before version 7 call the kind `signalLccRgOutputs`, which still opens. **Pins are never saved here.**
 
 ### Versions
 
-Manifest 6 → 7 and facilities document 3.0 → 4.0. Versions 4 to 7 open.
+Manifest 6 → 7, facilities document 3.0 → 4.0 and channels document 2.0 → 3.0. Manifest versions 4 to 7 open.
 
 ## Derived data
 

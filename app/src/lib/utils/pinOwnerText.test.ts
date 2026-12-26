@@ -1,16 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import type { PinClaimant } from '$lib/api/signaling';
-import { alsoUsedByText, claimantNames, claimantText, conflictSubLabel, joinClaimantNames } from './pinOwnerText';
+import { alsoUsedByText, claimantNames, claimantText, conflictSubLabel, joinNames } from './pinOwnerText';
 
 const TEST = { facilityId: 'f-1', name: 'Test' };
 const PANEL = { facilityId: 'p-1', name: 'Test Panel' };
 
 describe('pin claimant words', () => {
   it('joins names as "A", "A and B", "A, B and C"', () => {
-    expect(joinClaimantNames([])).toBe('');
-    expect(joinClaimantNames(['A'])).toBe('A');
-    expect(joinClaimantNames(['A', 'B'])).toBe('A and B');
-    expect(joinClaimantNames(['A', 'B', 'C'])).toBe('A, B and C');
+    expect(joinNames([])).toBe('');
+    expect(joinNames(['A'])).toBe('A');
+    expect(joinNames(['A', 'B'])).toBe('A and B');
+    expect(joinNames(['A', 'B', 'C'])).toBe('A, B and C');
   });
 
   it('words the other users of a pin, in sentence and sub-label form', () => {

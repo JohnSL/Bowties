@@ -3,7 +3,7 @@
  * `pinOwnedElsewhere`. Other users of a pin are named by `pinOwnerText`, the one naming rule.
  */
 import type { ComposeIssue, LampPinReading, PinClaimant, SignalLamp, SignalOutputHost } from '$lib/api/signaling';
-import { alsoUsedByText, claimantNames, joinClaimantNames, type ClaimantNaming } from './pinOwnerText';
+import { alsoUsedByText, claimantNames, joinNames, type ClaimantNaming } from './pinOwnerText';
 import { lampName } from './signalTypes';
 
 /** The naming an editor supplies, plus the facility being edited. */
@@ -25,7 +25,7 @@ export function outputInUseText(
   if (conflict?.kind !== 'signalOutputConflict') return null;
   const pin = outputs.find((output) => output.ordinal === conflict.output);
   const label = pin?.label ?? `#${conflict.output}`;
-  if (pin?.claimants?.length) return `${label} is used by ${joinClaimantNames(claimantNames(pin.claimants, naming))}.`;
+  if (pin?.claimants?.length) return `${label} is used by ${joinNames(claimantNames(pin.claimants, naming))}.`;
   return `${label} is used by ${conflict.owner}, configured outside Bowties.`;
 }
 
@@ -40,7 +40,7 @@ export function pinOwnedElsewhereText(
   detail: string,
 ): string {
   const others = claimants.filter((claimant) => claimant.facility?.facilityId !== naming.facilityId);
-  return others.length > 0 ? `${pinLabel} is used by ${joinClaimantNames(claimantNames(others, naming))}.` : detail;
+  return others.length > 0 ? `${pinLabel} is used by ${joinNames(claimantNames(others, naming))}.` : detail;
 }
 
 const ASPECT_NAME: Record<LampPinReading['aspects'][number], string> = { stop: 'Stop', approach: 'Approach', clear: 'Clear' };
@@ -52,9 +52,9 @@ const labelOf =(outputs: SignalOutputHost['outputs'], pin: number) => outputs.fi
 
 /** An ABS lamp the board sets to several pins, and what to do: "Red is set to two different pins on the board: #8 H2-L for Stop and #10 H3-Y for Approach. Choose one pin for Red." */
 export function signalLampMixedText(lamp: SignalLamp, pins: LampPinReading[], outputs: SignalOutputHost['outputs']): string {
-  const readings = pins.map((reading) => `${labelOf(outputs, reading.pin)} for ${joinClaimantNames(aspectDisplayNames(reading.aspects))}`);
+  const readings = pins.map((reading) => `${labelOf(outputs, reading.pin)} for ${joinNames(aspectDisplayNames(reading.aspects))}`);
   const count = pins.length === 2 ? 'two' : 'several';
-  return `${lampName(lamp)} is set to ${count} different pins on the board: ${joinClaimantNames(readings)}. Choose one pin for ${lampName(lamp)}.`;
+  return `${lampName(lamp)} is set to ${count} different pins on the board: ${joinNames(readings)}. Choose one pin for ${lampName(lamp)}.`;
 }
 
 /**
@@ -64,9 +64,4 @@ export function signalLampMixedText(lamp: SignalLamp, pins: LampPinReading[], ou
 export function lampPinConflictText(label: string, claimants: PinClaimant[], naming: IssueNaming): string | null {
   const others = claimants.filter((claimant) => claimant.facility?.facilityId !== naming.facilityId);
   return others.length > 0 ? `${label} is ${alsoUsedByText(claimantNames(others, naming))}.` : null;
-}
-
-/** The note on a lamp whose pin is not the one last saved: the board moved it, and Done keeps the board's pin. */
-export function savedPinNoteText(lamp: SignalLamp, pin: number, savedPin: number, outputs: SignalOutputHost['outputs']): string {
-  return `${lampName(lamp)} is ${labelOf(outputs, pin)} on the board. Its saved setting was ${labelOf(outputs, savedPin)}.`;
 }

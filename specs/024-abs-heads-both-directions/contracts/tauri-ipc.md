@@ -28,22 +28,23 @@ interface FacilitySignalSettings {
 **Request**: `settings.signalType` is added. In `bindings[]`, `redOutput` and `greenOutput` become
 `pins: LampPins`, and `style` is removed: core takes it from the signal type.
 
-**Response** adds the lamp set for the requested type, including when no signal is wired yet:
+**Response** adds the lamp set of every signal type, including when no signal is wired yet. The editor looks up the
+chosen type (S2 decision D3):
 
 ```ts
 interface BlockSignalsPreview {
   // existing fields
-  lampSet: {
+  lampSets: Record<SignalType, {
     style: 'two-driver-rg-signal' | 'three-lamp-signal'; // the channel style to save
     lamps: SignalLamp[]; // display and wiring order
     appearances: { indication: 'stop' | 'approach' | 'clear'; lit: SignalLamp[] }[];
-  };
+  }>;
 }
 ```
 
-- `signals[].lamps[].lamp` uses `SignalLamp`.
+- `signals[].lamps[].lamp` uses `SignalLamp`. `signals[].lamps[].savedPin` is removed (S2 decision D2).
 - `outputHosts[].style` becomes `outputHosts[].styles`, a list of style IDs. The appearance map is removed
-  from it and from `signals[].display`; `lampSet` replaces both.
+  from it and from `signals[].display`; `lampSets` replaces both.
 - The backend still fills the saved signals from the layout, now with their `run`. Callers don't send it.
 
 ## `compose_block_signals`

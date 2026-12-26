@@ -198,14 +198,14 @@ pub struct SignalWiring {
 
 impl SignalWiring {
     /// Whether every lamp of the signal has a pin.
-    fn is_complete(&self) -> bool {
-        LampSet::TwoLed.lamps().iter().all(|lamp| self.pins.contains_key(lamp))
+    fn is_complete(&self, lamps: LampSet) -> bool {
+        lamps.lamps().iter().all(|lamp| self.pins.contains_key(lamp))
     }
 
     /// The pins of the signal's lamps, last lamp first: the order in which pin
     /// conflicts are reported.
-    fn outputs(&self) -> Vec<u32> {
-        LampSet::TwoLed.lamps().iter().rev().filter_map(|lamp| self.pins.get(lamp).copied()).collect()
+    fn outputs(&self, lamps: LampSet) -> Vec<u32> {
+        lamps.lamps().iter().rev().filter_map(|lamp| self.pins.get(lamp).copied()).collect()
     }
 }
 
@@ -312,8 +312,9 @@ pub fn compile_block_signals(input: &CompileInput) -> CompiledBlockSignals {
         return out;
     }
     let facility_id = input.line.facility_id.clone();
+    let lamps = input.line.settings.signal_type.lamp_set();
     // A wiring that leaves a lamp without a pin counts as no wiring.
-    let wiring_of = |signal_id: &str| input.wiring.iter().find(|w| w.signal_id == signal_id && w.is_complete());
+    let wiring_of = |signal_id: &str| input.wiring.iter().find(|w| w.signal_id == signal_id && w.is_complete(lamps));
     if !signals.iter().any(|s| wiring_of(&s.signal_id).is_some()) {
         for signal in &signals {
             ctx.signal_id = Some(signal.signal_id.clone());
@@ -369,7 +370,7 @@ pub fn compile_block_signals(input: &CompileInput) -> CompiledBlockSignals {
             .filter(|r| same_node(&r.resources.node_key, &wiring.node_key))
             .map(|r| r.resources.mast)
             .collect();
-        check_binding(signal, wiring, &input.hardware, &own_masts, &mut ctx);
+        check_binding(signal, wiring, &input.hardware, &own_masts, lamps, &mut ctx);
 
         let mast = if own.is_some() {
             let mast = held_mast.and_then(|i| node.and_then(|n| n.masts.iter().find(|m| m.index == i)));
@@ -409,11 +410,11 @@ pub fn compile_block_signals(input: &CompileInput) -> CompiledBlockSignals {
 
     // Two signals may not drive the same output of one board.
     for plan in &plans {
-        let outputs = plan.wiring.outputs();
+        let outputs = plan.wiring.outputs(lamps);
         for other in plans.iter().filter(|o| {
             o.signal_id != plan.signal_id && same_node(&o.wiring.node_key, &plan.wiring.node_key)
         }) {
-            let other_outputs = other.wiring.outputs();
+            let other_outputs = other.wiring.outputs(lamps);
             for output in outputs.iter().filter(|o| other_outputs.contains(o)) {
                 ctx.signal_id = Some(plan.signal_id.clone());
                 ctx.node_key = Some(plan.wiring.node_key.clone());
@@ -548,7 +549,7 @@ pub fn compile_block_signals(input: &CompileInput) -> CompiledBlockSignals {
         return out;
     }
     let mut kept_logic: Vec<(String, u32)> = Vec::new();
-    let mut emit = BlockSignalsEmitInput::default();
+    let mut emit = BlockSignalsEmitInput { lamps, signals: Vec::new() };
     for plan in &plans {
         let node = node_of(&plan.wiring.node_key);
         let (Some(mast), Some(group), Some(occupancy)) = (plan.mast, group_of(plan), plan.occupancy(input))
@@ -912,17 +913,17 @@ fn check_binding(
     wiring: &SignalWiring,
     hardware: &SignalHardwareFacts,
     own_masts: &[u32],
+    lamps: LampSet,
     ctx: &mut IssueSink<'_>,
 ) {
     let selection = SignalBindingSelection {
         signal_id: signal.signal_id.clone(),
         role: ChannelRole::SignalIndication,
-        style: LampSet::TwoLed.style_id().to_string(),
-        binding: ChannelBinding::SignalLccRgOutputs { node_key: wiring.node_key.clone() },
+        binding: ChannelBinding::SignalLccOutputs { node_key: wiring.node_key.clone() },
         pins: wiring.pins.clone(),
     };
     let mut issues = Vec::new();
-    project_signal_binding(signal, &selection, hardware, own_masts, &mut issues);
+    project_signal_binding(signal, &selection, hardware, own_masts, lamps, &mut issues);
     for issue in issues {
         let (code, detail) = match &issue {
             ProposalIssue::InvalidSignalBinding { reason, .. } => (CompileIssueCode::BindingInvalid, reason.clone()),
@@ -932,8 +933,10 @@ fn check_binding(
             ProposalIssue::UnsupportedSignalStyle { style, .. } => {
                 (CompileIssueCode::StyleUnsupported, format!("The board does not support style {style}."))
             }
-            ProposalIssue::DuplicateSignalOutputs { output, .. } => {
-                (CompileIssueCode::OutputDuplicate, format!("Red and green both use output {output}."))
+            ProposalIssue::DuplicateSignalOutputs { output, lamps: [first, second], .. } => {
+                let mut pair = format!("{} and {}", first.color(), second.color());
+                pair[..1].make_ascii_uppercase();
+                (CompileIssueCode::OutputDuplicate, format!("{pair} both use output {output}."))
             }
             ProposalIssue::SignalOutputConflict { output, owner, .. } => {
                 (CompileIssueCode::OutputInUse, format!("Output {output} is already used by {owner}."))
@@ -1014,33 +1017,27 @@ pub(super) fn appearance_lamp_path(mast: u32, rule: u32, appearance: u32) -> Str
 
 /// The `Lamp Selection` paths of `mast` the recipe writes a lamp into: the slots
 /// the board owns, so the saved check reads them instead of expecting them.
-pub fn mast_lamp_selection_paths(mast: u32) -> Vec<String> {
+pub fn mast_lamp_selection_paths(mast: u32, lamps: LampSet) -> Vec<String> {
     let mut paths = Vec::new();
     for (index, recipe) in MAST_RECIPE.iter().enumerate() {
-        for slot in 0..LampSet::TwoLed.lit(recipe.aspect).len() as u32 {
+        for slot in 0..lamps.lit(recipe.aspect).len() as u32 {
             paths.push(appearance_lamp_path(mast, index as u32 + 1, slot + 1));
         }
     }
     paths
 }
 
-/// The role of a mast `Lamp Selection` the recipe writes: the lamp on the output
-/// written there (or unused), the slot number and the aspect of its rule. `None`
-/// for any other path.
-pub(super) fn appearance_lamp_role(mast: u32, path: &str, value: &EditValue, wiring: &SignalWiring) -> Option<FieldRole> {
-    for rule in 1..=RECIPE_RULES {
+/// The role of a mast `Lamp Selection` the recipe writes: the lamp its rule
+/// lights in that slot (or unused), the slot number and the rule's aspect.
+/// `None` for any other path.
+pub(super) fn appearance_lamp_role(mast: u32, path: &str, lamps: LampSet) -> Option<FieldRole> {
+    for (index, recipe) in MAST_RECIPE.iter().enumerate() {
         for appearance in 1..=RECIPE_APPEARANCES {
-            if path != appearance_lamp_path(mast, rule, appearance) {
+            if path != appearance_lamp_path(mast, index as u32 + 1, appearance) {
                 continue;
             }
-            let EditValue::Int { value: output } = value else { return None };
-            let lamp = LampSet::TwoLed
-                .lamps()
-                .iter()
-                .copied()
-                .find(|lamp| wiring.pins.get(lamp).is_some_and(|pin| *output == i64::from(*pin)))
-                .unwrap_or(SignalLamp::Unused);
-            return Some(FieldRole::SignalLamp { lamp, lamp_index: appearance, aspect: MAST_RECIPE[rule as usize - 1].aspect });
+            let lamp = lamps.lit(recipe.aspect).get(appearance as usize - 1).copied().unwrap_or(SignalLamp::Unused);
+            return Some(FieldRole::SignalLamp { lamp, lamp_index: appearance, aspect: recipe.aspect });
         }
     }
     None
@@ -1383,7 +1380,7 @@ fn text(value: &str) -> EditValue {
 }
 
 /// Everything a signal's mast needs: name, three rules' lamps and Processing last.
-pub(super) fn mast_edits(name: &str, mast: u32, wiring: &SignalWiring) -> Writes {
+pub(super) fn mast_edits(name: &str, mast: u32, wiring: &SignalWiring, lamps: LampSet) -> Writes {
     let mut edits = Writes::new();
     let m = mast_path(mast);
     edits.push((format!("{m}/Mast Description"), text(name)));
@@ -1394,7 +1391,7 @@ pub(super) fn mast_edits(name: &str, mast: u32, wiring: &SignalWiring) -> Writes
         let r = rule_path(mast, rule);
         edits.push((format!("{r}/Rule Name"), int(recipe.rule_name)));
         edits.push((format!("{r}/Track Speed"), int(recipe.speed)));
-        let lit = LampSet::TwoLed.lit(recipe.aspect);
+        let lit = lamps.lit(recipe.aspect);
         for slot in 0..RECIPE_APPEARANCES {
             let pin = lit.get(slot as usize).and_then(|lamp| wiring.pins.get(lamp));
             let output = pin.map_or(0, |pin| i64::from(*pin));

@@ -6,6 +6,7 @@ import type {
   ComposeBlockSignalsResponse,
   SignalOutputHost,
 } from '$lib/api/signaling';
+import { LAMP_SETS } from '$lib/components/BlockSignals/editorTestSupport';
 
 const previewBlockSignalsMock = vi.fn<(request: BlockSignalsPreviewRequest) => Promise<BlockSignalsPreview>>();
 
@@ -84,6 +85,7 @@ function preview(facilityName = 'Canonical'): BlockSignalsPreview {
     entranceEnd: { kind: 'noPlant' },
     exitEnd: { kind: 'nothingBeyond' },
     signals: [],
+    lampSets: LAMP_SETS,
     capability: { kind: 'incompletePreview', stage: 'unavailable', save: 'unavailable', apply: 'unavailable' },
     issues: [],
   };
@@ -161,7 +163,7 @@ describe('blockSignalsEditorOrchestrator', () => {
       ],
       entranceEnd: { kind: 'noPlant' },
       exitEnd: { kind: 'treatAsStop' },
-      settings: { aspects: 3, turnoutNotLined: 'restricting', approachLighting: 'alwaysLit' },
+      settings: { aspects: 3, turnoutNotLined: 'restricting', approachLighting: 'alwaysLit', signalType: 'searchlightTwoLed' },
       signalOverrides: [{ signalId: 'signal:x', aspects: 2, approachLighting: 'whenApproached' }],
       signalNames: { 'signal:x': 'Cedar home' },
     });
@@ -287,7 +289,7 @@ describe('blockSignalsEditorOrchestrator', () => {
 const HOST: SignalOutputHost = {
   nodeKey: '050101018800',
   nodeName: 'Signal LCC',
-  style: { styleId: 'two-driver-rg-signal', bindingKind: 'signalLccRgOutputs' },
+  styles: ['two-driver-rg-signal'],
   evidence: 'complete',
   outputs: [
     { ordinal: 1, label: 'Output 1', owner: null },
@@ -309,7 +311,7 @@ describe('blockSignalsEditor steps and wiring (E1a B11a)', () => {
     previewBlockSignalsMock.mockReset();
     previewBlockSignalsMock.mockImplementation(async () => signalPreview());
     composeBlockSignalsMock.mockReset();
-    composeBlockSignalsMock.mockResolvedValue({ edits: [], signalResources: [], logicPlacement: [], issues: [] });
+    composeBlockSignalsMock.mockResolvedValue({ edits: [], style: 'two-driver-rg-signal', signalResources: [], logicPlacement: [], issues: [] });
     resetBlockSignalsEditorForNewLayout();
   });
 
@@ -329,14 +331,14 @@ describe('blockSignalsEditor steps and wiring (E1a B11a)', () => {
     await chooseWiringNode('s1', HOST.nodeKey);
     await placeLamp('s1', 'stop', 1);
     await placeLamp('s1', 'clear', 1);
-    expect(store.wiringFor('s1')).toEqual({ nodeKey: HOST.nodeKey, pins: { stop: null, clear: 1 } });
+    expect(store.wiringFor('s1')).toEqual({ nodeKey: HOST.nodeKey, pins: { stop: null, approach: null, clear: 1 } });
     await placeLamp('s1', 'stop', 3);
     await placeLamp('s1', 'stop', 1);
-    expect(store.wiringFor('s1')).toEqual({ nodeKey: HOST.nodeKey, pins: { stop: 1, clear: 3 } });
+    expect(store.wiringFor('s1')).toEqual({ nodeKey: HOST.nodeKey, pins: { stop: 1, approach: null, clear: 3 } });
     expect(store.wiringComplete).toBe(true);
 
     await chooseWiringNode('s1', '050101018899');
-    expect(store.wiringFor('s1')).toEqual({ nodeKey: '050101018899', pins: { stop: null, clear: null } });
+    expect(store.wiringFor('s1')).toEqual({ nodeKey: '050101018899', pins: { stop: null, approach: null, clear: null } });
     expect(store.wiringComplete).toBe(false);
   });
 
@@ -384,7 +386,7 @@ describe('blockSignalsEditor compose check and Done (E1a B11b)', () => {
     composeBlockSignalsMock.mockReset();
     composeBlockSignalsMock.mockResolvedValue({
       edits: [],
-      signalResources: [{ signalId: 's1', resources: { nodeKey: HOST.nodeKey, mast: 1, trackCircuits: [] } }],
+      style: 'two-driver-rg-signal', signalResources: [{ signalId: 's1', resources: { nodeKey: HOST.nodeKey, mast: 1, trackCircuits: [] } }],
       logicPlacement: [],
       issues: [],
     });
@@ -429,7 +431,7 @@ describe('blockSignalsEditor compose check and Done (E1a B11b)', () => {
     const edit = { nodeKey: HOST.nodeKey, space: 253, address: 16, path: 'seg:0/elem:0', value: { type: 'int' as const, value: 10 } };
     composeBlockSignalsMock.mockResolvedValue({
       edits: [edit, { ...edit, address: 17, value: { type: 'freshEventId' as const } }],
-      signalResources: [{ signalId: 's1', resources: { nodeKey: HOST.nodeKey, mast: 1, trackCircuits: [] } }],
+      style: 'two-driver-rg-signal', signalResources: [{ signalId: 's1', resources: { nodeKey: HOST.nodeKey, mast: 1, trackCircuits: [] } }],
       logicPlacement: [],
       issues: [],
     });
@@ -460,9 +462,9 @@ describe('blockSignalsEditor compose check and Done (E1a B11b)', () => {
     await placeLamp('s1', 'stop', 1);
     const first = placeLamp('s1', 'clear', 3);
     const issue = { code: 'outputInUse' as const, signalId: 's1', nodeKey: HOST.nodeKey, detail: 'busy' };
-    composeBlockSignalsMock.mockResolvedValueOnce({ edits: [], signalResources: [], logicPlacement: [], issues: [issue] });
+    composeBlockSignalsMock.mockResolvedValueOnce({ edits: [], style: 'two-driver-rg-signal', signalResources: [], logicPlacement: [], issues: [issue] });
     await placeLamp('s1', 'clear', 2);
-    stale.resolve({ edits: [], signalResources: [], logicPlacement: [], issues: [] });
+    stale.resolve({ edits: [], style: 'two-driver-rg-signal', signalResources: [], logicPlacement: [], issues: [] });
     await first;
 
     expect(store.wiringAttentionFor('s1')).toEqual([{ kind: 'issue', issue }]);
@@ -472,7 +474,7 @@ describe('blockSignalsEditor compose check and Done (E1a B11b)', () => {
   it('on Done creates the facility, closes the editor and dirties the Save toolbar', async () => {
     composeBlockSignalsMock.mockResolvedValue({
       edits: [{ nodeKey: HOST.nodeKey, space: 253, address: 10, path: 'a', value: { type: 'int', value: 1 } }],
-      signalResources: [{ signalId: 's1', resources: { nodeKey: HOST.nodeKey, mast: 1, trackCircuits: [] } }],
+      style: 'two-driver-rg-signal', signalResources: [{ signalId: 's1', resources: { nodeKey: HOST.nodeKey, mast: 1, trackCircuits: [] } }],
       logicPlacement: [],
       issues: [],
     });
@@ -492,7 +494,7 @@ describe('blockSignalsEditor compose check and Done (E1a B11b)', () => {
   it('on Done with issues keeps the editor open and shows them', async () => {
     await wireSignal();
     const issue = { code: 'outputInUse' as const, signalId: 's1', nodeKey: HOST.nodeKey, detail: 'taken meanwhile' };
-    composeBlockSignalsMock.mockResolvedValueOnce({ edits: [], signalResources: [], logicPlacement: [], issues: [issue] });
+    composeBlockSignalsMock.mockResolvedValueOnce({ edits: [], style: 'two-driver-rg-signal', signalResources: [], logicPlacement: [], issues: [issue] });
 
     await finishBlockSignalsEditor();
 
@@ -538,7 +540,7 @@ describe('blockSignalsEditor edit mode (E2a B5b)', () => {
       entranceEnd: { kind: 'noPlant' },
       exitEnd: { kind: 'treatAsStop' },
       blocks: [{ blockId: 'block:cedar', name: 'Cedar Hill', joinedToPrevious: false, turnouts: [] }],
-      settings: { aspects: 3, turnoutNotLined: 'restricting', approachLighting: 'alwaysLit' },
+      settings: { aspects: 3, turnoutNotLined: 'restricting', approachLighting: 'alwaysLit', signalType: 'searchlightTwoLed' },
       signals: [{
         signalId: 's1', name: 'Saved signal', protectedBlock: 'block:cedar', channelId: 'ch-sig-1',
         resources: { nodeKey: HOST.nodeKey, mast: 9, trackCircuits: [] },
@@ -552,7 +554,7 @@ describe('blockSignalsEditor edit mode (E2a B5b)', () => {
     composeBlockSignalsMock.mockReset();
     composeBlockSignalsMock.mockResolvedValue({
       edits: [],
-      signalResources: [{ signalId: 's1', resources: SAVED.blockSignals.signals[0].resources }],
+      style: 'two-driver-rg-signal', signalResources: [{ signalId: 's1', resources: SAVED.blockSignals.signals[0].resources }],
       logicPlacement: [],
       issues: [],
     });
@@ -566,7 +568,7 @@ describe('blockSignalsEditor edit mode (E2a B5b)', () => {
       role: 'signal-indication',
       style: 'two-driver-rg-signal',
       ownership: 'user-owned',
-      binding: { kind: 'signalLccRgOutputs', nodeKey: HOST.nodeKey },
+      binding: { kind: 'signalLccOutputs', nodeKey: HOST.nodeKey },
     } as never]);
     facilitiesStore.hydrateBaseline([SAVED as never]);
     getFacilityEditSeedMock.mockReset();
@@ -591,7 +593,7 @@ describe('blockSignalsEditor edit mode (E2a B5b)', () => {
 
     expect(syncLayoutDrafts).toHaveBeenCalled();
     expect(getFacilityEditSeedMock).toHaveBeenCalledWith('abs-1');
-    expect(store.wiringFor('s1')).toEqual({ nodeKey: HOST.nodeKey, pins: { stop: 7, clear: 8 } });
+    expect(store.wiringFor('s1')).toEqual({ nodeKey: HOST.nodeKey, pins: { stop: 7, approach: null, clear: 8 } });
   });
 
   it('seeds a lamp the board does not show on one pin as unpicked and sends no pin for it', async () => {
@@ -599,13 +601,12 @@ describe('blockSignalsEditor edit mode (E2a B5b)', () => {
 
     await startEditBlockSignalsEditor('abs-1');
 
-    expect(store.wiringFor('s1')).toEqual({ nodeKey: HOST.nodeKey, pins: { stop: null, clear: 3 } });
+    expect(store.wiringFor('s1')).toEqual({ nodeKey: HOST.nodeKey, pins: { stop: null, approach: null, clear: 3 } });
     const request = previewBlockSignalsMock.mock.calls.at(-1)![0];
     expect(request.bindings).toEqual([{
       signalId: 's1',
       role: 'signal-indication',
-      style: 'two-driver-rg-signal',
-      binding: { kind: 'signalLccRgOutputs', nodeKey: HOST.nodeKey },
+      binding: { kind: 'signalLccOutputs', nodeKey: HOST.nodeKey },
       pins: { clear: 3 },
     }]);
     expect(request.bindings![0]).not.toHaveProperty('pins.stop');
@@ -639,7 +640,7 @@ describe('blockSignalsEditor edit mode (E2a B5b)', () => {
     expect(store.blocks.map((b) => b.blockId)).toEqual(['block:cedar']);
     expect(store.settings.turnoutNotLined).toBe('restricting');
     expect(store.signalNames).toEqual({ s1: 'Saved signal' });
-    expect(store.wiringFor('s1')).toEqual({ nodeKey: HOST.nodeKey, pins: { stop: 1, clear: 3 } });
+    expect(store.wiringFor('s1')).toEqual({ nodeKey: HOST.nodeKey, pins: { stop: 1, approach: null, clear: 3 } });
     const request = previewBlockSignalsMock.mock.lastCall![0];
     expect(request).toMatchObject({ facilityId: 'abs-1', facilityName: 'Saved line', signalNames: { s1: 'Saved signal' } });
     expect(store.preview).not.toBeNull();
@@ -659,9 +660,31 @@ describe('blockSignalsEditor edit mode (E2a B5b)', () => {
     expect(facilitiesStore.facilities).toHaveLength(1);
     expect(facilitiesStore.facilities[0].name).toBe('Renamed line');
     expect(channelsStore.channels).toHaveLength(1);
-    expect(channelsStore.channels[0].binding).toEqual({ kind: 'signalLccRgOutputs', nodeKey: HOST.nodeKey });
+    expect(channelsStore.channels[0].binding).toEqual({ kind: 'signalLccOutputs', nodeKey: HOST.nodeKey });
     expect(facilitiesStore.facilities[0].blockSignals?.signals[0].channelId).toBe('ch-sig-1');
     expect(effectiveNodeStore.isDirty).toBe(true);
+  });
+
+  it('leaves nothing to save on Done when a saved three-LED facility is reopened unchanged', async () => {
+    const settings = { ...SAVED.blockSignals.settings, signalType: 'searchlightThreeLed' };
+    facilitiesStore.hydrateBaseline([{ ...SAVED, blockSignals: { ...SAVED.blockSignals, settings } } as never]);
+    const seed = savedSeed([{ signalId: 's1', nodeKey: HOST.nodeKey, pins: { stop: 1, approach: 2, clear: 3 } }]);
+    getFacilityEditSeedMock.mockResolvedValue({ ...seed, line: { ...seed.line, settings } });
+    previewBlockSignalsMock.mockImplementation(async () => ({
+      ...signalPreview(),
+      signals: [{ signalId: 's1', name: 'Saved signal', protectedBlockIds: ['block:cedar'] } as never],
+    }));
+    composeBlockSignalsMock.mockResolvedValue({
+      edits: [], logicPlacement: [], issues: [], style: 'three-lamp-signal',
+      signalResources: [{ signalId: 's1', resources: SAVED.blockSignals.signals[0].resources }],
+    });
+
+    await startEditBlockSignalsEditor('abs-1');
+    await navigateBlockSignalsEditor('wiring');
+    await finishBlockSignalsEditor();
+
+    expect(store.open).toBe(false);
+    expect(effectiveNodeStore.isDirty).toBe(false);
   });
 
   it('cancel in edit mode stages nothing', async () => {
@@ -685,7 +708,7 @@ describe('blockSignalsEditor released owners (E2c B2)', () => {
     composeBlockSignalsMock.mockReset();
     composeBlockSignalsMock.mockResolvedValue({
       edits: [],
-      signalResources: [{ signalId: 's1', resources: { nodeKey: HOST.nodeKey, mast: 1, trackCircuits: [] } }],
+      style: 'two-driver-rg-signal', signalResources: [{ signalId: 's1', resources: { nodeKey: HOST.nodeKey, mast: 1, trackCircuits: [] } }],
       logicPlacement: [],
       issues: [],
     });
@@ -726,5 +749,55 @@ describe('blockSignalsEditor released owners (E2c B2)', () => {
     cancelBlockSignalsEditor();
     expect(store.released).toEqual([]);
     expect(configChangesStore.draftEntries()).toEqual([]);
+  });
+});
+
+describe('blockSignalsEditor signal type (Spec 024 / S2)', () => {
+  beforeEach(() => {
+    previewBlockSignalsMock.mockReset();
+    previewBlockSignalsMock.mockImplementation(async () => signalPreview());
+    composeBlockSignalsMock.mockReset();
+    composeBlockSignalsMock.mockResolvedValue({ edits: [], signalResources: [], logicPlacement: [], issues: [], style: 'three-lamp-signal' });
+    resetBlockSignalsEditorForNewLayout();
+  });
+
+  it('lets a new facility choose its type, previews it again, and drops the picks of lamps it lacks', async () => {
+    startBlockSignalsEditor('Main');
+    await addSignaledBlock(CEDAR);
+    expect(store.canChangeSignalType).toBe(true);
+
+    await blockSignalsEditorActions.setSignalType('searchlightThreeLed');
+    expect(previewBlockSignalsMock.mock.lastCall![0].settings.signalType).toBe('searchlightThreeLed');
+    expect(store.lamps).toEqual(['stop', 'approach', 'clear']);
+    await chooseWiringNode('s1', HOST.nodeKey);
+    await placeLamp('s1', 'stop', 1);
+    await placeLamp('s1', 'approach', 2);
+    await placeLamp('s1', 'clear', 3);
+
+    await blockSignalsEditorActions.setSignalType('searchlightTwoLed');
+    expect(store.wiringFor('s1')!.pins).toEqual({ stop: 1, approach: null, clear: 3 });
+    expect(previewBlockSignalsMock.mock.lastCall![0].bindings![0].pins).toStrictEqual({ stop: 1, clear: 3 });
+  });
+
+  it('keeps the saved type of an existing facility', async () => {
+    facilitiesStore.hydrateBaseline([{ facilityId: 'abs-1', blockSignals: {} } as never]);
+    getFacilityEditSeedMock.mockResolvedValue({
+      kind: 'blockSignals',
+      line: {
+        facilityId: 'abs-1', facilityName: 'Saved line', direction: 'eastward', movements: 'oneDirection',
+        blocks: [{ ...CEDAR, joinedToPrevious: false, turnouts: [] }], entranceEnd: { kind: 'noPlant' }, exitEnd: { kind: 'nothingBeyond' },
+        settings: { aspects: 3, turnoutNotLined: 'stop', approachLighting: 'alwaysLit', signalType: 'searchlightTwoLed' },
+        signalOverrides: [], signalNames: {}, release: [],
+      },
+      wiring: [],
+    });
+
+    await startEditBlockSignalsEditor('abs-1');
+    expect(store.mode).toBe('edit');
+    expect(store.canChangeSignalType).toBe(false);
+    await blockSignalsEditorActions.setSignalType('searchlightThreeLed');
+
+    expect(store.settings.signalType).toBe('searchlightTwoLed');
+    expect(previewBlockSignalsMock.mock.lastCall![0].settings.signalType).toBe('searchlightTwoLed');
   });
 });

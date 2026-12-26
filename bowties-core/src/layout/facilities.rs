@@ -186,7 +186,7 @@ pub(crate) fn canonical_node_key(key: &str) -> String {
 }
 
 impl FacilitiesDocument {
-    pub const SCHEMA_VERSION: &'static str = "3.0";
+    pub const SCHEMA_VERSION: &'static str = "4.0";
     pub const FILE_NAME: &'static str = "facilities.yaml";
 
     pub fn new(facilities: Vec<Facility>) -> Self {
@@ -650,7 +650,7 @@ mod tests {
         let yaml = serde_yaml_ng::to_string(&doc).unwrap();
         let parsed: FacilitiesDocument = serde_yaml_ng::from_str(&yaml).unwrap();
 
-        assert_eq!(parsed.schema_version, "3.0");
+        assert_eq!(parsed.schema_version, "4.0");
         assert_eq!(parsed.facilities.len(), 1);
         assert_eq!(parsed.facilities[0], facility);
     }
@@ -738,7 +738,7 @@ mod tests {
             &[LayoutEditDelta::AddFacility { facility: f.clone() }],
         )
         .unwrap();
-        assert_eq!(doc.schema_version, "3.0");
+        assert_eq!(doc.schema_version, "4.0");
         assert_eq!(doc.facilities, vec![f]);
     }
 
@@ -751,7 +751,7 @@ facilities: []
         assert_eq!(doc.schema_version, "1.0");
         let f = block_indicator_with_empty_slots("id-1", "Block 5");
         apply_facility_deltas(&mut doc, &[LayoutEditDelta::AddFacility { facility: f }]).unwrap();
-        assert_eq!(doc.schema_version, "3.0");
+        assert_eq!(doc.schema_version, "4.0");
     }
 
     #[test]

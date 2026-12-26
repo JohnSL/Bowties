@@ -69,7 +69,7 @@ place that handles the pair must change anyway, and "red" would then mean a hori
 ## 5. Channel style and profile
 
 **Decision**: Add the style `three-lamp-signal` to the Signal LCC profile, with the existing
-`signalLccRgOutputs` binding kind. A board reports all the signal styles it supports, not only the
+signal binding kind, renamed `signalLccOutputs`. A board reports all the signal styles it supports, not only the
 first. Changing between lamp sets changes the channel's style through an optional `style` on
 `SetChannelBinding`. The channel keeps its ID.
 
@@ -88,6 +88,9 @@ returns it, so the frontend has no copy of that rule.
 set replaces it. A contract test checks that the profile declares both style IDs.
 
 ## 6. Reading pins back from a board
+
+**Amended by S2 (2026-12-26)**: only the effective layer is read. The saved layer's pins fed one Wiring message, which is
+removed, so "the pin as of the last Save" below no longer applies.
 
 **Amended by `/design` (F2)**: callers don't choose the lamp set. One reader takes the layer (saved or
 effective) and the signal, and gets the record and the tree from that layer.
@@ -197,7 +200,7 @@ need 4 masts and at most 8 Logic. The layout fits.
 ## 12. Layout version
 
 **Decision**: Raise the manifest version from 6 to 7 and the facilities document version from 3.0 to
-4.0 when `signalType` lands. If a release ships between that slice and the one that saves `run`,
+4.0 when `signalType` lands. The channels document rises from 2.0 to 3.0 for the new style value (added by S2). If a release ships between that slice and the one that saves `run`,
 raise them again; otherwise both fields share version 7.
 
 **Rationale**: ADR-0005 requires this. An older Bowties ignores unknown fields, so it would open a

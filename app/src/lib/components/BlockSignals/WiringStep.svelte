@@ -1,12 +1,12 @@
 <script lang="ts">
   /**
    * WiringStep — page 4 of the Automatic Block Signals editor: for the
-   * selected signal, the Signal LCC it runs on and the pins driving its red
-   * and green lamps, with the problems the last check found. It renders the
+   * selected signal, the Signal LCC it runs on and the pins driving its
+   * lamps, with the problems the last check found. It renders the
    * store's view and emits wiring intents; the check itself is the store's.
    */
   import type { SignalLamp, SignalOutputHost } from '$lib/api/signaling';
-  import { SIGNAL_LAMPS, lampName } from '$lib/utils/signalTypes';
+  import { lampName, signalTypeName } from '$lib/utils/signalTypes';
   import { canonicalizeNodeId } from '$lib/utils/nodeRoster';
   import type { NodeConfigTree } from '$lib/types/nodeTree';
   import { effectiveLayoutStore } from '$lib/layout';
@@ -21,13 +21,12 @@
   import TrackDiagram from './TrackDiagram.svelte';
   import { occupancyStatus, type BlockOccupancyMap } from './occupancy';
   import { signalOutputOwnerDescription } from '$lib/utils/signalOutputLabels';
-  import { SEARCHLIGHT_TYPE_NAME } from './aspectText';
   import { trackInputFor } from './trackInput';
   import { attentionText, issueText, lampOfWarning } from './wiringText';
   import FacilityPartMessages, { type PartMessage } from '$lib/components/Facilities/FacilityPartMessages.svelte';
   import { warnedPartIds, warningsForPart, withoutResolvedByEdit, type LampHolds } from '$lib/utils/facilityWarningParts';
   import AttentionMark from '$lib/components/Attention/AttentionMark.svelte';
-  import { aspectDisplayNames, lampPinConflictText, savedPinNoteText, type IssueNaming } from '$lib/utils/wiringIssueText';
+  import { aspectDisplayNames, lampPinConflictText, type IssueNaming } from '$lib/utils/wiringIssueText';
   import { pinLegend, pinView, type PinHold, type PinViewContext } from '$lib/utils/pinView';
 
   let {
@@ -54,7 +53,7 @@
   const wiring = $derived(signal ? view.wiringFor(signal.signalId) : null);
   const host = $derived(view.outputHosts.find((candidate) => candidate.nodeKey === wiring?.nodeKey));
   const pinOf = (lamp: SignalLamp) => wiring?.pins[lamp] ?? null;
-  const selectedLamp = $derived<SignalLamp>(pickedLamp ?? SIGNAL_LAMPS.find((lamp) => pinOf(lamp) === null) ?? SIGNAL_LAMPS[0]);
+  const selectedLamp = $derived<SignalLamp>(pickedLamp ?? view.lamps.find((lamp) => pinOf(lamp) === null) ?? view.lamps[0]);
   const evidenceText = (h: SignalOutputHost): string =>
     h.evidence === 'unavailable'
       ? [`This Signal LCC's configuration hasn't been read yet, so its pins can't be shown.`, h.evidenceDetail].filter(Boolean).join(' ')
@@ -76,16 +75,6 @@
       return text ? [{ severity: 'blocking', text } as PartMessage] : [];
     }),
   );
-  /** The selected lamp's note when the board has moved its pin off the saved one (the board's pin is kept). */
-  const savedPinNotes = $derived<PartMessage[]>(
-    SIGNAL_LAMPS.flatMap((lamp) => {
-      const pin = pinOf(lamp);
-      const saved = signal?.lamps?.find((entry) => entry.lamp === lamp)?.savedPin;
-      return lamp === selectedLamp && pin !== null && saved !== undefined && saved !== pin
-        ? [{ severity: 'warning', text: savedPinNoteText(lamp, pin, saved, host?.outputs ?? []) } as PartMessage]
-        : [];
-    }),
-  );
   /** The signal's blocking messages; an in-use pin carries its pin so the clash warning is not repeated. */
   const partMessages = $derived<PartMessage[]>([
     ...attention
@@ -100,7 +89,6 @@
       })),
     ...view.facilityWiringIssues.map((issue): PartMessage => ({ severity: 'blocking', text: issueText(issue, host?.outputs ?? [], naming) })),
     ...mixedPinConflicts,
-    ...savedPinNotes,
   ]);
 
   /** The pins the edit holds for each signal's lamps: a warning about a lamp the edit has picked a pin for is resolved. */
@@ -141,7 +129,7 @@
   const siblingOf = (output: PinOutput) =>
     wiring && signal ? view.pinHolder(signal.signalId, wiring.nodeKey, output.ordinal) : null;
 
-  const lampOf = (output: PinOutput): SignalLamp | null => SIGNAL_LAMPS.find((lamp) => pinOf(lamp) === output.ordinal) ?? null;
+  const lampOf = (output: PinOutput): SignalLamp | null => view.lamps.find((lamp) => pinOf(lamp) === output.ordinal) ?? null;
   const ownLampName = (output: PinOutput) => {
     const lamp = lampOf(output);
     return lamp ? lampName(lamp) : '';
@@ -149,11 +137,11 @@
   /** A pin this signal chose that something outside Bowties still holds. */
   const heldOutside = (output: PinOutput) => lampOf(output) !== null && !!output.claimants?.length && !output.claimants[0].facility;
 
-  /** What this edit holds on a pin: the selected lamp, the signal's other lamp, or another signal's lamp. */
+  /** What this edit holds on a pin: the selected lamp, another of the signal's lamps, or another signal's lamp. */
   function heldBy(ordinal: number): PinHold | null {
     const output = host?.outputs.find((candidate) => candidate.ordinal === ordinal);
     if (!output) return null;
-    for (const lamp of SIGNAL_LAMPS) {
+    for (const lamp of view.lamps) {
       const reading = mixedOf(lamp)?.pins.find((candidate) => candidate.pin === ordinal);
       if (reading) return { kind: 'onBoard', who: lampName(lamp), aspects: aspectDisplayNames(reading.aspects), selectedLamp: lamp === selectedLamp };
     }
@@ -301,8 +289,8 @@
       <section class="panel" aria-label="Lamps">
         <h3>Lamps</h3>
         <div class="head-card">
-          <h4>Head 1 · {SEARCHLIGHT_TYPE_NAME}</h4>
-          {#each SIGNAL_LAMPS as lamp (lamp)}
+          <h4>Head 1 · {signalTypeName(view.settings.signalType)}</h4>
+          {#each view.lamps as lamp (lamp)}
             {@const title = lampName(lamp)}
             {@const pin = pinOf(lamp)}
             {@const pinText = pin === null ? 'No pin' : pinLabel(pin)}

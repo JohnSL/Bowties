@@ -63,3 +63,11 @@ describe('a mixed-lamp can\'t-check the edit picks a pin for', () => {
     expect(withoutResolvedByEdit([mixed], undefined, undefined)).toEqual([mixed]);
   });
 });
+
+describe('the Approach lamp in an edit', () => {
+  it('drops a mixed yellow lamp only once the edit picks its pin', () => {
+    const mixed = { kind: 'unchecked' as const, reason: 'signalLampMixed' as const, detail: 'd', partId: 'sig-1', lamp: 'approach' as const };
+    expect(withoutResolvedByEdit([mixed], undefined, new Map([['sig-1', { stop: 1, clear: 2 }]]))).toEqual([mixed]);
+    expect(withoutResolvedByEdit([mixed], undefined, new Map([['sig-1', { stop: 1, approach: 3, clear: 2 }]]))).toEqual([]);
+  });
+});

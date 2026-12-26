@@ -9,6 +9,7 @@ import {
   type SelectedDetectedBlock,
   type SignalLamp,
   type SignalSettings,
+  type SignalType,
   type TravelDirection,
 } from '$lib/api/signaling';
 import { getFacilityEditSeed } from '$lib/api/facilitySeed';
@@ -204,13 +205,14 @@ export const setBlockSignalsDirection = (direction: TravelDirection) => o.edit((
 export const setBlockSignalsMovements = (movements: Movements) => o.edit(() => store.setMovements(movements));
 export const setEntranceEnd = (end: EntranceEnd) => o.edit(() => store.setEntranceEnd(end));
 export const setExitEnd = (end: ExitEnd) => o.edit(() => store.setExitEnd(end));
-export const setFacilitySignalSettings = (change: Partial<FacilitySignalSettings>) =>
+export const setFacilitySignalSettings = (change: Partial<Omit<FacilitySignalSettings, 'signalType'>>) =>
   o.edit(() => store.setSettings(change));
+export const setSignalType = (signalType: SignalType) => o.edit(() => store.setSignalType(signalType));
 export const setSignalOverride = (signalId: string, settings: SignalSettings | null) =>
   o.edit(() => store.setSignalOverride(signalId, settings));
 export const setSignalName = (signalId: string, name: string) => o.edit(() => store.setSignalName(signalId, name));
 export const chooseWiringNode = (signalId: string, nodeKey: string) => o.wire(() => store.chooseWiringNode(signalId, nodeKey));
-/** Seat a lamp on a pin: place it, clear it from its own pin, or swap with the other lamp. */
+/** Seat a lamp on a pin: place it, clear it from its own pin, or swap with the lamp already there. */
 export const placeLamp = (signalId: string, lamp: SignalLamp, output: number) => o.wire(() => store.seatLamp(signalId, lamp, output));
 /** Release an untracked owner and place the lamp on its pin; the release rides every later preview and check. */
 export const releaseAndPlaceOutput = (signalId: string, lamp: SignalLamp, owner: ReleasedOwner, output: number) =>
@@ -237,6 +239,7 @@ export const blockSignalsEditorActions = {
   setEntranceEnd,
   setExitEnd,
   setSettings: setFacilitySignalSettings,
+  setSignalType,
   setSignalOverride,
   setSignalName,
   chooseWiringNode,

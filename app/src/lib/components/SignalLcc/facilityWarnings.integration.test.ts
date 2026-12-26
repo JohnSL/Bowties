@@ -119,7 +119,7 @@ describe('the ABS editor shows the same warning and what Done changes back', () 
     facilityId: 'f-1', facilityName: 'Main ABS', direction: 'eastward', movements: 'oneDirection',
     blocks: [{ blockId: 'block:cedar', name: 'Cedar Hill', joinedToPrevious: false, turnouts: [] }],
     entranceEnd: { kind: 'noPlant' }, exitEnd: { kind: 'nothingBeyond' },
-    settings: { aspects: 3, turnoutNotLined: 'stop', approachLighting: 'alwaysLit' },
+    settings: { aspects: 3, turnoutNotLined: 'stop', approachLighting: 'alwaysLit', signalType: 'searchlightTwoLed' },
     signalOverrides: [], signalNames: {}, release: [],
   };
 
@@ -130,7 +130,7 @@ describe('the ABS editor shows the same warning and what Done changes back', () 
     previewBlockSignalsMock.mockResolvedValue(previewWith([{ ...SIGNAL, signalId: 'sig-a', name: 'B3 East' }]));
     composeBlockSignalsMock.mockResolvedValue({
       edits: [{ nodeKey: BOARD_NODE, space: 253, address: 16, path: 'seg:0/elem:0', value: { type: 'int', value: 10 } }],
-      signalResources: [], logicPlacement: [], issues: [],
+      style: 'two-driver-rg-signal', signalResources: [], logicPlacement: [], issues: [],
     });
     await startEditBlockSignalsEditor('f-1');
     render(BlockSignalsEditor, { props: { view: blockSignalsEditorStore, actions: blockSignalsEditorActions, detectedBlocks: [] } });

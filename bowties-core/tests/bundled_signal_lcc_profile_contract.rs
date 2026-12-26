@@ -12,6 +12,7 @@ use bowties_core::node_tree::{build_node_config_tree, ConfigNode, LeafType};
 use bowties_core::profile::{
     annotate_tree, resolve_named_path, resolver::strip_instance_steps, Selector, StructureProfile,
 };
+use bowties_core::signaling::lamp_set::LampSet;
 use lcc_rs::cdi::{parser::parse_cdi, EventRole};
 
 fn repo_path(relative: impl AsRef<Path>) -> PathBuf {
@@ -165,7 +166,7 @@ fn shipping_signal_lcc_profile_declares_the_supported_two_driver_rg_signal_style
         .iter()
         .find(|style| style.style_id == "two-driver-rg-signal")
         .expect("the shipped profile must own the supported signal display style");
-    assert_eq!(style.binding_kind, "signalLccRgOutputs");
+    assert_eq!(style.binding_kind, "signalLccOutputs");
     let raw: serde_yaml_ng::Value = serde_yaml_ng::from_str(&profile_yaml).expect("bundled Signal-LCC profile is YAML");
     let declared = raw["styles"]
         .as_sequence()
@@ -177,6 +178,25 @@ fn shipping_signal_lcc_profile_declares_the_supported_two_driver_rg_signal_style
         declared.get("signalAppearances").is_none(),
         "the profile only says which styles the board supports; core owns the lit lamps"
     );
+}
+
+#[test]
+fn shipping_signal_lcc_profile_declares_the_style_of_every_lamp_set() {
+    let profile_yaml = fs::read_to_string(repo_path(
+        "app/src-tauri/profiles/RR-CirKits_Inc._Signal-LCC.profile.yaml",
+    ))
+    .expect("bundled Signal-LCC profile must be readable");
+    let profile: StructureProfile =
+        serde_yaml_ng::from_str(&profile_yaml).expect("bundled Signal-LCC profile must parse");
+
+    for lamps in [LampSet::TwoLed, LampSet::ThreeLamp] {
+        let style = profile
+            .styles
+            .iter()
+            .find(|style| style.style_id == lamps.style_id())
+            .unwrap_or_else(|| panic!("the shipped profile must declare {}", lamps.style_id()));
+        assert_eq!(style.binding_kind, "signalLccOutputs", "{}", lamps.style_id());
+    }
 }
 
 #[test]

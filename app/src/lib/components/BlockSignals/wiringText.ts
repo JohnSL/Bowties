@@ -12,11 +12,11 @@ type LogicIssueCode = Extract<ComposeIssueCode, `logic${string}`>;
 type DetailIssueCode = 'linkAddressMissing';
 
 const ISSUE_TEXT: Record<Exclude<ComposeIssueCode, LogicIssueCode | DetailIssueCode>, string> = {
-  wiringMissing: 'Choose a Signal LCC and a red and a green pin for this signal.',
+  wiringMissing: 'Choose a Signal LCC and a pin for each lamp of this signal.',
   bindingInvalid: 'The chosen pins cannot drive this signal. Choose different pins.',
   hardwareUnavailable: 'The Signal LCC settings could not be read. Check that the node is online.',
-  styleUnsupported: 'This Signal LCC cannot drive a red and green searchlight.',
-  outputDuplicate: 'The red and green lamps need different pins.',
+  styleUnsupported: 'This Signal LCC cannot drive this type of signal.',
+  outputDuplicate: 'Two lamps of this signal use the same pin. Give each lamp its own pin.',
   outputInUse: 'A chosen pin is already in use by another signal. Choose a free pin.',
   outputCapacity: 'This Signal LCC does not have enough free pins.',
   noFreeMast: 'This Signal LCC has no free mast. Choose another Signal LCC.',
@@ -87,6 +87,10 @@ export function issueText(issue: ComposeIssue, outputs: SignalOutputHost['output
   if (issue.code === 'outputInUse') {
     const named = outputInUseText(issue, outputs, naming);
     if (named) return named;
+  }
+  if (issue.bindingIssue?.kind === 'duplicateSignalOutputs') {
+    const [first, second] = issue.bindingIssue.lamps.map((lamp) => lampName(lamp).toLowerCase());
+    return `The ${first} and ${second} lamps need different pins.`;
   }
   if (issue.code.startsWith('logic')) {
     return logicIssueText(issue as ComposeIssue & { code: LogicIssueCode }) ?? issue.detail;

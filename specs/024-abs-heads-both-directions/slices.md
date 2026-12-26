@@ -2,7 +2,7 @@
 
 Branch: 024-abs-heads-both-directions
 Generated: 2026-12-25
-Status: 1/8 slices complete
+Status: 2/8 slices complete
 
 Source: [plan.md](plan.md) (Architecture Assessment), [spec.md](spec.md), [data-model.md](data-model.md), [contracts/tauri-ipc.md](contracts/tauri-ipc.md). Bench steps are in [quickstart.md](quickstart.md).
 
@@ -47,7 +47,7 @@ flowchart LR
 
 - **One lamp table**: `lamp_set.rs` maps each signal type to its lamps, the lamps each aspect lights, and the channel style. The writer, reader, node-read list, field roles and preview all use it.
 - **Lamps named by aspect**: code uses stop, approach and clear. "Red" or "Horizontal row" is display text, looked up from the type of the facility that owns the lamp.
-- **Layer-matched reading**: one reader takes the layer (saved or effective) and the signal, then gets both the record and the board tree from that layer. Callers never pair them.
+- **Layer-matched reading**: one reader takes the layout and the signal, then gets both the record and the board tree from the effective layer. Callers never pair them.
 - **The board owns pins**: pins are never saved in a facility or channel, and Bowties never picks one the modeler didn't choose.
 - **Identity by run and block**: a signal is recognized by whether it runs with or against the block list, and by the block it protects. Saved IDs never change.
 
@@ -91,7 +91,7 @@ flowchart LR
 | # | Slice title | Label | Blocked by | Status |
 |---|---|---|---|---|
 | S1 | Name lamps by aspect and keep one lamp table | REFACTOR | None | done |
-| S2 | Build a three-LED searchlight facility | HITL (bench) | S1 | sketched |
+| S2 | Build a three-LED searchlight facility | HITL (bench) | S1 | done |
 | S3 | Wire a head by picking a header | AFK | S2 | sketched |
 | S4 | Offer color, position and color position lights | AFK, then bench | S2 + S3 | sketched |
 | S5 | Change a saved facility's signal type | AFK, then bench | S2 + S4 | sketched |
@@ -132,25 +132,51 @@ S4 waits for S3 because the Story 1 bench and the user guide use headers.
 **Intent**: The modeler creates a facility with red, yellow and green LEDs, wires each lamp, saves and reopens it.
 **Boundary**: Component → Store → Orchestrator → API → Backend command → Core
 **Blocked by**: S1
-**Status**: sketched
+**Status**: done (decisions approved and behavior validated by the user, 2026-12-26)
+**Complexity**: large
+**User stories**: US1
 
 **Acceptance criteria**:
-- [ ] Appearance offers a searchlight with two or three LEDs, and a new facility starts with two
-- [ ] On a two-block bench, Stop, Approach and Clear each light only their own lamp
-- [ ] Done is blocked while a lamp has no pin, and Bowties never fills one by itself
-- [ ] Reopening the layout restores the type and all three pins, and the card's diagram and the channels panel are correct
-- [ ] Done on a new facility shows unsaved changes in the Save toolbar and the close prompt, and Discard removes it
-- [ ] The third lamp's pin shows as in use in the pin maps of other facilities and the Panel
-- [ ] Removing the facility frees all its pins, including the third lamp's
-- [ ] A layout from the previous release opens as two-LED with the same pins, and Done without a change leaves nothing to save
-- [ ] The signal type can't be changed on a saved facility yet
+- [x] Appearance offers a searchlight with two or three LEDs, and a new facility starts with two
+- [x] On a two-block bench, Stop, Approach and Clear each light only their own lamp
+- [x] Done is blocked while a lamp has no pin, and Bowties never fills one by itself
+- [x] Reopening the layout restores the type and all three pins, and the card's diagram and the channels panel are correct
+- [x] Done on a new facility shows unsaved changes in the Save toolbar and the close prompt, and Discard removes it
+- [x] The third lamp's pin shows as in use in the pin maps of other facilities and the Panel
+- [x] Removing the facility frees all its pins, including the third lamp's
+- [x] A layout from the previous release opens as two-LED with the same pins, and Done without a change leaves nothing to save
+- [x] The signal type can't be changed on an existing facility yet. A facility exists from Done, not from Save
+- [x] Wiring no longer shows the "Its saved setting was" message
 
-**Architecture note** *(HITL, new pattern)*: Makes the lamp set the only source for writing, reading and channel style, and adds the layer-matched reader, so a wrong lamp set can't be paired with a board. Raises the manifest to version 7 and the facilities document to 4.0, because an older Bowties would read a three-pin facility as two-LED.
+**Architecture note** *(HITL, new pattern)*: Makes the lamp set the only source for writing, reading and channel style, and adds the layer-matched reader, so a wrong lamp set can't be paired with a board. Raises the manifest to version 7, the facilities document to 4.0 and the channels document to 3.0, because an older Bowties would read a three-pin facility as two-LED.
+
+**Decisions** *(approved 2026-12-26)*:
+- **D1**: One core reader takes the layout, facility and signal, and reads the effective layer only. The function that accepts a tree and a lamp set is private. Pin claimants use the same reader, and a mast outside Bowties has no lamp name.
+- **D2**: `savedPin` and the "Its saved setting was" message (Spec 022 S8e) are removed. Nothing else used the saved layer's pins. The node overview and the configuration field still show the old value after a re-read.
+- **D3**: The preview returns the lamp sets of all types. The editor looks up the chosen type, so it never shows one type with another type's lamps.
+- **D4**: The editor store allows a type change only in create mode. The optional `style` on `SetChannelBinding`, and rebinding by style, stay in S5.
+- **D5**: `channels.yaml` rises from 2.0 to 3.0, because ADR-0005 raises the affected document with the manifest. An edit must also raise the version of a document that already has one.
+- **D6**: The binding kind `signalLccRgOutputs` becomes `signalLccOutputs`, because it names only the board and serves both lamp sets. Layouts with the old name still open, and the next write of `channels.yaml` uses the new one. The style `two-driver-rg-signal` keeps its name.
 
 **From S1**:
 - `LampSet::TwoLed` is named directly in `compiler.rs`, `outputs.rs`, `signaling/mod.rs` and `facility_check/mod.rs`. Each of these must take the set from the facility's signal type.
 - `lamp_color` in `facility_check/mod.rs` puts "red" or "green" in the can't-check detail text. It needs a word for the Approach lamp.
 - `SIGNAL_LAMPS` and `lampName` in `utils/signalTypes.ts` cover only two lamps. The editor and the Wiring step loop over the list, so the change stays in one place. Some fixed texts in `wiringText.ts` still say "a red and a green pin".
+
+**Tasks**:
+- [x] S2-T1: Core integration test: a two-block, three-LED facility compiles, saves, reopens and compiles again with the same type, pins and edits. Approach writes only the Approach pin
+- [x] S2-T2: Core: `SignalType` on the facility settings and the three-lamp set. The compiler, emit stage, field roles, scope and preview check use the facility's type; field roles go by rule and position; issue texts name the right lamps
+- [x] S2-T3: Core: the signal lamp reader (D1). The saved check, edit seed, card pins, node-read list and pin claimants use it; `savedPin` is removed (D2)
+- [x] S2-T4: Core: manifest 7, facilities 4.0, channels 3.0 (D5). A version 6 layout opens as two-LED with no unsaved changes
+- [x] S2-T5: Profile, core and backend: the Signal LCC declares `three-lamp-signal`, hosts list all their styles, preview returns `lampSets` (D3), and compose returns the `style`
+- [x] S2-T6: Frontend: API types, lamp names by type, and the editor store and orchestrator use the chosen type's lamps; new channels take the style from compose; the type is fixed after create (D4)
+- [x] S2-T6a: Rename the binding kind in core, backend, profile and frontend (D6). A layout saved with the old name opens with no unsaved changes and saves with the new name
+- [x] S2-T7: Components: Appearance offers two or three LEDs, Wiring shows each lamp, the channels panel and warnings name the third lamp, and the saved-pin message is gone (D2)
+- [x] S2-T8: UI integration test: create, wire, Done, reopen and remove a three-LED facility; the third pin is in use elsewhere and then free; Save toolbar and Discard behave
+- [x] S2-T9: Docs: ADR-0013, ADR-0005, glossary (signal type, lamp), user guide, `aiwiki`, stale ADR-0015 invariant
+- [x] S2-T10: Validate: complete test runner, `npm run check`, running-app check, two-block bench test
+
+**Validation (2026-12-26)**: The complete test runner passes (Vitest 2,451, app backend 217, bowties-core 831, `lcc-rs` all) and `npm run check` reports 0 errors. The user validated the behavior in the running app and on the bench. Signal 10 stayed dark at Clear because of a fault the user confirmed on pin 1 (H1-G) of that Signal LCC; the monitor log showed the correct aspect commands, and the board held the correct pins. Pins are picked one at a time; picking by header is S3.
 
 ### S3: Wire a head by picking a header [AFK]
 
@@ -253,3 +279,5 @@ S4 waits for S3 because the Story 1 bench and the user guide use headers.
 - [ ] The Story 4 bench passes, and the user guide describes both directions
 
 <!-- Session: 2026-12-25 — Completed S1, validated by the user 2026-12-26. Next: S2 (HITL: present the architecture and decisions before tasking). -->
+
+<!-- Session: 2026-12-26 — Completed S2, validated by the user. Next: S3 (AFK). -->

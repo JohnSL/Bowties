@@ -123,7 +123,11 @@ styles:
     constraints: []
   # A signal driven by two LED drivers on the same board.
   - styleId: "two-driver-rg-signal"
-    bindingKind: "signalLccRgOutputs"
+    bindingKind: "signalLccOutputs"
+    constraints: []
+  # A signal with one lamp each for Stop, Approach and Clear.
+  - styleId: "three-lamp-signal"
+    bindingKind: "signalLccOutputs"
     constraints: []
 
 # Relevance rules

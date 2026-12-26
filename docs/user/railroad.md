@@ -103,7 +103,7 @@ The currently supported ABS arrangement is:
 
 - One direction of travel.
 - Three aspects: **Stop**, **Approach**, and **Clear**.
-- One always-lit red/green searchlight per signal.
+- One always-lit searchlight per signal, with two LEDs (red and green) or three (red, yellow and green).
 
 Other arrangements may be visible but disabled. **Interlocking Plant** is not available yet.
 
@@ -140,11 +140,20 @@ Review the signal rules shown for your selected blocks and boundary choices. The
 
 Do not treat the diagram as confirmation that the board is already programmed.
 
-### Appearance: review the signal
+### Appearance: choose the signal type
 
-Review the supported searchlight arrangement. Disabled choices indicate arrangements not currently supported, rather than settings you can apply.
+Choose the type that matches how your signals are wired. It applies to every signal in the facility.
 
-<!-- Screenshots needed: Aspects rules and Appearance with supported/disabled choices. -->
+| Signal type | Stop | Approach | Clear |
+|---|---|---|---|
+| **Searchlight, two LEDs** | Red | Red and green together | Green |
+| **Searchlight, three LEDs** | Red | Yellow | Green |
+
+A new facility starts with two LEDs. Choose the type before you click **Done**, because you can't change it afterward. To use another type, remove the facility and create it again.
+
+Disabled choices indicate arrangements not currently supported, rather than settings you can apply.
+
+<!-- Screenshots needed: Aspects rules, and a new Appearance image with the two- and three-LED choices. -->
 
 ![Automatic Block Signals Appearance page with supported and disabled choices](../images/block-signals-appearance.png)
 
@@ -153,14 +162,14 @@ Review the supported searchlight arrangement. Disabled choices indicate arrangem
 For each signal:
 
 1. Choose its Signal-LCC.
-2. Choose the pins wired to its red and green lamps.
+2. Choose the pin wired to each of its lamps: red and green, or red, yellow and green. Bowties never picks a pin for you, and **Done** stays unavailable until every lamp has one.
 3. Check the resource information and any reported problems.
 
 Pins already assigned to another facility cannot simply be reused. If outside configuration holds a resource, inspect the release proposal before accepting it. Bowties needs readable board configuration to assess those resources.
 
 Resolve all blocking wiring or composition issues before Done. A facility can span several Signal-LCC boards. Bowties allocates the necessary logic and may rearrange another facility's logic on a shared board to make room.
 
-<!-- Screenshot needed: signal Wiring page with board selection, red/green pins, and validation/resource information. -->
+<!-- Screenshot needed: signal Wiring page with board selection, lamp pins, and validation/resource information. -->
 
 ![Automatic Block Signals Wiring page with board selection, red and green pins, and resource information](../images/block-signals-wiring.png)
 

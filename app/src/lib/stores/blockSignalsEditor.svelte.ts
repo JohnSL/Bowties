@@ -9,6 +9,7 @@ import type {
   ComposeIssue,
   ListedBlock,
   Movements,
+  PreviewLampSet,
   ProposalIssue,
   ReleasedOwner,
   SelectedDetectedBlock,
@@ -16,6 +17,7 @@ import type {
   SignalLamp,
   SignalOutputHost,
   SignalSettings,
+  SignalType,
   SignalWiring,
   TravelDirection,
 } from '$lib/api/signaling';
@@ -24,7 +26,6 @@ import { canonicalizeNodeId } from '$lib/utils/nodeRoster';
 import { withReleasedOwner } from '$lib/utils/releasedOwners';
 import { generateUuidV4 } from '$lib/utils/uuid';
 import { seatPin } from '$lib/utils/pinSeat';
-import { SIGNAL_LAMPS } from '$lib/utils/signalTypes';
 import { moveItem, moveItemTo } from '$lib/utils/moveInList';
 
 export type BlockSignalsStep = 'blocks' | 'aspects' | 'appearance' | 'wiring';
@@ -49,12 +50,12 @@ export interface SignalWiringChoice {
 
 /** A choice's pins from the pins known so far; a lamp not listed has none. */
 export function choicePins(pins: LampPins): SignalWiringChoice['pins'] {
-  return Object.fromEntries(SIGNAL_LAMPS.map((lamp) => [lamp, pins[lamp] ?? null])) as SignalWiringChoice['pins'];
+  return { stop: pins.stop ?? null, approach: pins.approach ?? null, clear: pins.clear ?? null };
 }
 
 /** The chosen pins as a request sends them: a lamp with no pick is left out. */
 function pickedPins(pins: SignalWiringChoice['pins']): LampPins {
-  return Object.fromEntries(SIGNAL_LAMPS.flatMap((lamp) => (pins[lamp] === null ? [] : [[lamp, pins[lamp]]])));
+  return Object.fromEntries(Object.entries(pins).filter(([, pin]) => pin !== null));
 }
 
 /** A signal in this edit that holds a pin, and the lamp it drives from it. */
@@ -78,6 +79,7 @@ const DEFAULT_SETTINGS: FacilitySignalSettings = {
   aspects: 3,
   turnoutNotLined: 'stop',
   approachLighting: 'alwaysLit',
+  signalType: 'searchlightTwoLed',
 };
 
 export type BlockSignalsEditorMode = 'create' | 'edit';
@@ -109,6 +111,10 @@ export interface BlockSignalsEditorView {
   readonly error: string | null;
   readonly steps: ReadonlyArray<BlockSignalsStepState>;
   readonly outputHosts: SignalOutputHost[];
+  readonly lampSet: PreviewLampSet | null;
+  /** The lamps of each signal, in display order; empty until a preview arrives. */
+  readonly lamps: readonly SignalLamp[];
+  readonly canChangeSignalType: boolean;
   readonly wiringComplete: boolean;
   readonly outOfScopeSettings: OutOfScopeSetting[];
   readonly issues: ComposeIssue[];
@@ -211,12 +217,16 @@ class BlockSignalsEditorStore implements BlockSignalsEditorView {
   /** Signal LCC hosts and their outputs as the backend preview reports them. */
   get outputHosts(): SignalOutputHost[] { return this._preview?.outputHosts ?? []; }
 
-  /** Every signal in the preview has a node and two distinct outputs. */
+  /** The chosen type's lamp set; `null` until a preview has given the sets. */
+  get lampSet(): PreviewLampSet | null { return this._preview?.lampSets[this._settings.signalType] ?? null; }
+  get lamps(): readonly SignalLamp[] { return this.lampSet?.lamps ?? []; }
+
+  /** Every signal in the preview has a node and a pin for each of its lamps. */
   get wiringComplete(): boolean {
     const signals = this._preview?.signals ?? [];
     return signals.length > 0 && signals.every((signal) => {
       const choice = this._wiring[signal.signalId];
-      return !!choice && SIGNAL_LAMPS.every((lamp) => choice.pins[lamp] !== null);
+      return !!choice && this.lamps.every((lamp) => choice.pins[lamp] !== null);
     });
   }
 
@@ -247,7 +257,7 @@ class BlockSignalsEditorStore implements BlockSignalsEditorView {
     if (!choice) items.push({ kind: 'missing', what: 'signalLcc' });
     else {
       // A lamp the board shows on several pins is a blocking issue in its own words, in place of "choose a pin".
-      for (const lamp of SIGNAL_LAMPS) {
+      for (const lamp of this.lamps) {
         if (choice.pins[lamp] !== null) continue;
         const mixed = this._preview?.issues.find((issue) => issue.kind === 'signalLampMixed' && issue.signalId === signalId && issue.lamp === lamp);
         if (mixed?.kind === 'signalLampMixed') items.push({ kind: 'mixed', issue: mixed });
@@ -340,7 +350,7 @@ class BlockSignalsEditorStore implements BlockSignalsEditorView {
     for (const other of this._preview?.signals ?? []) {
       const choice = this._wiring[other.signalId];
       if (other.signalId === signalId || !choice || canonicalizeNodeId(choice.nodeKey) !== node) continue;
-      const lamp = SIGNAL_LAMPS.find((candidate) => choice.pins[candidate] === output);
+      const lamp = this.lamps.find((candidate) => choice.pins[candidate] === output);
       if (lamp) return { signalId: other.signalId, name: other.name, lamp };
     }
     return null;
@@ -354,9 +364,9 @@ class BlockSignalsEditorStore implements BlockSignalsEditorView {
 
   /**
    * Seat a lamp on a pin: a free pin places it, the lamp's own pin clears it,
-   * and the other lamp's pin swaps the two (the other lamp takes this lamp's
-   * old pin, possibly none). A pin another signal in this edit holds is
-   * refused: no stealing.
+   * and a pin of another of the signal's lamps swaps the two (that lamp takes
+   * this lamp's old pin, possibly none). A pin another signal in this edit
+   * holds is refused: no stealing.
    */
   seatLamp(signalId: string, lamp: SignalLamp, output: number): void {
     const choice = this._wiring[signalId];
@@ -414,8 +424,25 @@ class BlockSignalsEditorStore implements BlockSignalsEditorView {
   setEntranceEnd(end: EntranceEnd): void { this._entranceEnd = end; }
   setExitEnd(end: ExitEnd): void { this._exitEnd = end; }
 
-  setSettings(change: Partial<FacilitySignalSettings>): void {
+  setSettings(change: Partial<Omit<FacilitySignalSettings, 'signalType'>>): void {
     this._settings = { ...this._settings, ...change };
+  }
+
+  /** A saved facility's board and channels are laid out for its type, so only a new one chooses. */
+  get canChangeSignalType(): boolean { return this._mode === 'create'; }
+
+  /**
+   * Picks for a lamp the new type lacks are dropped, so none stays hidden
+   * holding a pin; with no lamp sets to tell which those are, all are.
+   */
+  setSignalType(signalType: SignalType): void {
+    if (!this.canChangeSignalType) return;
+    this._settings = { ...this._settings, signalType };
+    const lamps = this.lamps;
+    this._wiring = Object.fromEntries(Object.entries(this._wiring).map(([signalId, choice]) => {
+      const kept = Object.fromEntries(lamps.map((lamp) => [lamp, choice.pins[lamp] ?? undefined]));
+      return [signalId, { ...choice, pins: choicePins(kept) }];
+    }));
   }
 
   /** Give a signal its own settings, or `null` to use the facility's again. */
@@ -542,8 +569,7 @@ class BlockSignalsEditorStore implements BlockSignalsEditorView {
     return Object.entries(this._wiring).map(([signalId, choice]) => ({
       signalId,
       role: 'signal-indication',
-      style: 'two-driver-rg-signal',
-      binding: { kind: 'signalLccRgOutputs', nodeKey: choice.nodeKey },
+      binding: { kind: 'signalLccOutputs', nodeKey: choice.nodeKey },
       pins: pickedPins(choice.pins),
     }));
   }

@@ -118,7 +118,7 @@ extension for the narrowed scope.
   `commands/bowties.rs` derives its projections (config_values, profile_roles,
   synthetic `DiscoveredNode` list for slot walking) directly from
   `LayoutState.saved` + `LayoutState.cdi_xml(key)`.
-- **`node_registry.saved_trees`** — retained as a **load-once seeding cache** for
+- **`node_registry.saved_trees`** — _(deleted 2026-07-04, see that extension)_ retained as a **load-once seeding cache** for
   freshly-spawned proxies. Populated by the same loop in `open_layout_directory`
   that feeds `LayoutState`, so the two cannot drift; consumed exactly once when
   `get_or_create` spawns a `LiveNodeProxy` for a rediscovered node. **Not** a

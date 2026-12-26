@@ -113,13 +113,13 @@ fn offline_save_and_reopen_preserves_panel_facility() {
     write_layout_capture(&dir, &data(facilities, channels)).unwrap();
 
     let manifest_yaml = std::fs::read_to_string(dir.join("manifest.yaml")).unwrap();
-    assert!(manifest_yaml.contains("schemaVersion: 6"), "{manifest_yaml}");
+    assert!(manifest_yaml.contains("schemaVersion: 7"), "{manifest_yaml}");
     let facilities_yaml = std::fs::read_to_string(dir.join("facilities.yaml")).unwrap();
     assert!(facilities_yaml.contains("panel:"), "{facilities_yaml}");
 
     let read = read_layout_capture(&dir).unwrap();
-    assert_eq!(read.manifest.schema_version, 6);
-    assert_eq!(read.facilities.schema_version, "3.0");
+    assert_eq!(read.manifest.schema_version, 7);
+    assert_eq!(read.facilities.schema_version, "4.0");
     assert_eq!(read.facilities.facilities, vec![panel_facility()]);
     assert_eq!(read.channels.channels, vec![lamp_channel()]);
     assert!(read.load_warnings.is_empty(), "{:?}", read.load_warnings);
@@ -142,13 +142,13 @@ fn write_layout_with_manifest_version(dir: &PathBuf, version: u32) {
 }
 
 #[test]
-fn manifest_versions_4_5_and_6_open_and_older_facilities_files_stay_readable() {
-    for version in [4u32, 5, 6] {
+fn manifest_versions_4_to_7_open_and_older_facilities_files_stay_readable() {
+    for version in [4u32, 5, 6, 7] {
         let dir = temp_dir(&format!("v{version}")).join("layout");
         write_layout_with_manifest_version(&dir, version);
         let read = read_layout_capture(&dir).unwrap();
         assert_eq!(read.manifest.schema_version, version);
-        assert_eq!(read.facilities.schema_version, "3.0");
+        assert_eq!(read.facilities.schema_version, "4.0");
         assert!(read.facilities.facilities.is_empty());
         assert!(read.panel_migration.as_ref().unwrap().warnings[0].contains("Old"));
         assert!(read.panel_migration.is_some());
@@ -156,9 +156,9 @@ fn manifest_versions_4_5_and_6_open_and_older_facilities_files_stay_readable() {
 }
 
 #[test]
-fn manifest_version_7_is_refused_with_newer_bowties_message() {
-    let dir = temp_dir("v7").join("layout");
-    write_layout_with_manifest_version(&dir, 7);
+fn manifest_version_8_is_refused_with_newer_bowties_message() {
+    let dir = temp_dir("v8").join("layout");
+    write_layout_with_manifest_version(&dir, 8);
     let err = read_layout_capture(&dir).unwrap_err();
     assert!(err.contains("newer version of Bowties"), "{err}");
 }

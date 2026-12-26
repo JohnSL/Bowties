@@ -75,7 +75,7 @@ describe('ChannelRow signal channel (Spec 020 / E1a)', () => {
     role: 'signal-indication',
     style: 'two-driver-rg-signal',
     ownership: 'user-owned',
-    binding: { kind: 'signalLccRgOutputs', nodeKey: '020157000001' },
+    binding: { kind: 'signalLccOutputs', nodeKey: '020157000001' },
   };
   const boardPins = [{ lamp: 'stop' as const, pin: 3 }, { lamp: 'clear' as const, pin: 1 }];
 
@@ -114,8 +114,14 @@ describe('ChannelRow signal channel (Spec 020 / E1a)', () => {
     expect(screen.getByText('— / #1')).toBeInTheDocument();
     unmount();
 
-    render(ChannelRow, { channel: signal, nodeTree: () => undefined });
-    expect(screen.getByText('— / —')).toBeInTheDocument();
+    const { container } = render(ChannelRow, { channel: signal, nodeTree: () => undefined });
+    expect(container.querySelector('.location-cell')!.textContent?.trim()).toBe('—');
+  });
+
+  it('joins the pins of a three-lamp signal', () => {
+    const threePins = [{ lamp: 'stop' as const, pin: 3 }, { lamp: 'approach' as const, pin: 4 }, { lamp: 'clear' as const, pin: 1 }];
+    render(ChannelRow, { channel: signal, boardPins: threePins, nodeTree: () => undefined });
+    expect(screen.getByText('#3 / #4 / #1')).toBeInTheDocument();
   });
 });
 

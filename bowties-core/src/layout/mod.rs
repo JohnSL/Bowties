@@ -568,7 +568,7 @@ mod tests {
         assert_eq!(loaded.channels.channels.len(), 2);
         assert_eq!(loaded.channels.channels[0].id, "ch-001");
         assert_eq!(loaded.channels.channels[1].name, "Block 2");
-        assert_eq!(loaded.channels.schema_version, "2.0");
+        assert_eq!(loaded.channels.schema_version, "3.0");
 
         let _ = std::fs::remove_dir_all(&root);
     }

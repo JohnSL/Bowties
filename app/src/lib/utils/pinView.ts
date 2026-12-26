@@ -6,7 +6,7 @@
  */
 import type { PinClaimant } from '$lib/api/signaling';
 import type { PinGridState } from '$lib/components/SignalLcc/PinGrid.svelte';
-import { alsoUsedByText, claimantNames, conflictSubLabel, joinClaimantNames, staleOwnClaimText, type ClaimantNaming } from './pinOwnerText';
+import { alsoUsedByText, claimantNames, conflictSubLabel, joinNames, staleOwnClaimText, type ClaimantNaming } from './pinOwnerText';
 
 /** A pin held within this editor session. `who` is the editor's own words ("Red", "This block", "B3 West · Red"). */
 export type PinHold =
@@ -24,7 +24,7 @@ export interface PinViewContext extends ClaimantNaming {
   facilityId: string;
   /** What the editor's parts are called. */
   partNoun: 'signal' | 'block';
-  /** What the edit holds on a pin: the selected part's pin, its other lamp, or a sibling part. */
+  /** What the edit holds on a pin: the selected part's pin, another of its lamps, or a sibling part. */
   held?: (output: number) => PinHold | null;
 }
 
@@ -51,11 +51,11 @@ export function pinView(
     return { state: 'sibling', who: hold.who, ariaLabel: `${pin.label}: Used by ${hold.who}`, disabled: true };
   }
   if (hold?.kind === 'onBoard') {
-    const what = `${hold.who} on board in ${joinClaimantNames(hold.aspects)}`;
+    const what = `${hold.who} on board in ${joinNames(hold.aspects)}`;
     const state = hold.selectedLamp ? 'onBoardSelected' : 'onBoard';
     const who = hold.selectedLamp
-      ? `${hold.who} · ${joinClaimantNames(hold.aspects)}`
-      : `${hold.who} on board · ${joinClaimantNames(hold.aspects)}`;
+      ? `${hold.who} · ${joinNames(hold.aspects)}`
+      : `${hold.who} on board · ${joinNames(hold.aspects)}`;
     if (others.length === 0) return { state, who, ariaLabel: `${pin.label}: ${what}`, disabled: false };
     const names = claimantNames(others, ctx);
     return {
@@ -87,7 +87,7 @@ export function pinView(
     return name ? [staleOwnClaimText(name, claimant)] : [];
   });
   if (others.length === 0) {
-    const own = stale.length > 0 ? joinClaimantNames(stale) : null;
+    const own = stale.length > 0 ? joinNames(stale) : null;
     return {
       state: 'free',
       who: own ?? 'Free',
@@ -96,7 +96,7 @@ export function pinView(
     };
   }
 
-  const who = joinClaimantNames([...claimantNames(others, ctx), ...stale]);
+  const who = joinNames([...claimantNames(others, ctx), ...stale]);
   if (others.some((claimant) => claimant.facility)) {
     return { state: 'facility', who, ariaLabel: `${pin.label}: Used by ${who}`, disabled: true };
   }
@@ -107,8 +107,8 @@ export function pinView(
 export const PIN_LEGEND: ReadonlyArray<{ state: PinGridState; text: string }> = [
   { state: 'selected', text: 'Selected lamp' },
   { state: 'conflict', text: 'Selected · in conflict' },
-  { state: 'mine', text: "This signal's other lamp" },
-  { state: 'mineConflict', text: "This signal's other lamp · in conflict" },
+  { state: 'mine', text: "Another lamp of this signal" },
+  { state: 'mineConflict', text: "Another lamp of this signal · in conflict" },
   { state: 'onBoardSelected', text: 'On the board, selected lamp (choose one)' },
   { state: 'onBoard', text: 'On the board (lamp not chosen yet)' },
   { state: 'sibling', text: 'Used by another {part} in this facility' },
@@ -118,8 +118,8 @@ export const PIN_LEGEND: ReadonlyArray<{ state: PinGridState; text: string }> = 
 ];
 
 /**
- * An editor's legend: the states its pin map can produce. The other-lamp entries only when a part has more
- * than one lamp; "On the board" only for signals (a lamp the board puts on several pins).
+ * An editor's legend: the states its pin map can produce. "Another lamp" states appear only when a part has
+ * more than one lamp; "On the board" states only for signals (a lamp the board puts on several pins).
  */
 export function pinLegend(partNoun: 'signal' | 'block', hasOtherLamp: boolean): Array<{ state: PinGridState; text: string }> {
   const shown = (state: PinGridState) =>

@@ -32,8 +32,8 @@ use crate::signaling::compiler::{
     aspect_events_of, link_address_of, mast_lamp_selection_paths, scope_issues, usable, NodeConfigEdit,
     NodeSlotFacts, SignalWiring,
 };
-use crate::signaling::lamp_set::{LampPins, LampSet, SignalLamp};
-use crate::signaling::outputs::{mast_lamp_board_pins, signal_lamp_records};
+use crate::signaling::lamp_set::{LampPins, SignalLamp};
+use crate::signaling::signal_lamps::signal_lamps;
 use crate::signaling::detection::block_occupancy_events;
 use crate::signaling::emit::{emit_block_signals, BlockSignalsEmitInput, NextSignalEmit, SignalEmit};
 use crate::signaling::slots::node_slot_facts;
@@ -47,7 +47,7 @@ use crate::signaling::{
 pub enum CannotCheckReason {
     /// The record is not whole: a signal without resources, a Track Circuit missing, no record.
     RecordInconsistent,
-    /// A signal has no `signalLccRgOutputs` binding.
+    /// A signal has no `signalLccOutputs` binding.
     SignalWiringMissing,
     /// A signal's lamp is set to different pins in different aspect rules on its board.
     SignalLampMixed,
@@ -136,31 +136,18 @@ pub fn saved_signals_from_layout(layout: &LayoutState, facility_id: &str) -> Vec
         .unwrap_or_default()
 }
 
-/// Each saved signal's mast and lamp pins: as the effective configuration holds
-/// them and as of the last Save (the saved layer's tree). A signal whose board
-/// tree is not loaded is left out.
+/// Each saved signal's mast and lamp pins, as [`signal_lamps`] reads them. A
+/// signal whose board tree is not loaded is left out.
 pub fn saved_signal_boards_from_layout(layout: &LayoutState, facility_id: &str) -> Vec<SavedSignalBoard> {
-    let Some(record) = layout
-        .effective_facilities()
-        .facilities
-        .iter()
-        .find(|f| f.facility_id == facility_id)
-        .and_then(|f| f.block_signals.as_ref())
-    else {
-        return Vec::new();
-    };
-    record
-        .signals
-        .iter()
+    saved_signals_from_layout(layout, facility_id)
+        .into_iter()
         .filter_map(|signal| {
-            let key = NodeKey::parse(&signal.resources.node_key).ok()?;
-            let effective = layout.effective_config_tree(&key)?;
-            let saved = layout.saved_node(&key).and_then(|node| node.tree.as_ref());
+            let read = signal_lamps(layout, facility_id, &signal.signal_id)?;
             Some(SavedSignalBoard {
-                signal_id: signal.signal_id.clone(),
-                node_key: signal.resources.node_key.clone(),
-                mast: signal.resources.mast,
-                lamps: signal_lamp_records(&effective, saved, signal.resources.mast),
+                signal_id: signal.signal_id,
+                node_key: read.node_key,
+                mast: read.mast,
+                lamps: read.lamps,
             })
         })
         .collect()
@@ -175,14 +162,13 @@ pub struct SignalBoardPin {
     pub pin: Option<u32>,
 }
 
-/// The board pins of one saved signal's recorded mast, one entry per lamp in
-/// lamp-set order, read from the effective tree ([`mast_lamp_board_pins`]).
+/// The board pins of one saved signal's recorded mast, one entry per lamp of
+/// the facility's signal type, in lamp-set order ([`signal_lamps`]).
 /// `None` when the board's tree is not loaded.
-fn signal_board_pins(layout: &LayoutState, signal: &crate::layout::facilities::SignalRecord) -> Option<Vec<SignalBoardPin>> {
-    let key = NodeKey::parse(&signal.resources.node_key).ok()?;
-    let tree = layout.effective_config_tree(&key)?;
-    let pins = mast_lamp_board_pins(&tree, signal.resources.mast)
-        .into_iter()
+fn signal_board_pins(layout: &LayoutState, facility_id: &str, signal_id: &str) -> Option<Vec<SignalBoardPin>> {
+    let pins = signal_lamps(layout, facility_id, signal_id)?
+        .lamps
+        .iter()
         .map(|board| SignalBoardPin { lamp: board.lamp, pin: board.settled_pin() })
         .collect();
     Some(pins)
@@ -195,9 +181,12 @@ pub fn signal_board_pins_by_channel(layout: &LayoutState) -> HashMap<String, Vec
         .effective_facilities()
         .facilities
         .iter()
-        .filter_map(|f| f.block_signals.as_ref())
-        .flat_map(|record| record.signals.iter())
-        .filter_map(|signal| Some((signal.channel_id.clone(), signal_board_pins(layout, signal)?)))
+        .filter_map(|f| Some((f, f.block_signals.as_ref()?)))
+        .flat_map(|(f, record)| record.signals.iter().map(move |signal| (f, signal)))
+        .filter_map(|(f, signal)| {
+            let pins = signal_board_pins(layout, &f.facility_id, &signal.signal_id)?;
+            Some((signal.channel_id.clone(), pins))
+        })
         .collect()
 }
 
@@ -215,9 +204,9 @@ pub struct SavedSignalWiring {
 /// The one mapping from a saved Automatic Block Signals record and its channel
 /// bindings to compile input: the Line (without `saved_signals`, which the
 /// compile fills from the layout) and the wiring of each signal whose channel is
-/// bound to `signalLccRgOutputs`. The board owns the pins: each lamp's pin is
+/// bound to `signalLccOutputs`. The board owns the pins: each lamp's pin is
 /// read from the effective tree of the signal's recorded mast
-/// ([`mast_lamp_board_pins`]), settled on one pin or none. A signal with no such
+/// ([`signal_lamps`]), settled on one pin or none. A signal with no such
 /// binding is left out of the wiring, as the editors show it; the compile
 /// reports it.
 pub fn saved_block_signals_input(
@@ -257,8 +246,8 @@ pub fn saved_block_signals_input(
         .filter_map(|signal| {
             let channel = channels.iter().find(|c| c.id == signal.channel_id)?;
             match &channel.binding {
-                ChannelBinding::SignalLccRgOutputs { node_key, .. } => {
-                    let board = signal_board_pins(layout, signal).unwrap_or_default();
+                ChannelBinding::SignalLccOutputs { node_key, .. } => {
+                    let board = signal_board_pins(layout, facility_id, &signal.signal_id).unwrap_or_default();
                     let pins = board.into_iter().filter_map(|b| Some((b.lamp, b.pin?))).collect();
                     Some(SavedSignalWiring {
                         signal_id: signal.signal_id.clone(),
@@ -323,28 +312,11 @@ fn block_signals_node_keys(layout: &LayoutState, facility: &Facility, record: &B
     keys
 }
 
-/// The LED color that names a lamp in an explanation.
-fn lamp_color(lamp: SignalLamp) -> &'static str {
-    match lamp {
-        SignalLamp::Stop => "red",
-        SignalLamp::Clear => "green",
-        SignalLamp::Unused => "unused",
-    }
-}
-
 /// Whether a saved signal's lamp is set to several different pins on its board
 /// (as opposed to none): the board's rules disagree, so no single pin exists.
-fn lamp_is_mixed(layout: &LayoutState, record: &BlockSignalsRecord, signal_id: &str, lamp: SignalLamp) -> bool {
-    let Some(signal) = record.signals.iter().find(|s| s.signal_id == signal_id) else {
-        return false;
-    };
-    let Some(tree) = NodeKey::parse(&signal.resources.node_key).ok().and_then(|key| layout.effective_config_tree(&key))
-    else {
-        return false;
-    };
-    mast_lamp_board_pins(&tree, signal.resources.mast)
-        .iter()
-        .any(|l| l.lamp == lamp && l.pins.len() > 1)
+fn lamp_is_mixed(layout: &LayoutState, facility_id: &str, signal_id: &str, lamp: SignalLamp) -> bool {
+    signal_lamps(layout, facility_id, signal_id)
+        .is_some_and(|read| read.lamps.iter().any(|l| l.lamp == lamp && l.pins.len() > 1))
 }
 
 fn same_node(a: &str, b: &str) -> bool {
@@ -395,6 +367,7 @@ fn compile_block_signals_record(
             ),
         }
     };
+    let lamps = record.settings.signal_type.lamp_set();
     let wiring_of = |signal: &SignalPreview| -> Result<SignalWiring, Unchecked> {
         let Some(saved) = wiring.iter().find(|w| w.signal_id == signal.signal_id) else {
             return Err(Unchecked {
@@ -403,14 +376,14 @@ fn compile_block_signals_record(
                 part: None,
             });
         };
-        match LampSet::TwoLed.lamps().iter().copied().find(|lamp| !saved.pins.contains_key(lamp)) {
+        match lamps.lamps().iter().copied().find(|lamp| !saved.pins.contains_key(lamp)) {
             None => Ok(SignalWiring {
                 signal_id: saved.signal_id.clone(),
                 node_key: saved.node_key.clone(),
                 pins: saved.pins.clone(),
             }),
             Some(lamp) => {
-                let reason = if lamp_is_mixed(layout, record, &signal.signal_id, lamp) {
+                let reason = if lamp_is_mixed(layout, &facility.facility_id, &signal.signal_id, lamp) {
                     CannotCheckReason::SignalLampMixed
                 } else {
                     CannotCheckReason::SignalWiringMissing
@@ -419,7 +392,7 @@ fn compile_block_signals_record(
                     reason,
                     detail: format!(
                         "The {} lamp of {} is not on a single output pin of its board.",
-                        lamp_color(lamp),
+                        lamp.color(),
                         signal.name
                     ),
                     part: Some(UncheckedPart { part_id: signal.signal_id.clone(), lamp }),
@@ -428,7 +401,7 @@ fn compile_block_signals_record(
         }
     };
 
-    let mut emit = BlockSignalsEmitInput::default();
+    let mut emit = BlockSignalsEmitInput { lamps, signals: Vec::new() };
     let mut node_read = Vec::new();
     for signal in &signals {
         let resources = resources_of(signal)?;
@@ -508,7 +481,7 @@ fn compile_block_signals_record(
             None => None,
         };
         // The board owns each lamp's pin: the lamp slots are read, never expected.
-        node_read.extend(mast_lamp_selection_paths(resources.mast).into_iter().map(|path| (wired.node_key.clone(), path)));
+        node_read.extend(mast_lamp_selection_paths(resources.mast, lamps).into_iter().map(|path| (wired.node_key.clone(), path)));
         emit.signals.push(SignalEmit {
             signal_id: signal.signal_id.clone(),
             name: signal.name.clone(),

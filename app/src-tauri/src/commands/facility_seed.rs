@@ -247,7 +247,7 @@ mod tests {
         vec![
             block("blk-1", 1),
             block("blk-2", 2),
-            channel("ch-sig-a", ChannelRole::SignalIndication, ChannelBinding::SignalLccRgOutputs {
+            channel("ch-sig-a", ChannelRole::SignalIndication, ChannelBinding::SignalLccOutputs {
                 node_key: BOARD.into(),
             }),
             channel("lamp-5", ChannelRole::LampIndicator, ChannelBinding::LampRow { node_key: BOARD.into(), row_ordinal: 5 }),

@@ -68,3 +68,11 @@ describe('fieldRoleText', () => {
     ]);
   });
 });
+
+describe('the Approach lamp in warnings', () => {
+  it('is called yellow', () => {
+    expect(fieldRoleText({ kind: 'signalLamp', lamp: 'approach', lampIndex: 2, aspect: 'approach' })).toBe('Yellow lamp · Approach');
+    expect(facilityWarningText({ kind: 'unchecked', reason: 'signalLampMixed', detail: 'd', partName: 'East', lamp: 'approach' }))
+      .toBe("East's yellow lamp is set to two different pins on the board. Open Edit to choose one.");
+  });
+});

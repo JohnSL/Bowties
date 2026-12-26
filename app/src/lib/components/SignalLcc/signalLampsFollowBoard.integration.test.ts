@@ -1,7 +1,7 @@
 /**
  * Spec 022 S8e: an Automatic Block Signals lamp follows the board. The editor starts each lamp from
  * the pin the board shows (not the pin last saved); a board-moved pin that nothing else holds is not
- * a mismatch, one that another user holds is a conflict that names the saved pin, and a lamp the
+ * a mismatch, one that another user holds is a conflict, and a lamp the
  * board shows on several pins is mixed: it starts unpicked until the user picks one pin. Real
  * stores, IPC mocked.
  */
@@ -55,7 +55,7 @@ const PANEL = {
   panel: { litWhen: 'occupied', entries: [{ entryId: 'e1', blockId: 'blk-1' }] },
 } as unknown as Facility;
 
-/** B3 East's red lamp, which the board now has on #8 (saved on #10), and a Panel lamp for B4 also on #8. */
+/** B3 East's red lamp, which the board now has on #8, and a Panel lamp for B4 also on #8. */
 const MAST: PinClaimant = { kind: 'mast', mast: 1, lamp: 'stop', facility: { facilityId: 'f-1', name: 'Test' }, partId: 'sig-a' };
 const LAMP: PinClaimant = { kind: 'directLamp', row: 8, facility: { facilityId: 'p-1', name: 'Test Panel' }, partId: 'e1' };
 const CLASH: PinClashDto = { facilityId: 'p-1', entryId: 'e1', nodeKey: BOARD_NODE, pin: 8, claimant: MAST };
@@ -63,11 +63,7 @@ const CLASH: PinClashDto = { facilityId: 'p-1', entryId: 'e1', nodeKey: BOARD_NO
 const hostWith = (eight: PinClaimant[]): SignalOutputHost => ({
   nodeKey: BOARD_NODE,
   nodeName: 'Signal-LCC',
-  style: {
-    styleId: 'two-driver-rg-signal',
-    bindingKind: 'signalLccRgOutputs',
-
-  },
+  styles: ['two-driver-rg-signal'],
   evidence: 'complete',
   outputs: [
     { ordinal: 7, label: '#7 H2-G', owner: null },
@@ -76,11 +72,11 @@ const hostWith = (eight: PinClaimant[]): SignalOutputHost => ({
   ],
 });
 
-const MOVED_RED: SignalLampPreview = { lamp: 'stop', pins: [{ pin: 8, aspects: ['stop', 'approach', 'clear'] }], savedPin: 10 };
+const MOVED_RED: SignalLampPreview = { lamp: 'stop', pins: [{ pin: 8, aspects: ['stop', 'approach', 'clear'] }] };
 const MIXED_RED: SignalLampPreview = {
   lamp: 'stop', pins: [{ pin: 8, aspects: ['stop'] }, { pin: 10, aspects: ['approach', 'clear'] }],
 };
-const GREEN: SignalLampPreview = { lamp: 'clear', pins: [{ pin: 7, aspects: ['clear'] }], savedPin: 7 };
+const GREEN: SignalLampPreview = { lamp: 'clear', pins: [{ pin: 7, aspects: ['clear'] }] };
 const MIXED_TEXT = 'Red is set to two different pins on the board: #8 H2-L for Stop and #10 H3-Y for Approach and Clear. Choose one pin for Red.';
 
 beforeEach(() => {
@@ -117,7 +113,7 @@ async function openAbs({ stopPin, redLamp, eight, clash, uncheckedMixed }: Scena
       facilityId: 'f-1', facilityName: 'Test', direction: 'eastward', movements: 'oneDirection',
       blocks: [{ blockId: 'block:cedar', name: 'Cedar Hill', joinedToPrevious: false, turnouts: [] }],
       entranceEnd: { kind: 'noPlant' }, exitEnd: { kind: 'nothingBeyond' },
-      settings: { aspects: 3, turnoutNotLined: 'stop', approachLighting: 'alwaysLit' },
+      settings: { aspects: 3, turnoutNotLined: 'stop', approachLighting: 'alwaysLit', signalType: 'searchlightTwoLed' },
       signalOverrides: [], signalNames: {}, release: [],
     },
     wiring: [{ signalId: 'sig-a', nodeKey: BOARD_NODE, pins: { stop: stopPin, clear: 7 } }],
@@ -134,7 +130,7 @@ async function openAbs({ stopPin, redLamp, eight, clash, uncheckedMixed }: Scena
     };
   });
   composeBlockSignalsMock.mockImplementation(async () => ({
-    edits: [], signalResources: [], logicPlacement: [],
+    edits: [], style: 'two-driver-rg-signal', signalResources: [], logicPlacement: [],
     issues: clash
       ? [{
         code: 'outputInUse', signalId: 'sig-a', nodeKey: BOARD_NODE, detail: 'x',
@@ -156,13 +152,12 @@ const done = () => screen.getByRole('button', { name: 'Done' });
 describe('a lamp the board moved to a pin another facility also uses', () => {
   const CLASHED: Scenario = { stopPin: 8, redLamp: MOVED_RED, eight: [MAST, LAMP], clash: true };
 
-  it('selects the board pin in conflict, names the saved pin in the lamp pane, and disables Done', async () => {
+  it('selects the board pin in conflict, marks the lamp, and disables Done', async () => {
     const lamps = await openAbs(CLASHED);
     await waitFor(() => expect(pin(/^#8 H2-L/)).toHaveClass('conflict'));
     expect(pin(/^#8 H2-L/)).toHaveAccessibleName('#8 H2-L: Red, in conflict: also used by B4 (Test Panel)');
     expect(pin(/^#10 H3-Y/)).not.toHaveClass('selected');
     expect(screen.getByText('Selected · in conflict')).toBeInTheDocument();
-    expect(within(lamps).getByText(/saved setting was #10 H3-Y/)).toBeInTheDocument();
     expect(within(lamps).getByRole('button', { name: /^Red lamp: #8 H2-L/ }).querySelector('[data-testid="attention-mark"]')).not.toBeNull();
     expect(done()).toBeDisabled();
   });

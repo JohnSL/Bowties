@@ -64,13 +64,13 @@ describe('channelsStore', () => {
   });
 
   describe('groupedByHardware (Spec 020 / E1a signal channels)', () => {
-    it('groups signalLccRgOutputs channels per node, apart from connector groups', () => {
+    it('groups signalLccOutputs channels per node, apart from connector groups', () => {
       const sig = (id: string, nodeKey: string) =>
         makeChannel({
           id,
           role: 'signal-indication',
           style: 'two-driver-rg-signal',
-          binding: { kind: 'signalLccRgOutputs', nodeKey },
+          binding: { kind: 'signalLccOutputs', nodeKey },
         });
       channelsStore.setChannels([sig('s1', 'nodeA'), sig('s2', 'nodeA'), sig('s3', 'nodeB'), makeChannel()]);
 
@@ -536,10 +536,10 @@ describe('channelsStore rebindChannel (Spec 020 / E2a)', () => {
     id: 'sig-1',
     role: 'signal-indication',
     ownership: 'user-owned',
-    binding: { kind: 'signalLccRgOutputs', nodeKey: '05010101FF000002' },
+    binding: { kind: 'signalLccOutputs', nodeKey: '05010101FF000002' },
   });
   const newBinding = {
-    kind: 'signalLccRgOutputs' as const,
+    kind: 'signalLccOutputs' as const,
     nodeKey: '05010101FF000003',
   };
 

@@ -37,7 +37,17 @@ export interface FacilitySignalSettings {
   aspects: AspectCount;
   turnoutNotLined: TurnoutNotLined;
   approachLighting: ApproachLighting;
+  /** The facility's only; a signal cannot override it. */
+  signalType: SignalType;
 }
+
+/** The kind of signal a facility builds; core maps it to a lamp set. */
+export type SignalType =
+  | 'searchlightTwoLed'
+  | 'searchlightThreeLed'
+  | 'colorLight'
+  | 'positionLight'
+  | 'colorPositionLight';
 
 export interface SignalSettings {
   aspects: AspectCount;
@@ -74,8 +84,7 @@ export interface BlockSignalsPreviewRequest {
 export interface SignalBindingSelection {
   signalId: string;
   role: 'signal-indication';
-  style: 'two-driver-rg-signal';
-  binding: Extract<ChannelBinding, { kind: 'signalLccRgOutputs' }>;
+  binding: Extract<ChannelBinding, { kind: 'signalLccOutputs' }>;
   pins: LampPins;
 }
 
@@ -91,10 +100,8 @@ export type SignalIndication = 'stop' | 'restricting' | 'approach' | 'advanceApp
 export interface SignalOutputHost {
   nodeKey: string;
   nodeName: string;
-  style: {
-    styleId: 'two-driver-rg-signal';
-    bindingKind: 'signalLccRgOutputs';
-  };
+  /** The signal styles the host's outputs can drive. */
+  styles: string[];
   evidence: 'complete' | 'unavailable' | 'invalid';
   evidenceDetail?: string;
   outputs: Array<{
@@ -164,7 +171,8 @@ export type ProposalIssue =
   | { kind: 'missingDetectionFacts'; blockId: string; missingStates: string[] }
   | { kind: 'missingHardwareBindings'; requiredBindings: string[] }
   | { kind: 'invalidSignalBinding'; signalId: string; reason: string }
-  | { kind: 'duplicateSignalOutputs'; signalId: string; nodeKey: string; output: number }
+  /** `lamps` are the two picked on the output, in lamp order. */
+  | { kind: 'duplicateSignalOutputs'; signalId: string; nodeKey: string; output: number; lamps: [SignalLamp, SignalLamp] }
   | { kind: 'signalOutputConflict'; signalId: string; nodeKey: string; output: number; owner: string }
   | {
     kind: 'signalOutputHeldBySignal';
@@ -186,7 +194,16 @@ export type ProposalIssue =
   | { kind: 'signalLampMixed'; signalId: string; lamp: SignalLamp; pins: LampPinReading[] };
 
 /** A lamp of a signal, named by the aspect it shows on its own. */
-export type SignalLamp = 'stop' | 'clear';
+export type SignalLamp = 'stop' | 'approach' | 'clear';
+
+/** The lamps of one signal type, as core's lamp table gives them. */
+export interface PreviewLampSet {
+  /** The channel style a signal of this type is saved as. */
+  style: string;
+  /** In display and wiring order. */
+  lamps: SignalLamp[];
+  appearances: Array<{ indication: SignalIndication; lit: SignalLamp[] }>;
+}
 
 /** The pin chosen for each lamp; a lamp with no pin is absent. */
 export type LampPins = Partial<Record<SignalLamp, number>>;
@@ -201,8 +218,6 @@ export interface LampPinReading {
 export interface SignalLampPreview {
   lamp: SignalLamp;
   pins: LampPinReading[];
-  /** The lamp's pin as of the last Save; present only when that reading was settled. */
-  savedPin?: number;
 }
 
 export interface BlockSignalsPreview {
@@ -213,6 +228,7 @@ export interface BlockSignalsPreview {
   entranceEnd: EntranceEnd;
   exitEnd: ExitEnd;
   signals: SignalPreview[];
+  lampSets: Record<SignalType, PreviewLampSet>;
   outputHosts?: SignalOutputHost[];
   /**
    * Every mast outside Bowties that drives a pin on an output host, with the
@@ -335,6 +351,8 @@ export interface ComposeBlockSignalsResponse {
   signalResources: SignalResourcesEntry[];
   logicPlacement: NodeLogicPlacement[];
   issues: ComposeIssue[];
+  /** The channel style of the facility's signal type, for the channels Done creates. */
+  style: string;
 }
 
 /** Read-only: generates the edits for the caller to stage; writes nothing. */

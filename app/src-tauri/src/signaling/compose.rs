@@ -47,6 +47,8 @@ pub struct ComposeBlockSignalsRequest {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ComposeBlockSignalsResponse {
+    /// The channel style Done saves for every signal, from the signal type.
+    pub style: String,
     pub edits: Vec<ResolvedEdit>,
     /// Each signal's mast and Track Circuits (empty on removal and on issues).
     pub signal_resources: Vec<PlannedSignalResources>,
@@ -126,6 +128,7 @@ fn compose_from_layout(
         .map(|(node_key, tree)| node_slot_facts(node_key, tree, &claimed))
         .collect();
 
+    let style = request.line.settings.signal_type.lamp_set().style_id().to_string();
     let compiled = compile_block_signals(&CompileInput {
         line: request.line,
         wiring: request.wiring,
@@ -147,7 +150,7 @@ fn compose_from_layout(
         (Vec::new(), Vec::new(), Vec::new())
     };
     let edits = resolve_edits(&indexes, &merged).map_err(|e| e.to_string())?;
-    Ok(ComposeBlockSignalsResponse { edits, signal_resources, logic_placement, issues })
+    Ok(ComposeBlockSignalsResponse { style, edits, signal_resources, logic_placement, issues })
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -250,7 +253,15 @@ pub fn compose_removal_from_layout(
 mod tests {
     use super::*;
     use crate::panel::fixtures::*;
-    use bowties_core::signaling::SignalOutputOwner;
+    use crate::signaling::propose;
+    use crate::signaling::tests::{detected_block, detected_block_tree};
+    use bowties_core::layout::channels::{ChannelBinding, ChannelRole};
+    use bowties_core::layout::state::CapturedNode;
+    use bowties_core::node_key::NodeKey;
+    use bowties_core::node_tree::NodeConfigTree;
+    use bowties_core::signaling::slots::ResolvedValue;
+    use bowties_core::signaling::lamp_set::{LampPins, SignalLamp, SignalType};
+    use bowties_core::signaling::{preview_block_signals, SelectedBlock, SignalOutputOwner};
 
     fn lamp_path(row: u32) -> String {
         format!("Direct Lamp Control/Lamp[{row}]/")
@@ -302,10 +313,114 @@ mod tests {
     }
 
     #[test]
+    fn removing_a_three_led_facility_frees_all_three_pins() {
+        let mut tree = signal_lcc_tree();
+        set_int(&mut tree, &mast_processing(1), 1);
+        for (rule, pin) in [(1, 3), (2, 5), (3, 1)] {
+            set_int(&mut tree, &format!("Rule to Aspect/Mast[1]/Rule[{rule}]/Appearance[1]/Lamp Selection"), pin);
+        }
+        let mut facility = abs_facility("abs-1", "Main", 1);
+        facility.block_signals.as_mut().unwrap().settings.signal_type = SignalType::SearchlightThreeLed;
+        let owners = |tree: &NodeConfigTree| {
+            let facts = proposal_facts_from_layout(&layout(tree.clone(), vec![], vec![]), &profiles(), &[]);
+            [3usize, 5, 1].map(|pin| facts.hardware.hosts[0].outputs[pin - 1].owner)
+        };
+        assert_eq!(owners(&tree), [Some(SignalOutputOwner::Mast(1)); 3]);
+
+        let out = compose_removal_from_layout(&layout(tree.clone(), vec![], vec![facility]), &profiles(), "abs-1")
+            .unwrap();
+        assert!(out.issues.is_empty(), "{:?}", out.issues);
+        for edit in &out.edits {
+            let ResolvedValue::Config(value) = &edit.value else { panic!("a mast release has no fresh event IDs") };
+            set_value(&mut tree, &edit.path, value.clone());
+        }
+
+        assert_eq!(owners(&tree), [None; 3]);
+    }
+
+    #[test]
     fn removing_an_unknown_facility_is_an_error() {
         let layout = layout(signal_lcc_tree(), vec![], vec![]);
         let err = compose_removal_from_layout(&layout, &profiles(), "nope").unwrap_err();
         assert!(err.contains("nope"), "{err}");
+    }
+
+    /// A layout with one detected block and a free Signal LCC, and a line over that block.
+    fn detected_line(signal_type: SignalType) -> (LayoutState, BlockSignalsRequest, String) {
+        // The recipe reads the mast's set-aspect events, so Mast 1 needs them.
+        let mut tree = signal_lcc_tree();
+        for rule in 1..=3u8 {
+            let value = ConfigValue::EventId { bytes: [2, 0, 0, 0, 0, 0, 1, rule], hex: String::new() };
+            set_value(&mut tree, &format!("Rule to Aspect/Mast[1]/Rule[{rule}]/set aspect"), value);
+        }
+        let mut layout = layout(tree, vec![detected_block()], vec![]);
+        layout.record_captured(
+            NodeKey::parse("05010101FF01").unwrap(),
+            CapturedNode { tree: Some(detected_block_tree()), ..Default::default() },
+        );
+        let mut line = BlockSignalsRequest {
+            facility_id: "abs:new".into(),
+            facility_name: "Main".into(),
+            blocks: vec![SelectedBlock {
+                block_id: "block-west-yard".into(),
+                name: "West Yard".into(),
+                joined_to_previous: false,
+                turnouts: vec![],
+            }],
+            ..Default::default()
+        };
+        line.settings.signal_type = signal_type;
+        let signal_id = preview_block_signals(line.clone()).signals[0].signal_id.clone();
+        (layout, line, signal_id)
+    }
+
+    fn three_pins() -> LampPins {
+        [(SignalLamp::Stop, 1), (SignalLamp::Approach, 2), (SignalLamp::Clear, 3)].into()
+    }
+
+    #[test]
+    fn compose_returns_the_channel_style_of_the_signal_type_with_and_without_issues() {
+        for (signal_type, style) in [
+            (SignalType::SearchlightTwoLed, "two-driver-rg-signal"),
+            (SignalType::SearchlightThreeLed, "three-lamp-signal"),
+        ] {
+            for wired in [true, false] {
+                let (layout, line, signal_id) = detected_line(signal_type);
+                let wiring = wired
+                    .then(|| SignalWiring { signal_id, node_key: BOARD.into(), pins: three_pins() })
+                    .into_iter()
+                    .collect();
+                let request = ComposeBlockSignalsRequest {
+                    facility_id: None,
+                    line,
+                    wiring,
+                    release: vec![],
+                };
+                let out = compose_from_layout(&layout, &profiles(), request).unwrap();
+                assert_eq!(out.issues.is_empty(), wired, "{signal_type:?}: {:?}", out.issues);
+                assert_eq!(serde_json::to_value(&out).unwrap()["style"], style, "{signal_type:?} wired: {wired}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_style_sent_in_a_preview_binding_is_ignored() {
+        let (layout, line, signal_id) = detected_line(SignalType::SearchlightThreeLed);
+        let mut json = serde_json::to_value(&line).unwrap();
+        json["bindings"] = serde_json::json!([{
+            "signalId": signal_id,
+            "role": ChannelRole::SignalIndication,
+            "style": "two-driver-rg-signal",
+            "binding": ChannelBinding::SignalLccOutputs { node_key: BOARD.into() },
+            "pins": three_pins(),
+        }]);
+        let line: BlockSignalsRequest = serde_json::from_value(json).expect("an old caller still parses");
+
+        let facts = proposal_facts_from_layout(&layout, &profiles(), &[]);
+        let preview = propose(&facts, line).unwrap();
+
+        assert!(preview.issues.is_empty(), "{:?}", preview.issues);
+        assert_eq!(preview.signals[0].display.as_ref().unwrap().style, "three-lamp-signal");
     }
 
     #[test]

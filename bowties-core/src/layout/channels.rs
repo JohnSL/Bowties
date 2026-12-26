@@ -53,13 +53,12 @@ pub enum ChannelBinding {
     /// A Direct Lamp Control row on a Signal-LCC node. Lands with S5.
     #[serde(rename_all = "camelCase")]
     LampRow { node_key: String, row_ordinal: u32 },
-    /// A single semantic signal indication realised by two physical outputs
-    /// on the same Signal-LCC host. It is intentionally one typed binding,
-    /// not two independent lamp meanings. It names only the host: the board
-    /// owns which output pins the lamps use (read from the mast's rules), and
-    /// `greenOutput`/`redOutput` in older files are ignored on load.
-    #[serde(rename_all = "camelCase")]
-    SignalLccRgOutputs { node_key: String },
+    /// One signal, driven by output pins of one Signal-LCC board. It names only
+    /// the board: the board owns which pins the lamps use (read from the
+    /// mast's rules), and `greenOutput`/`redOutput` in older files are ignored
+    /// on load. Files before layout version 7 call this `signalLccRgOutputs`.
+    #[serde(rename_all = "camelCase", alias = "signalLccRgOutputs")]
+    SignalLccOutputs { node_key: String },
 }
 
 /// A single information channel in the layout inventory.
@@ -92,8 +91,9 @@ pub struct ChannelsDocument {
 }
 
 impl ChannelsDocument {
-    /// Bumped from "1.0" → "2.0" with the Spec 018 / S2 schema change.
-    pub const SCHEMA_VERSION: &'static str = "2.0";
+    /// "2.0" came with the Spec 018 / S2 schema change; "3.0" with the
+    /// three-lamp signal style (ADR-0005 version policy).
+    pub const SCHEMA_VERSION: &'static str = "3.0";
     pub const FILE_NAME: &'static str = "channels.yaml";
 
     pub fn new(channels: Vec<InformationChannel>) -> Self {
@@ -140,8 +140,8 @@ impl std::error::Error for ChannelApplyError {}
 /// called from `save_layout_directory` against the same delta list. Non-channel
 /// deltas are skipped silently.
 ///
-/// Always ensures `schema_version` is set to the current schema after applying
-/// any change, mirroring the facility apply.
+/// Any change stamps the current `schema_version`, also over an older one, as
+/// the facility apply does. A no-op leaves it as loaded.
 ///
 /// The atomic-save fold generalized this from `CreateUserOwnedChannel` only to
 /// the full `Create/Rename/Delete` triplet. All channel edits — hardware- and
@@ -203,7 +203,7 @@ pub fn apply_channel_deltas(
             _ => {}
         }
     }
-    if touched && doc.schema_version.is_empty() {
+    if touched {
         doc.schema_version = ChannelsDocument::SCHEMA_VERSION.to_string();
     }
     Ok(())
@@ -268,10 +268,10 @@ mod tests {
     }
 
     #[test]
-    fn signal_lcc_rg_output_binding_serializes_as_one_typed_same_host_binding() {
-        let binding = ChannelBinding::SignalLccRgOutputs { node_key: "05010101FF000101".to_string() };
+    fn signal_lcc_output_binding_serializes_as_one_typed_same_host_binding() {
+        let binding = ChannelBinding::SignalLccOutputs { node_key: "05010101FF000101".to_string() };
         let json = serde_json::to_value(&binding).unwrap();
-        assert_eq!(json["kind"], "signalLccRgOutputs");
+        assert_eq!(json["kind"], "signalLccOutputs");
         assert_eq!(json["nodeKey"], "05010101FF000101");
         assert!(json.get("greenOutput").is_none() && json.get("redOutput").is_none());
     }
@@ -294,7 +294,7 @@ mod tests {
         let doc = ChannelsDocument::new(vec![channel.clone()]);
         let yaml = serde_yaml_ng::to_string(&doc).unwrap();
         let parsed: ChannelsDocument = serde_yaml_ng::from_str(&yaml).unwrap();
-        assert_eq!(parsed.schema_version, "2.0");
+        assert_eq!(parsed.schema_version, "3.0");
         assert_eq!(parsed.channels.len(), 1);
         assert_eq!(parsed.channels[0], channel);
     }
@@ -327,9 +327,9 @@ mod tests {
     }
 
     #[test]
-    fn schema_version_constant_is_v2() {
-        // Locks the ADR-0013 schema bump so it cannot regress silently.
-        assert_eq!(ChannelsDocument::SCHEMA_VERSION, "2.0");
+    fn schema_version_constant_is_v3() {
+        // Locks the ADR-0005 version bump so it cannot regress silently.
+        assert_eq!(ChannelsDocument::SCHEMA_VERSION, "3.0");
     }
 
     // ── apply_channel_deltas (Spec 018 / S5 — D2) ──────────────────────────
@@ -364,6 +364,22 @@ mod tests {
         assert_eq!(doc.channels.len(), 1);
         assert_eq!(doc.channels[0], ch);
         assert_eq!(doc.schema_version, ChannelsDocument::SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn an_edit_raises_the_version_of_a_loaded_document_and_a_no_op_does_not() {
+        let mut doc = ChannelsDocument {
+            schema_version: "2.0".to_string(),
+            channels: vec![lamp_indicator_channel("ch-1", 1)],
+        };
+        let no_op = crate::layout::types::LayoutEditDelta::DeleteChannel {
+            channel_id: "absent".to_string(),
+        };
+        apply_channel_deltas(&mut doc, &[no_op]).unwrap();
+        assert_eq!(doc.schema_version, "2.0");
+
+        apply_channel_deltas(&mut doc, &[create_delta(&lamp_indicator_channel("ch-2", 2))]).unwrap();
+        assert_eq!(doc.schema_version, "3.0");
     }
 
     #[test]
@@ -524,12 +540,12 @@ mod tests {
 
         let delta = LayoutEditDelta::SetChannelBinding {
             channel_id: "ch-1".to_string(),
-            binding: ChannelBinding::SignalLccRgOutputs { node_key: "05010101FF000101".to_string() },
+            binding: ChannelBinding::SignalLccOutputs { node_key: "05010101FF000101".to_string() },
         };
         let json = serde_json::to_value(&delta).unwrap();
         assert_eq!(json["type"], "setChannelBinding");
         assert_eq!(json["channelId"], "ch-1");
-        assert_eq!(json["binding"]["kind"], "signalLccRgOutputs");
+        assert_eq!(json["binding"]["kind"], "signalLccOutputs");
 
         let mut doc = ChannelsDocument::new(vec![lamp_indicator_channel("ch-1", 1)]);
         apply_channel_deltas(&mut doc, &[delta]).unwrap();

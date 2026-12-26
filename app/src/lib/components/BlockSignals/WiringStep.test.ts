@@ -8,7 +8,7 @@ vi.mock('$lib/stores/configFocus.svelte', () => ({
 import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import BlockSignalsEditor from './BlockSignalsEditor.svelte';
 import WiringStep from './WiringStep.svelte';
-import { fakeView, previewWith, spyActions } from './editorTestSupport';
+import { LAMP_SETS, fakeView, previewWith, spyActions } from './editorTestSupport';
 import type { SignalOutputHost } from '$lib/api/signaling';
 import { facilitiesStore } from '$lib/stores/facilities.svelte';
 import type { DiscoveredNode } from '$lib/api/tauri';
@@ -30,15 +30,11 @@ beforeEach(() => {
 });
 afterEach(() => nodeInfoStore.set(new Map()));
 
-const STYLE = {
-  styleId: 'two-driver-rg-signal',
-  bindingKind: 'signalLccRgOutputs',
-
-} as SignalOutputHost['style'];
+const STYLES = ['two-driver-rg-signal'];
 
 const HOSTS: SignalOutputHost[] = [
   {
-    nodeKey: NODE_A, nodeName: 'Signal-LCC · 02.01.57.10.09.97', style: STYLE, evidence: 'complete',
+    nodeKey: NODE_A, nodeName: 'Signal-LCC · 02.01.57.10.09.97', styles: STYLES, evidence: 'complete',
     outputs: [
       { ordinal: 1, label: '#1 H1-R', owner: null },
       { ordinal: 2, label: '#2 H1-G', owner: null },
@@ -48,7 +44,7 @@ const HOSTS: SignalOutputHost[] = [
       { ordinal: 6, label: '#6 H3-Y', owner: 'Direct lamp 1', claimants: [{ kind: 'directLamp', row: 1 }] },
     ],
   },
-  { nodeKey: NODE_B, nodeName: 'Signal-LCC · 02.01.57.10.0A.01', style: STYLE, evidence: 'complete', outputs: [] },
+  { nodeKey: NODE_B, nodeName: 'Signal-LCC · 02.01.57.10.0A.01', styles: STYLES, evidence: 'complete', outputs: [] },
 ];
 
 function ownerTree(mast3Description = ''): NodeConfigTree {
@@ -78,7 +74,7 @@ function show(extra = {}, nodeTree: ((nodeKey: string) => NodeConfigTree | undef
   return actions;
 }
 
-const chosen = (nodeKey: string, red: number | null, green: number | null) => () => ({ nodeKey, pins: { stop: red, clear: green } });
+const chosen = (nodeKey: string, red: number | null, green: number | null) => () => ({ nodeKey, pins: { stop: red, approach: null, clear: green } });
 
 describe('WiringStep attention', () => {
   const second = { ...previewWith().signals[0], signalId: 'sig-2', name: 'Cedar Hill West' };
@@ -171,7 +167,7 @@ describe('WiringStep', () => {
     expect(pin(/#4 H2-L/)).toHaveClass('outside');
     expect(pin(/#4 H2-L/)).toHaveTextContent('Mast 3');
     const key = screen.getByText('Selected lamp').parentElement!;
-    expect(key.textContent).toMatch(/Selected lamp.*Selected · in conflict.*This signal's other lamp.*Used by another signal in this facility.*Used by another facility.*Used outside Bowties.*Free/);
+    expect(key.textContent).toMatch(/Selected lamp.*Selected · in conflict.*Another lamp of this signal.*Used by another signal in this facility.*Used by another facility.*Used outside Bowties.*Free/);
     expect(key.textContent).not.toContain('Assigned twice');
   });
 
@@ -232,7 +228,7 @@ describe('WiringStep', () => {
   it('shows the signal as a head card of lamp buttons, keeps Customize lamps disabled and has no Blink or Show', () => {
     show({ wiringFor: chosen(NODE_A, 1, null) });
     const lamps = screen.getByRole('region', { name: 'Lamps' });
-    expect(within(lamps).getByRole('heading', { name: 'Head 1 · Searchlight (red and green)' })).toBeInTheDocument();
+    expect(within(lamps).getByRole('heading', { name: 'Head 1 · Searchlight, two LEDs' })).toBeInTheDocument();
     expect(within(lamps).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Red lamp: #1 H1-R', 'Green lamp: No pin']);
     expect(within(lamps).getByText('No pin')).toHaveClass('none');
     expect(screen.queryByRole('radio', { name: /lamp/i })).not.toBeInTheDocument();
@@ -584,15 +580,6 @@ describe('WiringStep lamps follow the board (Spec 022 / S8e)', () => {
     expect(screen.getByRole('button', { name: /^Red lamp: #4 H2-L/ }).querySelector('[data-testid="attention-mark"]')).not.toBeNull();
     expect(screen.getByRole('button', { name: /^Green lamp/ }).querySelector('[data-testid="attention-mark"]')).toBeNull();
   });
-
-  it('notes a lamp whose pin differs from the one last saved, in the lamp pane as a warning', () => {
-    show({
-      mode: 'edit', wiringFor: chosen(NODE_A, 1, 2),
-      preview: previewWith([{ ...previewWith().signals[0], lamps: [{ lamp: 'stop', pins: [{ pin: 1, aspects: ['stop'] }], savedPin: 5 }] }]),
-    });
-    const note = screen.getByText('Red is #1 H1-R on the board. Its saved setting was #5 H3-G.');
-    expect(note).not.toHaveAttribute('role', 'alert');
-  });
 });
 
 describe('WiringStep facility warnings at the lamp (Spec 022 / S8c T10)', () => {
@@ -678,5 +665,28 @@ describe("WiringStep pin map: the selected lamp's pin in conflict (Spec 022 / S8
     show({ outputHosts: contested, wiringFor: chosen(NODE_A, 2, 1) });
     const pin = within(screen.getByRole('group', { name: 'Pins on Yard Signals' })).getByRole('button', { name: /#2 H1-G/ });
     expect(pin).toHaveClass('selected');
+  });
+});
+
+describe('WiringStep with three lamps', () => {
+  const three = {
+    lampSet: LAMP_SETS.searchlightThreeLed,
+    lamps: LAMP_SETS.searchlightThreeLed.lamps,
+    settings: { ...fakeView().settings, signalType: 'searchlightThreeLed' as const },
+  };
+
+  it('shows a row per lamp under the type\'s name', async () => {
+    const actions = show({ ...three, wiringFor: chosen(NODE_A, 1, 2) });
+    const lamps = screen.getByRole('region', { name: 'Lamps' });
+    expect(within(lamps).getByRole('heading', { name: 'Head 1 · Searchlight, three LEDs' })).toBeInTheDocument();
+    expect(within(lamps).getAllByRole('button').map((b) => b.getAttribute('aria-label')))
+      .toEqual(['Red lamp: #1 H1-R', 'Yellow lamp: No pin', 'Green lamp: #2 H1-G']);
+    expect(actions.placeLamp).not.toHaveBeenCalled();
+  });
+
+  it('emits the yellow lamp\'s pin', async () => {
+    const actions = show({ ...three, wiringFor: chosen(NODE_A, 1, null) });
+    await fireEvent.click(within(screen.getByRole('group', { name: 'Pins on Yard Signals' })).getByRole('button', { name: /#2 H1-G.*Free/ }));
+    expect(actions.placeLamp).toHaveBeenCalledWith('sig-1', 'approach', 2);
   });
 });

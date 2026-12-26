@@ -13,7 +13,7 @@ use super::outputs::output_claimants;
 use super::slots::{node_slot_facts, LeafPathIndex};
 use super::{
     ReleaseRequest, SignalHardwareEvidence, SignalHardwareFacts,
-    SignalHardwareHost, SignalOutputOwner, SignalStyle,
+    SignalHardwareHost, SignalOutputOwner,
 };
 use crate::layout::facilities::{ClaimedSlot, ClaimedSlotKind};
 use crate::layout::state::LayoutState;
@@ -222,11 +222,15 @@ fn signal_hardware_host(
     let profile = profiles
         .get(&make_profile_key(manufacturer, model))
         .and_then(|profile| profile.as_ref())?;
-    let style = profile
+    let styles: Vec<String> = profile
         .styles
         .iter()
-        .find(|style| style.binding_kind == "signalLccRgOutputs")?;
-    let style = SignalStyle { style_id: style.style_id.clone(), binding_kind: style.binding_kind.clone() };
+        .filter(|style| style.binding_kind == "signalLccOutputs")
+        .map(|style| style.style_id.clone())
+        .collect();
+    if styles.is_empty() {
+        return None;
+    }
     let node_name = format!("{} · {}", model, tree.node_id);
     let claimants = output_claimants(tree);
     // Only a structural problem leaves the board unreadable; a pin clash keeps
@@ -235,7 +239,7 @@ fn signal_hardware_host(
         None => (SignalHardwareEvidence::Complete, None, claimants.outputs()),
         Some(detail) => (SignalHardwareEvidence::Invalid, Some(detail.to_string()), Vec::new()),
     };
-    Some(SignalHardwareHost { node_key: node_key.to_string(), node_name, style, evidence, evidence_detail, outputs })
+    Some(SignalHardwareHost { node_key: node_key.to_string(), node_name, styles, evidence, evidence_detail, outputs })
 }
 
 #[cfg(test)]
@@ -377,6 +381,15 @@ mod tests {
         let claimed: Vec<_> = pin.claimants().into_iter().map(|c| c.owner).collect();
         assert_eq!(claimed, vec![SignalOutputOwner::DirectLamp(3), SignalOutputOwner::Mast(1)]);
         assert!(host.outputs[3].claimants().is_empty());
+    }
+
+    #[test]
+    fn a_host_lists_every_signal_style_its_profile_supports() {
+        let host = host_with_direct_lamp_selection(0);
+        assert_eq!(
+            serde_json::to_value(&host).unwrap()["styles"],
+            serde_json::json!(["two-driver-rg-signal", "three-lamp-signal"]),
+        );
     }
 
     #[test]

@@ -123,3 +123,35 @@ describe('lampOfWarning', () => {
     expect(lampOfWarning({ kind: 'unchecked', reason: 'signalWiringMissing', detail: 'd' })).toBeNull();
   });
 });
+
+describe('wording for any number of lamps', () => {
+  const issue = (code: ComposeIssue['code'], extra: Partial<ComposeIssue> = {}): ComposeIssue =>
+    ({ code, signalId: 'sig-1', nodeKey: 'N', detail: 'backend detail', ...extra });
+
+  it('asks for the yellow lamp\'s pin', () => {
+    expect(attentionText({ kind: 'missing', what: 'pin', lamp: 'approach' }, [])).toBe('Choose a pin for the yellow lamp.');
+  });
+
+  it('does not say which colors a signal has when none is picked or the board cannot drive it', () => {
+    expect(issueText(issue('wiringMissing'), [])).toBe('Choose a Signal LCC and a pin for each lamp of this signal.');
+    expect(issueText(issue('styleUnsupported'), [])).toBe('This Signal LCC cannot drive this type of signal.');
+  });
+
+  it('names the two lamps that share a pin', () => {
+    const shared = issue('outputDuplicate', {
+      bindingIssue: { kind: 'duplicateSignalOutputs', signalId: 'sig-1', nodeKey: 'N', output: 3, lamps: ['approach', 'clear'] },
+    });
+    expect(issueText(shared, [])).toBe('The yellow and green lamps need different pins.');
+  });
+
+  it('asks for different pins without naming lamps when the issue names none', () => {
+    expect(issueText(issue('outputDuplicate'), [])).toBe('Two lamps of this signal use the same pin. Give each lamp its own pin.');
+  });
+
+  it('reads the yellow lamp from a warning about it', () => {
+    expect(lampOfWarning({
+      kind: 'mismatch', nodeKey: 'N', space: 253, address: 16, label: 'x', boardValue: '8', savedValue: '10',
+      restorable: true, partName: null, partId: 'sig-1', role: { kind: 'signalLamp', lamp: 'approach', lampIndex: 2, aspect: 'approach' },
+    })).toBe('approach');
+  });
+});

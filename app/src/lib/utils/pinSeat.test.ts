@@ -29,6 +29,11 @@ describe('seatPin', () => {
     expect(r.assignments).toEqual({ a: 2, b: null });
   });
 
+  it('swaps with the holder among three claimants and leaves the third alone', () => {
+    const r = seatPin<'a' | 'b' | 'c', number>({ a: 1, b: 2, c: 3 }, 'b', 3);
+    expect(r.assignments).toEqual({ a: 1, b: 3, c: 2 });
+  });
+
   it('identifies pins with a custom samePin comparator', () => {
     type P = { node: string; out: number };
     const same = (x: P, y: P) => x.node === y.node && x.out === y.out;

@@ -2,10 +2,10 @@ use bowties_core::layout::facilities::{
     ClaimedSlot, ClaimedSlotKind, NodeLogicPlacement, PlacedLogicGroup, SignalResources,
 };
 use bowties_core::signaling::compiler::*;
-use bowties_core::signaling::lamp_set::{SignalLamp, TWO_DRIVER_RG_STYLE};
+use bowties_core::signaling::lamp_set::{SignalLamp, SignalType, THREE_LAMP_STYLE, TWO_DRIVER_RG_STYLE};
 use bowties_core::signaling::{
     BlockSignalsRequest, SignalOutputOwner, SelectedBlock, SignalHardwareEvidence,
-    SignalHardwareFacts, SignalHardwareHost, SignalOutput, SignalStyle,
+    SignalHardwareFacts, SignalHardwareHost, SignalOutput,
 };
 
 const NODE: &str = "050101010700";
@@ -34,10 +34,7 @@ fn host() -> SignalHardwareHost {
     SignalHardwareHost {
         node_key: NODE.into(),
         node_name: "Signal LCC".into(),
-        style: SignalStyle {
-            style_id: TWO_DRIVER_RG_STYLE.into(),
-            binding_kind: "signalLccRgOutputs".into(),
-        },
+        styles: vec![TWO_DRIVER_RG_STYLE.into(), THREE_LAMP_STYLE.into()],
         evidence: SignalHardwareEvidence::Complete,
         evidence_detail: None,
         outputs: (1..=16)
@@ -1699,6 +1696,7 @@ fn emit_stage_writes_the_edits_of_a_resolved_two_signal_line_without_any_board_f
     let (stop1, approach1, clear1) = aspects(1);
     let (stop2, _, clear2) = aspects(2);
     let emit = BlockSignalsEmitInput {
+        lamps: SignalType::SearchlightTwoLed.lamp_set(),
         signals: vec![
             SignalEmit {
                 signal_id: compiled.resources[0].signal_id.clone(),
@@ -1748,4 +1746,121 @@ fn a_picked_lamp_pin_is_written_to_every_rule_that_lights_the_lamp() {
     assert_eq!(value_at(rule(2, 1)), Some(int(10)), "Approach lights red");
     assert_eq!(value_at(rule(2, 2)), Some(int(9)), "Approach lights green");
     assert_eq!(value_at(rule(3, 1)), Some(int(9)), "Clear lights green");
+}
+
+/// `two_block_input` as a signal of `signal_type` with three lamps per signal:
+/// stop, approach and clear on pins 10, 8, 9 and 12, 13, 11.
+fn three_lamp_input(signal_type: SignalType) -> CompileInput {
+    let mut c = two_block_input();
+    c.line.settings.signal_type = signal_type;
+    c.wiring[0].pins.insert(SignalLamp::Approach, 8);
+    c.wiring[1].pins.insert(SignalLamp::Approach, 13);
+    c
+}
+
+/// The two-LED edits with each Approach rule lighting only its yellow pin.
+fn with_yellow_approach(two_led: &[(String, EditValue)]) -> Vec<(String, EditValue)> {
+    let approach = |mast: u32, slot: u32| format!("Rule to Aspect/Mast[{mast}]/Rule[2]/Appearance[{slot}]/Lamp Selection");
+    two_led
+        .iter()
+        .map(|(path, value)| {
+            let value = match path {
+                p if *p == approach(1, 1) => int(8),
+                p if *p == approach(2, 1) => int(13),
+                p if *p == approach(1, 2) || *p == approach(2, 2) => int(0),
+                _ => value.clone(),
+            };
+            (path.clone(), value)
+        })
+        .collect()
+}
+
+#[test]
+fn a_three_lamp_signal_lights_one_pin_per_aspect_and_needs_all_three_pins() {
+    let two_led = compile_block_signals(&two_block_input());
+    let result = compile_block_signals(&three_lamp_input(SignalType::SearchlightThreeLed));
+    assert_eq!(result.issues, vec![]);
+    assert_eq!(pairs(&result), with_yellow_approach(&pairs(&two_led)));
+
+    let mut missing = three_lamp_input(SignalType::SearchlightThreeLed);
+    let second = missing.wiring[1].signal_id.clone();
+    missing.wiring[1].pins.remove(&SignalLamp::Approach);
+    let blocked = compile_block_signals(&missing);
+    assert_eq!(scoped(&blocked, CompileIssueCode::WiringMissing).signal_id.as_deref(), Some(second.as_str()));
+    assert_blocked(&blocked);
+}
+
+#[test]
+fn every_three_lamp_type_writes_the_same_edits_and_two_led_ignores_an_approach_pin() {
+    let searchlight = compile_block_signals(&three_lamp_input(SignalType::SearchlightThreeLed));
+    assert_eq!(searchlight.issues, vec![]);
+    for signal_type in [SignalType::ColorLight, SignalType::PositionLight, SignalType::ColorPositionLight] {
+        let result = compile_block_signals(&three_lamp_input(signal_type));
+        assert_eq!(result.issues, vec![], "{signal_type:?}");
+        assert_eq!(result.edits, searchlight.edits, "{signal_type:?}");
+    }
+
+    let mut extra = two_block_input();
+    // Pin 10 is also the red pin; a two-LED signal has no Approach lamp to clash with it.
+    extra.wiring[0].pins.insert(SignalLamp::Approach, 10);
+    assert_eq!(compile_block_signals(&extra), compile_block_signals(&two_block_input()));
+}
+
+#[test]
+fn a_lamp_role_names_the_lamp_by_rule_and_slot_even_when_two_lamps_share_a_pin() {
+    use bowties_core::signaling::emit::{emit_block_signals, BlockSignalsEmitInput, SignalEmit};
+
+    let edits = emit_block_signals(&BlockSignalsEmitInput {
+        lamps: SignalType::SearchlightThreeLed.lamp_set(),
+        signals: vec![SignalEmit {
+            signal_id: "sig".into(),
+            name: "Signal".into(),
+            node_key: NODE.into(),
+            pins: [(SignalLamp::Stop, 10), (SignalLamp::Approach, 10), (SignalLamp::Clear, 9)].into(),
+            mast: 1,
+            first_logic: 1,
+            occupancy: vec![(OCC, CLR)],
+            stop: set_aspect(1, 1),
+            clear: set_aspect(1, 3),
+            next: None,
+        }],
+    });
+
+    let roles: Vec<_> = (1..=4)
+        .map(|slot| {
+            let path = format!("Rule to Aspect/Mast[1]/Rule[2]/Appearance[{slot}]/Lamp Selection");
+            match &edits.iter().find(|e| e.path == path).expect("slot written").role {
+                Some(FieldRole::SignalLamp { lamp, .. }) => *lamp,
+                other => panic!("no lamp role: {other:?}"),
+            }
+        })
+        .collect();
+    assert_eq!(roles, vec![SignalLamp::Approach, SignalLamp::Unused, SignalLamp::Unused, SignalLamp::Unused]);
+}
+
+#[test]
+fn a_duplicate_output_names_the_two_lamps_that_share_it() {
+    let shared = |a: SignalLamp, b: SignalLamp| {
+        let mut c = three_lamp_input(SignalType::SearchlightThreeLed);
+        let pin = c.wiring[0].pins[&a];
+        c.wiring[0].pins.insert(b, pin);
+        let result = compile_block_signals(&c);
+        let issue = scoped(&result, CompileIssueCode::OutputDuplicate);
+        let lamps = serde_json::to_value(&issue.binding_issue).unwrap()["lamps"].clone();
+        (issue.detail.clone(), lamps)
+    };
+    let expect = |detail: &str, lamps: [&str; 2]| (detail.to_string(), serde_json::json!(lamps));
+
+    assert_eq!(
+        shared(SignalLamp::Stop, SignalLamp::Approach),
+        expect("Red and yellow both use output 10.", ["stop", "approach"])
+    );
+    assert_eq!(
+        shared(SignalLamp::Approach, SignalLamp::Clear),
+        expect("Yellow and green both use output 8.", ["approach", "clear"])
+    );
+    assert_eq!(
+        shared(SignalLamp::Stop, SignalLamp::Clear),
+        expect("Red and green both use output 10.", ["stop", "clear"])
+    );
 }

@@ -9,12 +9,15 @@
 //! output capacity.
 
 
-use super::compiler::{appearance_lamp_path, SignalAspect, MAST_RECIPE};
-use super::lamp_set::{LampSet, SignalLamp};
+use std::collections::HashMap;
+
+use super::compiler::SignalAspect;
+use super::signal_lamps::{signal_lamps, SignalLamps};
 use super::slots::LeafPathIndex;
 use super::{OutputClaim, OutputFacility, PinClaimant, SignalHardwareHost, SignalOutput, SignalOutputOwner};
 use crate::layout::channels::ChannelsDocument;
 use crate::layout::facilities::{FacilitiesDocument, Facility};
+use crate::layout::state::LayoutState;
 use crate::panel::{panel_lamp_rows, panel_saved_rows};
 use crate::node_key::NodeKey;
 use crate::node_tree::{
@@ -164,14 +167,16 @@ pub fn signal_outputs_from_configuration(tree: &NodeConfigTree) -> Result<Vec<Si
 /// a signal whose resources hold the output's owning mast, or the panel whose
 /// lamp channel is bound to the output's owning Direct Lamp row) and project
 /// every claim to its [`PinClaimant`]. Node keys are compared canonically.
-/// `tree_of` supplies a board's effective tree for outside Lamp Descriptions.
-/// Unclaimed owners stay `None`.
+/// Facilities, channels and lamp pins are the layout's effective ones;
+/// `tree_of` supplies only the tree an outside Direct Lamp row's description is
+/// read from. Unclaimed owners stay `None`.
 pub fn attribute_output_facilities<'t>(
     hosts: &mut [SignalHardwareHost],
-    facilities: &FacilitiesDocument,
-    channels: &ChannelsDocument,
+    layout: &LayoutState,
     tree_of: impl Fn(&NodeKey) -> Option<&'t NodeConfigTree>,
 ) {
+    let (facilities, channels) = (layout.effective_facilities(), layout.effective_channels());
+    let mut reads = LampReads::new();
     for host in hosts {
         let Ok(host_key) = NodeKey::parse(&host.node_key) else { continue };
         let tree = tree_of(&host_key);
@@ -189,34 +194,59 @@ pub fn attribute_output_facilities<'t>(
             output.pin_claimants = output
                 .claimants()
                 .into_iter()
-                .map(|claim| pin_claimant(claim.owner, claim.facility, output.ordinal, &host_key, facilities, channels, tree))
+                .map(|claim| {
+                    claimant(claim.owner, claim.facility, output.ordinal, &host_key, layout, tree, &mut reads)
+                })
                 .collect();
         }
     }
 }
 
+/// The signals already read, by facility and signal id.
+type LampReads = HashMap<(String, String), Option<SignalLamps>>;
+
 /// Project one claim on pin `pin` of board `node_key` to its [`PinClaimant`]:
-/// a mast carries its facility's signal and which lamp the pin is; a Direct
-/// Lamp row carries its panel entry, or its Lamp Description when outside Bowties.
+/// a mast carries its facility's signal and which of that signal's lamps the pin
+/// is (none for a mast outside Bowties); a Direct Lamp row carries its panel
+/// entry, or its Lamp Description from `tree` when outside Bowties.
 pub fn pin_claimant(
     owner: SignalOutputOwner,
     facility: Option<OutputFacility>,
     pin: u32,
     node_key: &NodeKey,
-    facilities: &FacilitiesDocument,
-    channels: &ChannelsDocument,
+    layout: &LayoutState,
     tree: Option<&NodeConfigTree>,
 ) -> PinClaimant {
+    claimant(owner, facility, pin, node_key, layout, tree, &mut LampReads::new())
+}
+
+fn claimant(
+    owner: SignalOutputOwner,
+    facility: Option<OutputFacility>,
+    pin: u32,
+    node_key: &NodeKey,
+    layout: &LayoutState,
+    tree: Option<&NodeConfigTree>,
+    reads: &mut LampReads,
+) -> PinClaimant {
+    let (facilities, channels) = (layout.effective_facilities(), layout.effective_channels());
     let same_node = |key: &str| NodeKey::parse(key).is_ok_and(|key| &key == node_key);
     match owner {
         SignalOutputOwner::Mast(mast) => {
-            let signal = owning_facility(owner, node_key, facilities, channels)
-                .and_then(|f| f.block_signals.as_ref())
-                .and_then(|record| {
-                    record.signals.iter().find(|s| s.resources.mast == mast && same_node(&s.resources.node_key))
-                });
-            let lamp = tree.and_then(|tree| lamp_on_pin(tree, mast, pin));
-            PinClaimant::Mast { mast, facility, part_id: signal.map(|s| s.signal_id.clone()), lamp }
+            let signal = owning_facility(owner, node_key, facilities, channels).and_then(|f| {
+                let record = f.block_signals.as_ref()?;
+                let signal =
+                    record.signals.iter().find(|s| s.resources.mast == mast && same_node(&s.resources.node_key))?;
+                Some((f, signal))
+            });
+            let lamp = signal.and_then(|(f, s)| {
+                reads
+                    .entry((f.facility_id.clone(), s.signal_id.clone()))
+                    .or_insert_with(|| signal_lamps(layout, &f.facility_id, &s.signal_id))
+                    .as_ref()?
+                    .lamp_on_pin(pin)
+            });
+            PinClaimant::Mast { mast, facility, part_id: signal.map(|(_, s)| s.signal_id.clone()), lamp }
         }
         SignalOutputOwner::DirectLamp(row) => {
             let part_id = owning_facility(owner, node_key, facilities, channels).and_then(|f| {
@@ -237,79 +267,6 @@ pub fn pin_claimant(
 pub struct LampPin {
     pub pin: u32,
     pub aspects: Vec<SignalAspect>,
-}
-
-/// The board pins one mast lamp uses, read from the mast's rules.
-/// One pin is settled, several are mixed, none is unset.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LampBoardPins {
-    pub lamp: SignalLamp,
-    pub pins: Vec<LampPin>,
-}
-
-impl LampBoardPins {
-    /// The lamp's pin when the board settles it on exactly one.
-    pub fn settled_pin(&self) -> Option<u32> {
-        match self.pins.as_slice() {
-            [only] => Some(only.pin),
-            _ => None,
-        }
-    }
-}
-
-/// The board pins of each lamp of mast `mast`, in lamp-set order, read from its
-/// rules on `tree` through the tables the emit stage writes from
-/// ([`MAST_RECIPE`] and [`LampSet`]): slot `n` of rule `r` holds the `n`th lamp
-/// lit for that rule's aspect. A zero or unreadable selection is no pin.
-pub fn mast_lamp_board_pins(tree: &NodeConfigTree, mast: u32) -> Vec<LampBoardPins> {
-    let index = LeafPathIndex::new(tree);
-    let lamp_set = LampSet::TwoLed;
-    let mut lamps: Vec<LampBoardPins> =
-        lamp_set.lamps().iter().map(|&lamp| LampBoardPins { lamp, pins: Vec::new() }).collect();
-    for (rule, recipe) in MAST_RECIPE.iter().enumerate() {
-        for (slot, lamp) in lamp_set.lit(recipe.aspect).iter().enumerate() {
-            let path = appearance_lamp_path(mast, rule as u32 + 1, slot as u32 + 1);
-            let pin = match index.leaf(&path).and_then(|leaf| leaf.value.as_ref()) {
-                Some(ConfigValue::Int { value }) => u32::try_from(*value).ok().filter(|pin| *pin != 0),
-                _ => None,
-            };
-            let (Some(pin), Some(board)) = (pin, lamps.iter_mut().find(|l| l.lamp == *lamp)) else { continue };
-            match board.pins.iter_mut().find(|p| p.pin == pin) {
-                Some(existing) => existing.aspects.push(recipe.aspect),
-                None => board.pins.push(LampPin { pin, aspects: vec![recipe.aspect] }),
-            }
-        }
-    }
-    lamps
-}
-
-/// The lamp records of mast `mast`: the pins on the `effective`
-/// tree and the settled pin on the `saved` (last Save) tree, when there is one.
-pub fn signal_lamp_records(
-    effective: &NodeConfigTree,
-    saved: Option<&NodeConfigTree>,
-    mast: u32,
-) -> Vec<super::SignalLampRecord> {
-    let saved_lamps = saved.map(|tree| mast_lamp_board_pins(tree, mast));
-    mast_lamp_board_pins(effective, mast)
-        .into_iter()
-        .map(|board| {
-            let saved_pin = saved_lamps
-                .as_ref()
-                .and_then(|lamps| lamps.iter().find(|l| l.lamp == board.lamp))
-                .and_then(LampBoardPins::settled_pin);
-            super::SignalLampRecord { lamp: board.lamp, pins: board.pins, saved_pin }
-        })
-        .collect()
-}
-
-/// Which lamp of mast `mast` uses `pin` on the board: the first in lamp-set order
-/// when several do.
-fn lamp_on_pin(tree: &NodeConfigTree, mast: u32, pin: u32) -> Option<SignalLamp> {
-    mast_lamp_board_pins(tree, mast)
-        .into_iter()
-        .find(|lamp| lamp.pins.iter().any(|p| p.pin == pin))
-        .map(|lamp| lamp.lamp)
 }
 
 /// The Lamp Description of Direct Lamp row `row`, when set.
@@ -380,6 +337,7 @@ fn signal_lcc_output_label(ordinal: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::signaling::lamp_set::SignalLamp;
     use crate::node_tree::{build_node_config_tree, LeafType};
     use crate::signaling::slots::LeafPathIndex;
     use lcc_rs::cdi::parser::parse_cdi;
@@ -483,10 +441,7 @@ mod tests {
         let mut hosts = vec![crate::signaling::SignalHardwareHost {
             node_key: "05.01.01.01.07.00".to_string(),
             node_name: "host".into(),
-            style: crate::signaling::SignalStyle {
-                style_id: "s".into(),
-                binding_kind: "signalLccRgOutputs".into(),
-            },
+            styles: vec!["s".into()],
             evidence: crate::signaling::SignalHardwareEvidence::Complete,
             evidence_detail: None,
             outputs,
@@ -513,7 +468,7 @@ mod tests {
                 },
             },
         ]);
-        attribute_output_facilities(&mut hosts, &doc, &channels, |_| None);
+        attribute_output_facilities(&mut hosts, &layout_of(&tree, &doc, &channels), |_| None);
         let facility = |ordinal: usize| hosts[0].outputs[ordinal - 1].facility.clone();
         assert_eq!(
             facility(3),
@@ -539,15 +494,13 @@ mod tests {
         let mut hosts = vec![crate::signaling::SignalHardwareHost {
             node_key: "05.01.01.01.07.00".to_string(),
             node_name: "host".into(),
-            style: crate::signaling::SignalStyle {
-                style_id: "s".into(),
-                binding_kind: "signalLccRgOutputs".into(),
-            },
+            styles: vec!["s".into()],
             evidence: crate::signaling::SignalHardwareEvidence::Complete,
             evidence_detail: None,
             outputs: claimants.outputs(),
         }];
-        attribute_output_facilities(&mut hosts, &mast_facility_doc("050101010700", 1), &ChannelsDocument::default(), |_| None);
+        let layout = layout_of(&tree, &mast_facility_doc("050101010700", 1), &ChannelsDocument::default());
+        attribute_output_facilities(&mut hosts, &layout, |_| None);
         let pin = &hosts[0].outputs[2];
         assert_eq!(pin.facility, None, "outside Direct lamp 1 has no facility");
         assert_eq!(
@@ -577,6 +530,38 @@ mod tests {
         }
     }
 
+    /// A layout holding `doc` and `channels`, with `tree` on the test board.
+    fn layout_of(tree: &NodeConfigTree, doc: &FacilitiesDocument, channels: &ChannelsDocument) -> LayoutState {
+        use crate::layout::io::LayoutDirectoryReadData;
+        use crate::layout::manifest::LayoutManifest;
+        let mut layout = LayoutState::from_loaded(
+            std::path::PathBuf::from("outputs-test"),
+            LayoutDirectoryReadData {
+                manifest: LayoutManifest {
+                    schema_version: 4,
+                    layout_id: "outputs-test".to_string(),
+                    captured_at: "2026-12-20T00:00:00Z".to_string(),
+                    last_saved_at: "2026-12-20T00:00:00Z".to_string(),
+                    active_mode: "offline_file".to_string(),
+                    match_thresholds: Default::default(),
+                    connections: vec![],
+                },
+                node_snapshots: vec![],
+                bowties: crate::layout::types::LayoutFile::default(),
+                pending_changes: vec![],
+                recovery_occurred: false,
+                channels: channels.clone(),
+                facilities: doc.clone(),
+                load_warnings: vec![],
+                panel_migration: None,
+            },
+            Default::default(),
+            Default::default(),
+        );
+        layout.set_config_tree(NodeKey::parse("050101010700").unwrap(), tree.clone());
+        layout
+    }
+
     /// The claimants of every pin, after facilities are attributed.
     fn attributed_pins(
         tree: &NodeConfigTree,
@@ -586,16 +571,14 @@ mod tests {
         let mut hosts = vec![crate::signaling::SignalHardwareHost {
             node_key: "05.01.01.01.07.00".to_string(),
             node_name: "host".into(),
-            style: crate::signaling::SignalStyle {
-                style_id: "s".into(),
-                binding_kind: "signalLccRgOutputs".into(),
-            },
+            styles: vec!["s".into()],
             evidence: crate::signaling::SignalHardwareEvidence::Complete,
             evidence_detail: None,
             outputs: output_claimants(tree).outputs(),
         }];
         let key = NodeKey::parse("050101010700").unwrap();
-        attribute_output_facilities(&mut hosts, doc, channels, |k| (*k == key).then_some(tree));
+        let layout = layout_of(tree, doc, channels);
+        attribute_output_facilities(&mut hosts, &layout, |k| (*k == key).then_some(tree));
         hosts.remove(0).outputs
     }
 
@@ -608,7 +591,7 @@ mod tests {
                 role: ChannelRole::SignalIndication,
                 style: "s".into(),
                 ownership: ChannelOwnership::UserOwned,
-                binding: ChannelBinding::SignalLccRgOutputs { node_key: "05.01.01.01.07.00".into() },
+                binding: ChannelBinding::SignalLccOutputs { node_key: "05.01.01.01.07.00".into() },
             },
             InformationChannel {
                 id: "lamp-ch".into(),
@@ -636,64 +619,6 @@ mod tests {
         assert_eq!(pins[2].pin_claimants, vec![mast(crate::signaling::lamp_set::SignalLamp::Stop)]);
         assert_eq!(pins[0].pin_claimants, vec![mast(crate::signaling::lamp_set::SignalLamp::Clear)]);
         assert!(pins[1].pin_claimants.is_empty(), "a free pin has no claimants");
-    }
-
-    fn pins_of(pins: &[LampBoardPins], lamp: SignalLamp) -> Vec<(u32, Vec<SignalAspect>)> {
-        pins.iter()
-            .find(|p| p.lamp == lamp)
-            .expect("lamp present")
-            .pins
-            .iter()
-            .map(|p| (p.pin, p.aspects.clone()))
-            .collect()
-    }
-
-    #[test]
-    fn a_lamp_on_one_board_pin_is_settled_across_its_aspects() {
-        let mut tree = tree();
-        set_int(&mut tree, &mast_lamp(1, 1, 1), 10); // Stop: red
-        set_int(&mut tree, &mast_lamp(1, 2, 1), 10); // Approach: red
-        set_int(&mut tree, &mast_lamp(1, 2, 2), 4); // Approach: green
-        let pins = mast_lamp_board_pins(&tree, 1);
-        assert_eq!(pins_of(&pins, SignalLamp::Stop), vec![(10, vec![SignalAspect::Stop, SignalAspect::Approach])]);
-        assert_eq!(pins_of(&pins, SignalLamp::Clear), vec![(4, vec![SignalAspect::Approach])]);
-    }
-
-    #[test]
-    fn a_lamp_on_different_pins_per_aspect_is_mixed() {
-        let mut tree = tree();
-        set_int(&mut tree, &mast_lamp(1, 1, 1), 8); // Stop: red
-        set_int(&mut tree, &mast_lamp(1, 2, 1), 10); // Approach: red
-        let pins = mast_lamp_board_pins(&tree, 1);
-        assert_eq!(
-            pins_of(&pins, SignalLamp::Stop),
-            vec![(8, vec![SignalAspect::Stop]), (10, vec![SignalAspect::Approach])]
-        );
-    }
-
-    #[test]
-    fn a_lamp_record_carries_the_board_pins_and_the_pin_as_of_the_last_save() {
-        let mut saved = tree();
-        set_int(&mut saved, &mast_lamp(1, 1, 1), 10); // Stop: red
-        set_int(&mut saved, &mast_lamp(1, 2, 1), 10); // Approach: red
-        let mut board = saved.clone();
-        set_int(&mut board, &mast_lamp(1, 1, 1), 8);
-        set_int(&mut board, &mast_lamp(1, 2, 1), 8);
-
-        let records = signal_lamp_records(&board, Some(&saved), 1);
-        let red = records.iter().find(|r| r.lamp == SignalLamp::Stop).expect("red");
-        assert_eq!(red.pins, vec![LampPin { pin: 8, aspects: vec![SignalAspect::Stop, SignalAspect::Approach] }]);
-        assert_eq!(red.saved_pin, Some(10));
-
-        let unsaved = signal_lamp_records(&board, None, 1);
-        assert_eq!(unsaved.iter().find(|r| r.lamp == SignalLamp::Stop).expect("red").saved_pin, None);
-    }
-
-    #[test]
-    fn a_lamp_with_no_pin_on_the_board_is_unset() {
-        let pins = mast_lamp_board_pins(&tree(), 1);
-        assert!(pins_of(&pins, SignalLamp::Stop).is_empty());
-        assert!(pins_of(&pins, SignalLamp::Clear).is_empty());
     }
 
     #[test]

@@ -73,7 +73,7 @@ write-mode formatters unless the user asks, and those are followed here.
 
 1. **One lamp table.** The writer, board reader, node-read list and field roles use the same lamp set.
 2. **Pins are not saved** in the facility or the channel (ADR-0013).
-3. **Interpret a board with the record that wrote it.** One reader takes the record and tree from the same
+3. **Interpret a board with the record that wrote it.** One reader takes the record and tree from the effective
    layer; callers don't pair them.
 4. **A saved signal ID never changes**, all IDs in a facility are unique, and a default name never repeats one
    already used there.
@@ -83,7 +83,7 @@ write-mode formatters unless the user asks, and those are followed here.
 ### ADR changes, written with the code
 
 - **ADR-0013**: the `three-lamp-signal` style, lamp sets, and aspect names for lamps.
-- **ADR-0005**: layout version 7 and its two new fields.
+- **ADR-0005**: layout version 7, its two new fields, and channels document 3.0.
 - **ADR-0012**: the optional `style` on `SetChannelBinding`.
 
 No new ADR is needed (confirmed by `/design`). The identity rule in `aiwiki/seams.md` changes with S7.
@@ -167,7 +167,7 @@ wins where they differ.
 | Two-LED output changes during the rename | Compare the full list of edits for a two-block facility before and after |
 | Three-pin types drift apart | Compile one input as each type and compare all edits |
 | An old layout shows unsaved changes | Load a version 6 layout, seed the editor, choose Done, expect no deltas |
-| A pin is read with the wrong lamp set | Unsaved type change: current and saved readings each use their own type |
+| A pin is read with the wrong lamp set | Unsaved type change: the reading uses the edited record's type |
 | A dropped pin stays claimed | Change three to two, then use the pin in a Panel |
 | A signal takes the wrong identity | For each block edit, compare ID, name, board and pins for both runs |
 | Two signals get one ID | Save eastward, change to westward, add the second direction; also join, reorder, separate |
@@ -232,7 +232,7 @@ The findings close gaps where a rule would have had several owners, and one case
 - Category: depth, locality
 - Affected: `outputs.rs`, `facility_check/mod.rs`
 - Concern: a caller that passes the wrong lamp set shows a wrong pin without an error.
-- Decision: include (S2). One reader takes the layer and signal. A mast outside Bowties has no lamp name.
+- Decision: include (S2). One reader takes the layout and signal, and reads the effective layer only. A mast outside Bowties has no lamp name.
 
 **F3: Two lamp tables**
 - Category: duplication

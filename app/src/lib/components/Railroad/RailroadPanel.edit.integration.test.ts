@@ -14,6 +14,7 @@ import { channelsStore } from '$lib/stores/channels.svelte';
 import { facilitiesStore } from '$lib/stores/facilities.svelte';
 import { behaviorTemplatesStore } from '$lib/stores/behaviorTemplates.svelte';
 import { configChangesStore } from '$lib/stores/configChanges.svelte';
+import { facilityDiagramsStore } from '$lib/stores/facilityDiagrams.svelte';
 import { cancelBlockSignalsEditor } from '$lib/orchestration/blockSignalsEditorOrchestrator';
 import { effectiveNodeStore } from '$lib/layout';
 import type { ComposeBlockSignalsRequest } from '$lib/api/signaling';
@@ -224,6 +225,71 @@ describe('Remove a saved Automatic Block Signals facility (E2b-T1)', () => {
   });
 });
 
+describe('Reopen and remove a saved three-LED facility (Spec 024 / S2)', () => {
+  beforeEach(async () => {
+    channelsStore.reset();
+    facilitiesStore.reset();
+    behaviorTemplatesStore.reset();
+    configChangesStore.clearAllDrafts();
+    facilityDiagramsStore.reset();
+    cancelBlockSignalsEditor();
+    invoke.mockReset();
+    seedSavedBlockSignals('searchlightThreeLed');
+    seedSignalNodeTree();
+    // the board already matches the saved record, so compose plans no edits
+    const unchanged = signalIpc().compose_block_signals;
+    mockIpc(invoke, {
+      ...removalIpc(),
+      compose_block_signals: (args: unknown) => ({ ...(unchanged(args) as object), edits: [] }),
+    });
+    await renderRailroadPanel();
+    render(SaveControls, { props: { toolbar: true } });
+  });
+
+  const card = () => screen.getByTestId('facility-card');
+
+  it('reopens with the type fixed and all three pins, and Done without a change leaves nothing to save', { timeout: 20000 }, async () => {
+    expect(await within(card()).findByLabelText('Track and signals for eastward travel')).toHaveTextContent('Cedar Hill East');
+
+    await fireEvent.click(within(card()).getByRole('button', { name: 'Edit facility' }));
+    const editor = await screen.findByRole('dialog', { name: /edit automatic block signals/i });
+    await fireEvent.click(within(editor).getByRole('button', { name: 'Next: Aspects' }));
+    await fireEvent.click(await within(editor).findByRole('button', { name: 'Next: Appearance' }));
+    const chosen = within(editor).getByRole('radio', { name: /^Searchlight, three LEDs/ });
+    expect(chosen).toBeChecked();
+    expect(chosen).toBeDisabled();
+    expect(within(editor).getByText("The signal type is chosen when a facility is created and can't be changed."))
+      .toBeInTheDocument();
+
+    await fireEvent.click(within(editor).getByRole('button', { name: 'Next: Wiring' }));
+    const lamps = await within(editor).findByRole('region', { name: 'Lamps' });
+    for (const lamp of [/^Red lamp: H1-R/, /^Yellow lamp: #2 H2-R/, /^Green lamp: #1 H1-G/]) {
+      expect(await within(lamps).findByRole('button', { name: lamp })).toBeInTheDocument();
+    }
+    const done = within(editor).getByRole('button', { name: 'Done' });
+    await waitFor(() => expect(done).toBeEnabled());
+    await fireEvent.click(done);
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: /automatic block signals/i })).not.toBeInTheDocument());
+
+    expect(effectiveNodeStore.isDirty).toBe(false);
+    expect(facilitiesStore.collectDeltas()).toEqual([]);
+    expect(configChangesStore.draftEntries()).toEqual([]);
+    expect(screen.queryByRole('group', { name: 'Configuration save controls' })).not.toBeInTheDocument();
+  });
+
+  it('confirms, then removes the facility and its signal channel', { timeout: 20000 }, async () => {
+    await fireEvent.click(within(card()).getByRole('button', { name: 'Delete facility' }));
+    const dialog = await screen.findByRole('alertdialog', { name: `Remove ${SAVED_FACILITY_NAME}?` });
+    expect(facilitiesStore.isEmpty).toBe(false);
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Remove' }));
+
+    await waitFor(() => expect(screen.queryByTestId('facility-card')).not.toBeInTheDocument());
+    expect(within(screen.getByRole('table')).queryByText('Cedar Hill East')).not.toBeInTheDocument();
+    expect(channelsStore.channels.map((c) => c.id)).not.toContain(SAVED_SIGNAL_CHANNEL_ID);
+    expect(facilitiesStore.collectDeltas()).toContainEqual({ type: 'deleteFacility', facilityId: SAVED_FACILITY_ID });
+  });
+});
+
 describe('Release a pin used outside Bowties (E2c-T1)', () => {
   beforeEach(() => {
     channelsStore.reset();
@@ -326,7 +392,7 @@ describe('Add a second block to a saved facility (E3-T1)', () => {
             { nodeKey: SIGNAL_NODE, space: 253, address: 100, path: 'mast#1', value: { type: 'int', value: 3 } },
             LINK_ADDRESS_EDIT,
           ],
-          signalResources: [
+          style: 'two-driver-rg-signal', signalResources: [
             { signalId: FIRST_SIGNAL_ID, resources: { nodeKey: SIGNAL_NODE, mast: 1, trackCircuits: [1] } },
             { signalId: SECOND_SIGNAL_ID, resources: { nodeKey: SIGNAL_NODE, mast: 2, trackCircuits: [] } },
           ],
@@ -372,7 +438,7 @@ describe('Add a second block to a saved facility (E3-T1)', () => {
     expect(record.signals[0].resources).toEqual({ nodeKey: SIGNAL_NODE, mast: 1, trackCircuits: [1] });
     expect(record.signals[1].resources).toEqual({ nodeKey: SIGNAL_NODE, mast: 2, trackCircuits: [] });
     expect(channelsStore.channels.find((c) => c.id === SAVED_SIGNAL_CHANNEL_ID)?.binding).toEqual({
-      kind: 'signalLccRgOutputs',
+      kind: 'signalLccOutputs',
       nodeKey: SIGNAL_NODE,
     });
     expect(facilitiesStore.logicPlacement[0].groups.map((g) => [g.signalId, g.first, g.length])).toEqual([

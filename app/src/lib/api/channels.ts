@@ -16,7 +16,7 @@ export type ChannelOwnership = 'hardware-owned' | 'user-owned';
 export type ChannelBinding =
   | { kind: 'connectorInput'; nodeKey: string; connector: string; input: number }
   | { kind: 'lampRow'; nodeKey: string; rowOrdinal: number }
-  | { kind: 'signalLccRgOutputs'; nodeKey: string };
+  | { kind: 'signalLccOutputs'; nodeKey: string };
 
 /** A single information channel in the layout inventory. */
 export interface InformationChannel {

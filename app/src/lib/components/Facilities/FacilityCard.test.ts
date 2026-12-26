@@ -93,7 +93,7 @@ describe('FacilityCard Automatic Block Signals (Spec 020 / E1a)', () => {
     role: 'signal-indication',
     style: 'two-driver-rg-signal',
     ownership: 'user-owned',
-    binding: { kind: 'signalLccRgOutputs', nodeKey: '020157000001' },
+    binding: { kind: 'signalLccOutputs', nodeKey: '020157000001' },
   };
   const absFacility: Facility = { facilityId: 'f-abs', templateId: 'automatic-block-signals', name: 'ABS East', slotBindings: { signals: [signal.id] } };
 
