@@ -2,7 +2,7 @@
 
 Branch: 024-abs-heads-both-directions
 Generated: 2026-12-25
-Status: 2/8 slices complete
+Status: 2/9 slices complete
 
 Source: [plan.md](plan.md) (Architecture Assessment), [spec.md](spec.md), [data-model.md](data-model.md), [contracts/tauri-ipc.md](contracts/tauri-ipc.md). Bench steps are in [quickstart.md](quickstart.md).
 
@@ -92,12 +92,15 @@ flowchart LR
 |---|---|---|---|---|
 | S1 | Name lamps by aspect and keep one lamp table | REFACTOR | None | done |
 | S2 | Build a three-LED searchlight facility | HITL (bench) | S1 | done |
-| S3 | Wire a head by picking a header | AFK | S2 | sketched |
+| F1 | Keep Wiring up to date when a check starts early | BUGFIX | S2 | sketched |
+| S3 | Wire a head by picking a header | AFK | S2 + F1 | sketched |
 | S4 | Offer color, position and color position lights | AFK, then bench | S2 + S3 | sketched |
 | S5 | Change a saved facility's signal type | AFK, then bench | S2 + S4 | sketched |
 | S6 | Prove two facilities sharing blocks | HITL (bench) | S3 + S4 | sketched |
 | S7 | Recognize a signal by run and block | HITL | S2 | sketched |
 | S8 | Signal both directions in one facility | AFK, then bench | S7 | sketched |
+
+F1 is a bug found while validating S2. It comes before S3 because both change what Wiring does.
 
 S4 waits for S3 because the Story 1 bench and the user guide use headers.
 
@@ -178,11 +181,32 @@ S4 waits for S3 because the Story 1 bench and the user guide use headers.
 
 **Validation (2026-12-26)**: The complete test runner passes (Vitest 2,451, app backend 217, bowties-core 831, `lcc-rs` all) and `npm run check` reports 0 errors. The user validated the behavior in the running app and on the bench. Signal 10 stayed dark at Clear because of a fault the user confirmed on pin 1 (H1-G) of that Signal LCC; the monitor log showed the correct aspect commands, and the board held the correct pins. Pins are picked one at a time; picking by header is S3.
 
+### F1: Keep Wiring up to date when a check starts early [BUGFIX]
+
+**Intent**: Wiring always shows the signals of the current blocks, however quickly the modeler opens it after an edit.
+**Boundary**: Orchestrator
+**Blocked by**: S2
+**Status**: sketched. Run it with `/bugfix`; the user asked for the fix on 2026-12-26 but has not yet been shown formal options.
+
+**Acceptance criteria**:
+- [ ] Opening Wiring before a pending preview arrives still shows the new signals once it does, with the correct wired count and the step marked as needing work
+- [ ] The wiring check runs again against the new preview, and a check started against the old one is ignored
+- [ ] A late reply to an older preview or check is still ignored, including after Cancel, Done, or opening another facility
+- [ ] A regression test in `blockSignalsEditorOrchestrator.test.ts` covers the race, and fails without the fix
+
+**Cause**: In `blockSignalsEditorOrchestrator.ts`, `refreshPreview` and `refreshCheck` both advance `requestGeneration`. `navigate('wiring')` calls `refreshCheck`, which runs when every signal in the *old* preview is wired. That makes the pending preview look out of date, so it is discarded. The bug predates S2.
+
+**Effect**: Confirmed on 2026-12-26 with a throwaway test: a wired one-block facility gains a second block, and Wiring opens before the preview arrives. The editor then has 2 blocks but 1 signal, says 1 of 1 wired, and marks Wiring complete. Done stays disabled with no reason shown. Reopening Wiring doesn't help, but any edit that refreshes the preview does. Not yet reproduced in the running app.
+
+**To reproduce in the app**: In `previewBlockSignals` (`app/src/lib/api/signaling.ts`), temporarily add `await new Promise((r) => setTimeout(r, 5000));` before the `return`. Edit a fully wired facility and let it load. Add a block, open Wiring within 5 seconds, and wait. Remove the line afterwards.
+
+**Recommended direction**: Give previews and checks separate generations, and run the check again when a preview is accepted. `finish`, `cancel` and starting another facility must still make both out of date.
+
 ### S3: Wire a head by picking a header [AFK]
 
 **Intent**: One click on H1 to H4 places all the lamps of a head.
 **Boundary**: Component → Store → Utils
-**Blocked by**: S2
+**Blocked by**: S2 + F1
 **Status**: sketched
 
 **Acceptance criteria**:
@@ -280,4 +304,4 @@ S4 waits for S3 because the Story 1 bench and the user guide use headers.
 
 <!-- Session: 2026-12-25 — Completed S1, validated by the user 2026-12-26. Next: S2 (HITL: present the architecture and decisions before tasking). -->
 
-<!-- Session: 2026-12-26 — Completed S2, validated by the user. Next: S3 (AFK). -->
+<!-- Session: 2026-12-26 — Completed S2, validated by the user, and committed. Next: F1 (run it with /bugfix), then S3 (AFK). -->
