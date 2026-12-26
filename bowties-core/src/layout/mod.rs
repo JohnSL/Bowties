@@ -19,6 +19,7 @@ pub mod facilities;
 pub mod io;
 pub(crate) mod journal;
 pub mod known_layouts;
+pub mod layout_values;
 pub mod manifest;
 pub mod node_snapshot;
 pub mod pending_changes;

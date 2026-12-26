@@ -15,6 +15,7 @@ use lcc_rs::peer_session_registry::PeerSessionRegistry;
 use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot, Semaphore};
 
+use crate::layout::layout_values::LiveValues;
 use crate::node_tree::NodeConfigTree;
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -66,6 +67,14 @@ pub enum ProxyMessage {
     },
     UpdateConfigTree {
         update_fn: Box<dyn FnOnce(&mut NodeConfigTree) + Send>,
+    },
+
+    // ── Live values (spec 023, S5/D2) ─────────────────────────────────────
+    SetLiveValues {
+        values: LiveValues,
+    },
+    GetLiveValues {
+        reply: oneshot::Sender<LiveValues>,
     },
 
     // ── Status updates (external — from EventRouter or commands) ──────────
@@ -126,7 +135,9 @@ pub struct LiveNodeProxy {
     last_seen: chrono::DateTime<chrono::Utc>,
     last_verified: Option<chrono::DateTime<chrono::Utc>>,
 
-
+    // Values of fields excluded from the layout, as last read (spec 023,
+    // S5/D2). Held here only, so they end with the proxy.
+    live_values: LiveValues,
 
     // In-flight SNIP query: Some(waiters) while a network query is running
     snip_waiters: Option<Vec<oneshot::Sender<SnipResult>>>,
@@ -176,6 +187,7 @@ impl LiveNodeProxy {
             connection_status: ConnectionStatus::Connected,
             last_seen: chrono::Utc::now(),
             last_verified: None,
+            live_values: LiveValues::default(),
             snip_waiters: None,
             pip_waiters: None,
         };
@@ -249,6 +261,14 @@ impl LiveNodeProxy {
                     // No-op: tree ownership moved to LayoutState.
                 }
 
+                // ── Live values ──────────────────────────────────────────
+                ProxyMessage::SetLiveValues { values } => {
+                    self.live_values = values;
+                }
+                ProxyMessage::GetLiveValues { reply } => {
+                    let _ = reply.send(self.live_values.clone());
+                }
+
                 // ── External state updates ───────────────────────────────
                 ProxyMessage::UpdateAlias { alias } => {
                     self.alias = alias;
@@ -264,6 +284,9 @@ impl LiveNodeProxy {
                 }
                 ProxyMessage::UpdateConnectionStatus { status, last_verified } => {
                     self.connection_status = status;
+                    if status == ConnectionStatus::NotResponding {
+                        self.live_values = LiveValues::default();
+                    }
                     if let Some(lv) = last_verified {
                         self.last_verified = Some(lv);
                         self.last_seen = lv;
@@ -278,6 +301,8 @@ impl LiveNodeProxy {
                     self.snip_status = SNIPStatus::Unknown;
                     self.pip_flags = None;
                     self.pip_status = PIPStatus::Unknown;
+                    // A restarted board's old readings are not current.
+                    self.live_values = LiveValues::default();
                     // CDI XML, config values, and config tree are all backed
                     // by NV memory — they survive a node reboot and stay
                     // valid across reinit.  Clearing them here would force
@@ -476,6 +501,23 @@ impl LiveNodeProxyHandle {
         reply_rx
             .await
             .map_err(|_| "NodeProxy actor stopped".to_string())
+    }
+
+    /// Replace the board's live values with those of a new complete read.
+    pub async fn set_live_values(&self, values: LiveValues) -> Result<(), String> {
+        self.tx
+            .send(ProxyMessage::SetLiveValues { values })
+            .await
+            .map_err(|_| "NodeProxy actor stopped".to_string())
+    }
+
+    /// The board's live values; empty when there are none or the actor has stopped.
+    pub async fn get_live_values(&self) -> LiveValues {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        if self.tx.send(ProxyMessage::GetLiveValues { reply: reply_tx }).await.is_err() {
+            return LiveValues::default();
+        }
+        reply_rx.await.unwrap_or_default()
     }
 
     /// Update SNIP data in the proxy's cache (external update, e.g. from EventRouter).
@@ -681,6 +723,22 @@ impl NodeProxyHandle {
         }
     }
 
+    /// Replace the board's live values (live nodes only).
+    pub async fn set_live_values(&self, values: LiveValues) -> Result<(), String> {
+        match self {
+            Self::Live(h) => h.set_live_values(values).await,
+            Self::Synthesized(_) => Err("A synthesized node has no live values".into()),
+        }
+    }
+
+    /// The board's live values; always empty for a placeholder.
+    pub async fn get_live_values(&self) -> LiveValues {
+        match self {
+            Self::Live(h) => h.get_live_values().await,
+            Self::Synthesized(_) => LiveValues::default(),
+        }
+    }
+
     /// Update SNIP data (external update, e.g. from EventRouter).
     pub async fn update_snip(
         &self,
@@ -748,6 +806,9 @@ impl NodeProxyHandle {
 mod tests {
     use super::*;
     use std::collections::HashMap;
+    use crate::layout::layout_values::tests::{leaf_mut, set_int, status_tree};
+    use crate::layout::layout_values::{overlay_live_values, split_live_values};
+    use crate::node_tree::ConfigValue;
 
     /// Create a dummy TransportHandle that doesn't connect to anything.
     fn dummy_transport_handle() -> TransportHandle {
@@ -958,5 +1019,67 @@ mod tests {
 
         proxy.shutdown().await;
         actor.shutdown().await;
+    }
+
+    // ── Spec 023 S5: live values ──────────────────────────────────────────
+
+    fn live_volts(volts: i64) -> LiveValues {
+        let mut tree = status_tree();
+        set_int(&mut tree, "Volts", volts);
+        split_live_values(&mut tree)
+    }
+
+    async fn served_volts(proxy: &NodeProxyHandle) -> Option<ConfigValue> {
+        let mut tree = status_tree();
+        overlay_live_values(&mut tree, &proxy.get_live_values().await);
+        leaf_mut(&mut tree, "Volts").value.clone()
+    }
+
+    #[tokio::test]
+    async fn live_values_are_held_until_the_board_stops_responding_or_restarts() {
+        let node_id = NodeID::new([0x05, 0x02, 0x01, 0x02, 0x03, 0x00]);
+        let proxy = NodeProxyHandle::Live(LiveNodeProxy::spawn(node_id, 0x100, dummy_transport_handle(), 0x001));
+        let volts = |value| Some(ConfigValue::Int { value });
+        assert!(proxy.get_live_values().await.is_empty());
+
+        proxy.set_live_values(live_volts(14)).await.unwrap();
+        proxy.set_live_values(live_volts(15)).await.unwrap();
+        assert_eq!(served_volts(&proxy).await, volts(15));
+
+        // A new read replaces them whole, even when it has none.
+        proxy.set_live_values(LiveValues::default()).await.unwrap();
+        assert!(proxy.get_live_values().await.is_empty());
+
+        proxy.set_live_values(live_volts(14)).await.unwrap();
+        proxy.update_alias(0x200).await.unwrap();
+        proxy.update_snip(None, SNIPStatus::Complete).await.unwrap();
+        proxy.update_pip(None, PIPStatus::Complete).await.unwrap();
+        proxy.update_connection_status(ConnectionStatus::Connected, None).await.unwrap();
+        assert_eq!(served_volts(&proxy).await, volts(14));
+
+        proxy.update_connection_status(ConnectionStatus::NotResponding, None).await.unwrap();
+        assert!(proxy.get_live_values().await.is_empty());
+
+        proxy.set_live_values(live_volts(14)).await.unwrap();
+        proxy.node_reinitialised().await.unwrap();
+        assert!(proxy.get_live_values().await.is_empty());
+
+        // The proxy's end ends them.
+        proxy.set_live_values(live_volts(14)).await.unwrap();
+        proxy.shutdown().await;
+        assert!(proxy.get_live_values().await.is_empty());
+        assert!(proxy.set_live_values(live_volts(14)).await.is_err());
+
+        let placeholder = NodeProxyHandle::Synthesized(SynthesizedNodeProxy {
+            node_key: "placeholder:1".into(),
+            profile_stem: "stem".into(),
+            snip: None,
+            cdi_data: None,
+            cdi_parsed: None,
+            config_tree: None,
+            producer_identified_events: Vec::new(),
+        });
+        assert!(placeholder.set_live_values(live_volts(14)).await.is_err());
+        assert!(placeholder.get_live_values().await.is_empty());
     }
 }

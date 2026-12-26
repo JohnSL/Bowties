@@ -1472,7 +1472,7 @@ pub(crate) fn get_node_display_name(node: &lcc_rs::DiscoveredNode) -> String {
 
 /// A configurable CDI element together with its resolved absolute memory location.
 /// Produced by [`extract_all_elements_with_addresses`].
-pub(crate) struct ElementWithAddress<'a> {
+struct ElementWithAddress<'a> {
     /// Absolute byte address to use in a `read_memory` call.
     address: u32,
     /// Declared size of the element in bytes.
@@ -1533,7 +1533,7 @@ fn process_elements<'a>(
 
 /// Recursively extract all configurable elements from CDI with their absolute
 /// memory addresses (T050).
-pub(crate) fn extract_all_elements_with_addresses<'a>(
+fn extract_all_elements_with_addresses<'a>(
     cdi: &'a lcc_rs::cdi::Cdi,
 ) -> Vec<ElementWithAddress<'a>> {
     let mut results = Vec::new();
@@ -1552,23 +1552,38 @@ pub(crate) fn extract_all_elements_with_addresses<'a>(
 // Spec 007: Unified Node Tree Command
 // ============================================================================
 
-/// Return the unified configuration tree for a single node.
-///
-/// If a tree has already been built (e.g. after `read_all_config_values`),
-/// the cached version is returned.  Otherwise a fresh tree is built from
-/// the CDI parse cache and stored for future use.  Config values and event
-/// roles are *not* merged here — that happens inside `read_all_config_values`.
+/// Return the unified configuration tree for a single node: the layout's tree
+/// with the board's live values overlaid (spec 023, S5/D2).
 #[tauri::command]
 pub async fn get_node_tree(
     state: tauri::State<'_, AppState>,
     app_handle: tauri::AppHandle,
     node_id: String,
 ) -> Result<crate::node_tree::NodeConfigTree, String> {
+    // The single join point: every path of `layout_node_tree` passes here.
+    let tree = layout_node_tree(&state, &app_handle, &node_id).await?;
+    let key = crate::node_key::NodeKey::parse(&node_id)
+        .map_err(|e| format!("InvalidNodeKey: {}", e))?;
+    let proxy = state.node_registry.get_by_node_key(&key).await;
+    Ok(crate::live_values::with_live_values(tree, proxy.as_ref()).await)
+}
+
+/// The tree for a single node without live values.
+///
+/// If a tree has already been built (e.g. after `read_all_config_values`),
+/// the cached version is returned.  Otherwise a fresh tree is built from
+/// the CDI parse cache and stored for future use.  Config values and event
+/// roles are *not* merged here — that happens inside `read_all_config_values`.
+async fn layout_node_tree(
+    state: &tauri::State<'_, AppState>,
+    app_handle: &tauri::AppHandle,
+    node_id: &str,
+) -> Result<crate::node_tree::NodeConfigTree, String> {
     // S4 (Spec 014, ADR-0008 / ADR-0010): the `node_id` parameter is a NodeKey —
     // either a canonical 12-hex LCC NodeID or a `placeholder:<uuidv4>`. The
     // IPC parameter name stays `node_id` because IPC field names are part of
     // the public contract; semantically it is a NodeKey throughout.
-    let node_key = &node_id;
+    let node_key = node_id;
     let parsed_key = crate::node_key::NodeKey::parse(node_key)
         .map_err(|e| format!("InvalidNodeKey: {}", e))?;
 
@@ -1594,13 +1609,13 @@ pub async fn get_node_tree(
         if needs_profile {
             // Apply profile annotation: build outside write lock since
             // get_cdi_from_cache acquires layout_state.read().
-            let profile_data = if let Ok(cdi) = get_cdi_from_cache(node_key, &app_handle, &state).await {
+            let profile_data = if let Ok(cdi) = get_cdi_from_cache(node_key, app_handle, state).await {
                 if let Some(identity) = &cdi.identification {
                     let manufacturer = identity.manufacturer.as_deref().unwrap_or("");
                     let model = identity.model.as_deref().unwrap_or("");
                     if !manufacturer.is_empty() || !model.is_empty() {
                         crate::profile::load_profile(
-                            manufacturer, model, &cdi, &app_handle, &state.profiles,
+                            manufacturer, model, &cdi, app_handle, &state.profiles,
                         ).await.map(|profile| (cdi, profile))
                     } else {
                         None
@@ -1617,13 +1632,13 @@ pub async fn get_node_tree(
                 if let Some(existing) = ls.config_tree(&parsed_key) {
                     let needs_annotation = !existing.profile_applied;
                     if let (true, Some((cdi, profile))) = (needs_annotation, &profile_data) {
-                        let shared_daughterboards = crate::profile::load_shared_daughterboards(&app_handle).await;
-                        let selections = active_node_mode_selections(&state, &node_id).await;
+                        let shared_daughterboards = crate::profile::load_shared_daughterboards(app_handle).await;
+                        let selections = active_node_mode_selections(state, node_id).await;
                         ls.annotate_trees(&parsed_key, |tree| {
                             if !tree.profile_applied {
                                 apply_profile_metadata_to_tree(
                                     tree,
-                                    &node_id,
+                                    node_id,
                                     profile,
                                     shared_daughterboards.as_ref(),
                                     cdi,
@@ -1675,7 +1690,7 @@ pub async fn get_node_tree(
             format!("MissingProfileStem: placeholder '{node_key}' has no profile_stem in snapshot")
         })?;
         let proxy = crate::placeholder::reconstitute(
-            node_key, profile_stem, &app_handle, &state,
+            node_key, profile_stem, app_handle, state,
         ).await?;
         let handle = crate::node_proxy::NodeProxyHandle::Synthesized(proxy);
         let tree = handle.get_config_tree().await?.ok_or_else(|| {
@@ -1688,7 +1703,7 @@ pub async fn get_node_tree(
     // ── Real node: not in LayoutState or registry ─────────────────────
 
     // Build from CDI
-    let cdi = get_cdi_from_cache(node_key, &app_handle, &state).await?;
+    let cdi = get_cdi_from_cache(node_key, app_handle, state).await?;
     let mut tree = crate::node_tree::build_node_config_tree(node_key, &cdi);
 
     // Apply structure profile if available
@@ -1700,14 +1715,14 @@ pub async fn get_node_tree(
                 manufacturer,
                 model,
                 &cdi,
-                &app_handle,
+                app_handle,
                 &state.profiles,
             ).await {
-                let shared_daughterboards = crate::profile::load_shared_daughterboards(&app_handle).await;
-                let selections = active_node_mode_selections(&state, &node_id).await;
+                let shared_daughterboards = crate::profile::load_shared_daughterboards(app_handle).await;
+                let selections = active_node_mode_selections(state, node_id).await;
                 let report = apply_profile_metadata_to_tree(
                     &mut tree,
-                    &node_id,
+                    node_id,
                     &profile,
                     shared_daughterboards.as_ref(),
                     &cdi,
@@ -1760,7 +1775,15 @@ pub(crate) fn apply_profile_metadata_to_tree(
     report
 }
 
-/// Profile inputs for annotating a freshly read tree, resolved before taking
+/// What it takes to annotate a tree: the profile, the node's Configuration
+/// Mode selections, and the shared daughterboard library.
+pub(crate) type ProfileInputs = (
+    crate::profile::StructureProfile,
+    std::collections::BTreeMap<String, String>,
+    Option<crate::profile::SharedDaughterboardLibrary>,
+);
+
+/// Profile inputs for one node of the active layout, resolved before taking
 /// the layout write lock (`load_profile` may touch disk). `None` when the node
 /// has no usable identification or no profile.
 pub(crate) async fn load_profile_inputs(
@@ -1768,11 +1791,19 @@ pub(crate) async fn load_profile_inputs(
     node_id: &str,
     app_handle: &tauri::AppHandle,
     state: &crate::state::AppState,
-) -> Option<(
-    crate::profile::StructureProfile,
-    std::collections::BTreeMap<String, String>,
-    Option<crate::profile::SharedDaughterboardLibrary>,
-)> {
+) -> Option<ProfileInputs> {
+    let selections = active_node_mode_selections(state, node_id);
+    load_profile_inputs_with(cdi, selections, app_handle, state).await
+}
+
+/// [`load_profile_inputs`] with the caller's source of mode selections, which
+/// is awaited only when there is a profile.
+pub(crate) async fn load_profile_inputs_with(
+    cdi: &lcc_rs::cdi::Cdi,
+    selections: impl std::future::Future<Output = std::collections::BTreeMap<String, String>>,
+    app_handle: &tauri::AppHandle,
+    state: &crate::state::AppState,
+) -> Option<ProfileInputs> {
     let identity = cdi.identification.as_ref()?;
     let manufacturer = identity.manufacturer.as_deref().unwrap_or("");
     let model = identity.model.as_deref().unwrap_or("");
@@ -1781,7 +1812,7 @@ pub(crate) async fn load_profile_inputs(
     }
     let profile =
         crate::profile::load_profile(manufacturer, model, cdi, app_handle, &state.profiles).await?;
-    let selections = active_node_mode_selections(state, node_id).await;
+    let selections = selections.await;
     let shared = crate::profile::load_shared_daughterboards(app_handle).await;
     Some((profile, selections, shared))
 }
@@ -1829,7 +1860,7 @@ struct ReadItem {
 }
 
 /// Output of [`build_read_plan`].
-pub(crate) struct ReadPlan {
+struct ReadPlan {
     /// Flat list of read-ready items (large elements split into 64-byte chunks).
     items: Vec<ReadItem>,
     /// Groups of `items` indices to read in a single session `read_memory` call.
@@ -1845,7 +1876,7 @@ pub(crate) struct ReadPlan {
 /// planner (`bowties_core::sync::read_plan`): items in one address space with a
 /// gap of 8 bytes or less, whose combined span fits within 64 bytes, share a
 /// batch read (gap bytes are read and discarded).
-pub(crate) fn build_read_plan(all_elements: &[ElementWithAddress<'_>]) -> ReadPlan {
+fn build_read_plan(all_elements: &[ElementWithAddress<'_>]) -> ReadPlan {
     let mut multi_chunk_indices = std::collections::BTreeSet::new();
     let mut items: Vec<ReadItem> = Vec::new();
 
@@ -1984,7 +2015,7 @@ async fn read_memory_with_retry(
 /// short reply and no missing chunk. A decode failure does not make the read
 /// incomplete because the tree is built from the raw bytes.
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn read_config_stage(
+async fn read_config_stage(
     state: &AppState,
     session_handle: &lcc_rs::PeerSessionHandle,
     token: &crate::config_read_guard::ConfigReadToken,
@@ -2274,6 +2305,43 @@ pub(crate) async fn read_config_stage(
     }
 }
 
+/// One board's configuration read: what the CDI says to read and how. The only
+/// way into the read stage, shared by the first read, the re-read and the
+/// layout comparison. Two steps, so a caller can see the element count before
+/// anything is read.
+pub(crate) struct BoardRead<'a> {
+    elements: Vec<ElementWithAddress<'a>>,
+    plan: ReadPlan,
+}
+
+impl<'a> BoardRead<'a> {
+    pub(crate) fn new(cdi: &'a lcc_rs::cdi::Cdi) -> Self {
+        let elements = extract_all_elements_with_addresses(cdi);
+        let plan = build_read_plan(&elements);
+        BoardRead { elements, plan }
+    }
+
+    pub(crate) fn total_elements(&self) -> usize {
+        self.elements.len()
+    }
+
+    /// Run the read stage (see [`read_config_stage`]).
+    pub(crate) async fn run(
+        self,
+        state: &AppState,
+        session: &lcc_rs::PeerSessionHandle,
+        token: &crate::config_read_guard::ConfigReadToken,
+        node_name: &str,
+        timeout: u64,
+        on_progress: impl Fn(usize, usize, u8, ProgressStatus),
+    ) -> crate::config_read::ReadBuffer {
+        read_config_stage(
+            state, session, token, node_name, &self.elements, self.plan, timeout, on_progress,
+        )
+        .await
+    }
+}
+
 /// Read all configuration values from a node with progress tracking (T051)
 #[tauri::command]
 pub async fn read_all_config_values(
@@ -2314,9 +2382,9 @@ pub async fn read_all_config_values(
     // Get CDI from cache
     let cdi = get_cdi_from_cache(&node_id, &app_handle, &state).await?;
     
-    // Extract all elements with addresses (T050)
-    let all_elements = extract_all_elements_with_addresses(&cdi);
-    let total_count = all_elements.len();
+    // Plan the read (T050)
+    let board_read = BoardRead::new(&cdi);
+    let total_count = board_read.total_elements();
     
     if total_count == 0 {
         return Ok(ReadAllConfigValuesResponse {
@@ -2347,14 +2415,11 @@ pub async fn read_all_config_values(
     let session_handle = state.peer_session(parsed_node_id).await?;
 
     // READ STAGE: no layout writes, no tree events.
-    let plan = build_read_plan(&all_elements);
-    let mut buffer = read_config_stage(
+    let mut buffer = board_read.run(
         state.inner(),
         &session_handle,
         &read_guard,
         &node_name,
-        &all_elements,
-        plan,
         timeout,
         |elements_read, elements_failed, percentage, status| {
             let _ = app_handle.emit("config-read-progress", ReadProgressUpdate {
@@ -2408,30 +2473,31 @@ pub async fn read_all_config_values(
         // (get_node_tree does the same; load_profile may touch disk).
         let profile_inputs = load_profile_inputs(&cdi, &node_id, &app_handle, &state).await;
 
-        let mut layout_guard = state.layout_write().await;
-        if let Some(ls) = layout_guard.as_mut() {
-            let ctx = profile_inputs
-                .as_ref()
-                .map(|(profile, selections, shared)| (profile, selections, shared.as_ref()));
-            let committed = crate::config_read::commit_first_read(
-                ls,
-                &node_key_parsed,
-                &node_id,
-                &cdi,
-                &buffer,
-                ctx,
-                &chrono::Utc::now().to_rfc3339(),
-            );
-            if committed {
-                if let Some(tree) = ls.config_tree(&node_key_parsed) {
-                    let leaf_count = crate::node_tree::count_leaves(tree);
-                    eprintln!("[node_tree] node {} — tree installed from {} values ({} leaves total)",
-                        node_id, success_count, leaf_count);
-
-                    // Emit node-tree-updated event so the frontend can refresh.
-                    emit_node_tree_updated(&app_handle, &node_id, leaf_count);
-                }
-            }
+        let committed = {
+            let mut layout_guard = state.layout_write().await;
+            layout_guard.as_mut().and_then(|ls| {
+                let ctx = profile_inputs
+                    .as_ref()
+                    .map(|(profile, selections, shared)| (profile, selections, shared.as_ref()));
+                let live = crate::config_read::commit_first_read(
+                    ls,
+                    &node_key_parsed,
+                    &node_id,
+                    &cdi,
+                    &buffer,
+                    ctx,
+                    &chrono::Utc::now().to_rfc3339(),
+                )?;
+                let tree = ls.config_tree(&node_key_parsed)?;
+                Some((live, crate::node_tree::count_leaves(tree)))
+            })
+        };
+        // Outside the lock: hand over the live values, then have the editor reload.
+        if let Some((live, leaf_count)) = committed {
+            crate::live_values::store_live_values(&state.node_registry, &node_key_parsed, live).await;
+            eprintln!("[node_tree] node {} — tree installed from {} values ({} leaves total)",
+                node_id, success_count, leaf_count);
+            emit_node_tree_updated(&app_handle, &node_id, leaf_count);
         }
     }
 
@@ -2986,93 +3052,8 @@ pub async fn get_card_elements(
 }
 
 // ============================================================================
-// Spec 007: Write Configuration Value Commands
+// Action elements
 // ============================================================================
-
-/// Response returned by `write_config_value`.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WriteResponse {
-    pub address: u32,
-    pub space: u8,
-    pub success: bool,
-    pub error_code: Option<u16>,
-    pub error_message: Option<String>,
-    pub retry_count: u32,
-}
-
-/// Write a raw byte array to a node's configuration memory.
-///
-/// # Arguments
-/// * `node_id`  — dotted-hex node identifier (e.g. `"02.01.57.00.00.01"`)
-/// * `address`  — absolute memory address within the address space
-/// * `space`    — address space byte (e.g. `0xFD` for Configuration)
-/// * `data`     — raw bytes to write (1–64 bytes per call)
-#[tauri::command]
-pub async fn write_config_value(
-    state: tauri::State<'_, AppState>,
-    node_id: String,
-    address: u32,
-    space: u8,
-    data: Vec<u8>,
-) -> Result<WriteResponse, String> {
-    // Parse node ID
-    let parsed_node_id = lcc_rs::NodeID::from_hex_string(&node_id)
-        .map_err(|e| format!("Invalid node ID: {}", e))?;
-
-    // Resolve the per-peer session handle (S4: writes serialise through the
-    // peer session).
-    let session_handle = state.peer_session(parsed_node_id).await?;
-
-    // Perform write
-    match session_handle.write_memory(space, address, data, lcc_rs::constants::WRITE_MEMORY_TIMEOUT_MS).await {
-        Ok(()) => Ok(WriteResponse {
-            address,
-            space,
-            success: true,
-            error_code: None,
-            error_message: None,
-            retry_count: 0,
-        }),
-        Err(e) => Ok(WriteResponse {
-            address,
-            space,
-            success: false,
-            error_code: None,
-            error_message: Some(e.to_string()),
-            retry_count: 0,
-        }),
-    }
-}
-
-/// Send an Update Complete datagram to a node after writing configuration.
-///
-/// Per OpenLCB S-9.7.4.2 §4.23 — nodes use this as a signal to reload
-/// their configuration from memory and apply changes.
-#[tauri::command]
-pub async fn send_update_complete(
-    state: tauri::State<'_, AppState>,
-    node_id: String,
-) -> Result<(), String> {
-    // Parse node ID
-    let parsed_node_id = lcc_rs::NodeID::from_hex_string(&node_id)
-        .map_err(|e| format!("Invalid node ID: {}", e))?;
-
-    // Get connection arc
-    let connection = state.connection_arc().await
-        .ok_or("Not connected to network")?;
-
-    // Get node alias from proxy
-    let proxy = state.node_registry.get(&parsed_node_id).await
-        .ok_or_else(|| format!("Node not found: {}", node_id))?;
-    let alias = proxy.alias();
-
-    // Send update complete
-    let mut conn = connection.lock().await;
-    conn.send_update_complete(alias)
-        .await
-        .map_err(|e| format!("Failed to send update complete: {}", e))
-}
 
 /// Write an action element's trigger value to a node's memory space.
 /// This is a fire-once write that does not go through Pending Changes.
@@ -4063,6 +4044,7 @@ mod node_key_lookup_tests {
                     hint_slider: None,
                     hint_radio: false,
                     read_only: false,
+                    excluded_from_layout: false,
                 })],
             }],
         }

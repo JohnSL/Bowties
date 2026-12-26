@@ -1,0 +1,17 @@
+schemaVersion: "2.0"
+
+# Structure profile for the TCS LT-50.
+#
+# The board updates the Status fields itself, so they are read-only and are not
+# saved in the layout.
+# There is intentionally no bundled CDI, so the board is not offered in the
+# Add board picker.
+
+nodeType:
+  manufacturer: "Train Control Systems (TCS)"
+  model: "LT-50"
+
+fieldAccess:
+  - fieldPath: "Status"
+    readOnly: true
+    excludedFromLayout: true

@@ -258,6 +258,7 @@ pub(crate) mod tests {
             hint_slider: None,
             hint_radio: false,
             read_only: false,
+            excluded_from_layout: false,
         });
         NodeConfigTree {
             node_id: "05.01.01.01.FF.01".to_string(),
@@ -385,6 +386,7 @@ pub(crate) mod tests {
             hint_slider: None,
             hint_radio: false,
             read_only: false,
+            excluded_from_layout: false,
         })
     }
 

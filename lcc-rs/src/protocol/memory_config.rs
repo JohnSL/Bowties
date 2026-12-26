@@ -224,6 +224,113 @@ impl MemoryConfigCmd {
         }
     }
 
+    /// Match a datagram against the read of `space` at `address`.
+    ///
+    /// Identity is decided before outcome: a success or failure is reported
+    /// only for a reply that names the requested space and address. As in
+    /// JMRI `MemoryConfigurationService` (`compareResponse` runs before the
+    /// failure bit is examined), anything else is [`ReadReplyMatch::NotOurs`].
+    ///
+    /// # Errors
+    /// The datagram is a read reply but cannot be parsed, so its identity
+    /// cannot be established.
+    pub fn match_read_reply(
+        datagram: &[u8],
+        space: u8,
+        address: u32,
+    ) -> Result<ReadReplyMatch> {
+        if !matches!(datagram, [0x20, command, ..] if command & 0xF0 == 0x50) {
+            return Ok(ReadReplyMatch::NotOurs);
+        }
+
+        let (reply_space, reply_address, outcome) = match Self::parse_read_reply(datagram)? {
+            ReadReply::Success { address, space, data } => {
+                (space, address, ReadReplyMatch::Success { data })
+            }
+            ReadReply::Failed { address, space, error_code, message } => {
+                (space, address, ReadReplyMatch::Failed { error_code, message })
+            }
+        };
+
+        if reply_space.value() != space || reply_address != address {
+            return Ok(ReadReplyMatch::NotOurs);
+        }
+        Ok(outcome)
+    }
+
+    /// Parse a write reply datagram (S-9.7.4.2 section 4.9).
+    ///
+    /// ```text
+    /// [0x20, 0x10 | 0x18 (failed) | space bits, addr(4 BE),
+    ///  space byte (only when the space bits are 0),
+    ///  error_code(2 BE, failure only), optional UTF-8 message]
+    /// ```
+    ///
+    /// The low two bits of the command select the space exactly as in
+    /// [`Self::parse_read_reply`].
+    pub fn parse_write_reply(data: &[u8]) -> Result<WriteReply> {
+        if data.len() < 6 {
+            return Err(Error::Protocol(format!(
+                "Write reply too short: {} bytes",
+                data.len()
+            )));
+        }
+
+        if data[0] != 0x20 {
+            return Err(Error::Protocol(format!(
+                "Invalid memory config command byte: 0x{:02X}",
+                data[0]
+            )));
+        }
+
+        let command = data[1];
+
+        // Must be a write reply command (0x1x)
+        if (command & 0xF0) != 0x10 {
+            return Err(Error::Protocol(format!(
+                "Not a write reply command: 0x{:02X}",
+                command
+            )));
+        }
+
+        let address = u32::from_be_bytes([data[2], data[3], data[4], data[5]]);
+
+        // Offset of the first byte after the address (and space byte, if any).
+        let (space, offset) = match command & 0x03 {
+            0x01 => (AddressSpace::Configuration, 6),
+            0x02 => (AddressSpace::AllMemory, 6),
+            0x03 => (AddressSpace::Cdi, 6),
+            _ => {
+                if data.len() < 7 {
+                    return Err(Error::Protocol("Generic format write reply too short".into()));
+                }
+                let space = match data[6] {
+                    0xFB => AddressSpace::AcdiUser,
+                    0xFC => AddressSpace::AcdiManufacturer,
+                    0xFD => AddressSpace::Configuration,
+                    0xFE => AddressSpace::AllMemory,
+                    0xFF => AddressSpace::Cdi,
+                    b => AddressSpace::Other(b),
+                };
+                (space, 7)
+            }
+        };
+
+        // Bit 3 (0x08) indicates failure
+        if (command & 0x08) == 0 {
+            return Ok(WriteReply::Success { address, space });
+        }
+
+        if data.len() < offset + 2 {
+            return Err(Error::Protocol("Missing error code in failed write reply".into()));
+        }
+        let error_code = u16::from_be_bytes([data[offset], data[offset + 1]]);
+        let message = String::from_utf8_lossy(&data[offset + 2..])
+            .trim_end_matches('\0')
+            .to_string();
+        Ok(WriteReply::Failed { address, space, error_code, message })
+    }
+
     /// Build a write command datagram.
     ///
     /// Mirrors `build_read()` but uses write command bytes (0x00-0x03 instead of 0x40-0x43)
@@ -338,7 +445,7 @@ impl MemoryConfigCmd {
     /// [`Self::parse_read_reply`] consumes:
     ///
     /// ```text
-    /// [0x20, reply_cmd, addr(4 BE), payload...]
+    /// [0x20, reply_cmd, addr(4 BE), space byte (generic format only), payload...]
     /// ```
     ///
     /// where `reply_cmd` is `space.command_flag() + 0x10` — Configuration
@@ -357,10 +464,7 @@ impl MemoryConfigCmd {
         address: u32,
         payload: &[u8],
     ) -> Vec<u8> {
-        let reply_cmd = space.command_flag() + 0x10;
-        let addr = address.to_be_bytes();
-        let mut data = Vec::with_capacity(6 + payload.len());
-        data.extend_from_slice(&[0x20, reply_cmd, addr[0], addr[1], addr[2], addr[3]]);
+        let mut data = Self::read_reply_header(space.command_flag() + 0x10, space, address);
         data.extend_from_slice(payload);
         data
     }
@@ -372,7 +476,8 @@ impl MemoryConfigCmd {
     /// [`Self::parse_read_reply`] consumes:
     ///
     /// ```text
-    /// [0x20, reply_cmd | 0x08, addr(4 BE), error_code(2 BE)]
+    /// [0x20, reply_cmd | 0x08, addr(4 BE), space byte (generic format only),
+    ///  error_code(2 BE)]
     /// ```
     ///
     /// where `reply_cmd | 0x08` is the failure flag applied to the same
@@ -388,14 +493,20 @@ impl MemoryConfigCmd {
         address: u32,
         error_code: u16,
     ) -> Vec<u8> {
-        let reply_cmd = space.command_flag() + 0x18;
-        let addr = address.to_be_bytes();
-        let err = error_code.to_be_bytes();
-        vec![
-            0x20, reply_cmd,
-            addr[0], addr[1], addr[2], addr[3],
-            err[0], err[1],
-        ]
+        let mut data = Self::read_reply_header(space.command_flag() + 0x18, space, address);
+        data.extend_from_slice(&error_code.to_be_bytes());
+        data
+    }
+
+    /// Bytes shared by success and failed read replies: command, address and,
+    /// in the generic format only, the address-space byte.
+    fn read_reply_header(reply_cmd: u8, space: AddressSpace, address: u32) -> Vec<u8> {
+        let mut data = vec![0x20, reply_cmd];
+        data.extend_from_slice(&address.to_be_bytes());
+        if space.command_flag() == 0x40 {
+            data.push(space.value());
+        }
+        data
     }
 }
 
@@ -468,6 +579,37 @@ pub enum ReadReply {
         data: Vec<u8>,
     },
     /// Failed read
+    Failed {
+        address: u32,
+        space: AddressSpace,
+        error_code: u16,
+        message: String,
+    },
+}
+
+/// Outcome of matching a datagram against the read request in flight.
+///
+/// Carries no address or space: a caller only sees a result once the reply has
+/// been identified as the answer to its own request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReadReplyMatch {
+    /// Not a read reply, or a reply to a different request.
+    NotOurs,
+    /// The request succeeded.
+    Success { data: Vec<u8> },
+    /// The peer reported that the request failed.
+    Failed { error_code: u16, message: String },
+}
+
+/// Write reply result (sent only after a reply-pending acknowledgement).
+#[derive(Debug, Clone)]
+pub enum WriteReply {
+    /// Successful write
+    Success {
+        address: u32,
+        space: AddressSpace,
+    },
+    /// Failed write
     Failed {
         address: u32,
         space: AddressSpace,
@@ -636,6 +778,72 @@ mod tests {
                 assert_eq!(message, "Err");
             }
             _ => panic!("Expected failed reply"),
+        }
+    }
+
+    // --- parse_write_reply tests ---
+
+    #[test]
+    fn test_parse_write_reply_success_embedded_and_generic() {
+        // (datagram, expected space) per S-9.7.4.2 section 4.9.
+        let cases: [(&[u8], AddressSpace); 4] = [
+            (&[0x20, 0x11, 0x00, 0x00, 0x01, 0x02], AddressSpace::Configuration),
+            (&[0x20, 0x12, 0x00, 0x00, 0x01, 0x02], AddressSpace::AllMemory),
+            (&[0x20, 0x13, 0x00, 0x00, 0x01, 0x02], AddressSpace::Cdi),
+            (&[0x20, 0x10, 0x00, 0x00, 0x01, 0x02, 0xFB], AddressSpace::AcdiUser),
+        ];
+        for (data, expected_space) in cases {
+            match MemoryConfigCmd::parse_write_reply(data) {
+                Ok(WriteReply::Success { address, space }) => {
+                    assert_eq!(address, 0x0102);
+                    assert_eq!(space, expected_space);
+                }
+                other => panic!("expected Success for {:02X?}, got {:?}", data, other),
+            }
+        }
+    }
+
+    #[test]
+    fn test_parse_write_reply_failed_embedded_and_generic() {
+        let cases: [(&[u8], AddressSpace, &str); 4] = [
+            (&[0x20, 0x19, 0x00, 0x00, 0x01, 0x02, 0x10, 0x83], AddressSpace::Configuration, ""),
+            (&[0x20, 0x19, 0x00, 0x00, 0x01, 0x02, 0x10, 0x83, b'N', b'o', 0x00], AddressSpace::Configuration, "No"),
+            (&[0x20, 0x18, 0x00, 0x00, 0x01, 0x02, 0xFB, 0x10, 0x83], AddressSpace::AcdiUser, ""),
+            (&[0x20, 0x18, 0x00, 0x00, 0x01, 0x02, 0xFB, 0x10, 0x83, b'N', b'o', 0x00], AddressSpace::AcdiUser, "No"),
+        ];
+        for (data, expected_space, expected_message) in cases {
+            match MemoryConfigCmd::parse_write_reply(data) {
+                Ok(WriteReply::Failed { address, space, error_code, message }) => {
+                    assert_eq!(address, 0x0102);
+                    assert_eq!(space, expected_space);
+                    assert_eq!(error_code, 0x1083);
+                    assert_eq!(message, expected_message);
+                }
+                other => panic!("expected Failed for {:02X?}, got {:?}", data, other),
+            }
+        }
+    }
+
+    #[test]
+    fn test_parse_write_reply_rejects_short_and_non_write_reply_data() {
+        let cases: [&[u8]; 8] = [
+            &[0x20, 0x11, 0x00, 0x00, 0x01],                         // truncated address
+            &[0x20, 0x10, 0x00, 0x00, 0x01, 0x02],                   // generic, no space byte
+            &[0x20, 0x19, 0x00, 0x00, 0x01, 0x02, 0x10],             // embedded failure, no code
+            &[0x20, 0x18, 0x00, 0x00, 0x01, 0x02, 0xFB, 0x10],       // generic failure, no code
+            &[0x20, 0x51, 0x00, 0x00, 0x01, 0x02],                   // read reply
+            &[0x20, 0x58, 0x00, 0x00, 0x01, 0x02, 0xFB, 0x10, 0x83], // failed read reply
+            &[0x20, 0x01, 0x00, 0x00, 0x01, 0x02],                   // write command, not a reply
+            &[0x30, 0x11, 0x00, 0x00, 0x01, 0x02],                   // not memory config
+        ];
+        for data in cases {
+            let result = MemoryConfigCmd::parse_write_reply(data);
+            assert!(
+                matches!(result, Err(Error::Protocol(_))),
+                "expected protocol error for {:02X?}, got {:?}",
+                data,
+                result
+            );
         }
     }
 
@@ -1064,5 +1272,58 @@ mod tests {
             }
             ReadReply::Success { .. } => panic!("Expected failure reply"),
         }
+    }
+
+    #[test]
+    fn test_build_read_reply_generic_space_round_trips() {
+        let success = MemoryConfigCmd::build_read_reply_success(AddressSpace::AcdiUser, 0x40, b"Name");
+        match MemoryConfigCmd::parse_read_reply(&success).unwrap() {
+            ReadReply::Success { address, space, data } => {
+                assert_eq!((address, space), (0x40, AddressSpace::AcdiUser));
+                assert_eq!(data, b"Name");
+            }
+            other => panic!("expected Success, got {:?}", other),
+        }
+
+        let failed = MemoryConfigCmd::build_read_reply_failed(AddressSpace::AcdiUser, 0x40, 0x1082);
+        match MemoryConfigCmd::parse_read_reply(&failed).unwrap() {
+            ReadReply::Failed { address, space, error_code, .. } => {
+                assert_eq!((address, space, error_code), (0x40, AddressSpace::AcdiUser, 0x1082));
+            }
+            other => panic!("expected Failed, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn test_match_read_reply_establishes_identity_before_outcome() {
+        use ReadReplyMatch::{Failed, NotOurs, Success};
+        let ok = |data: &[u8]| Success { data: data.to_vec() };
+        let failed = || Failed { error_code: 0x1082, message: String::new() };
+        // (datagram, requested space, expected); requested address is 0x40.
+        let cases: [(&[u8], u8, ReadReplyMatch); 13] = [
+            (&[0x20, 0x53, 0, 0, 0, 0x40, b'A'], 0xFF, ok(b"A")),
+            (&[0x20, 0x5B, 0, 0, 0, 0x40, 0x10, 0x82], 0xFF, failed()),
+            // Embedded and generic forms name the same space.
+            (&[0x20, 0x50, 0, 0, 0, 0x40, 0xFF, b'A'], 0xFF, ok(b"A")),
+            (&[0x20, 0x58, 0, 0, 0, 0x40, 0xFB, 0x10, 0x82], 0xFB, failed()),
+            // Another address, success or failure.
+            (&[0x20, 0x53, 0, 0, 0, 0x00, b'A'], 0xFF, NotOurs),
+            (&[0x20, 0x5B, 0, 0, 0, 0x00, 0x10, 0x82], 0xFF, NotOurs),
+            // Another space, success or failure.
+            (&[0x20, 0x51, 0, 0, 0, 0x40, b'A'], 0xFF, NotOurs),
+            (&[0x20, 0x59, 0, 0, 0, 0x40, 0x10, 0x82], 0xFF, NotOurs),
+            // Not a memory-config read reply.
+            (&[], 0xFF, NotOurs),
+            (&[0x20], 0xFF, NotOurs),
+            (&[0x30, 0x53, 0, 0, 0, 0x40], 0xFF, NotOurs),
+            (&[0x20, 0x13, 0, 0, 0, 0x40], 0xFF, NotOurs),
+            (&[0x20, 0x87, 0xFF, 0, 0, 0, 0x40, 0], 0xFF, NotOurs),
+        ];
+        for (datagram, space, expected) in cases {
+            let actual = MemoryConfigCmd::match_read_reply(datagram, space, 0x40).unwrap();
+            assert_eq!(actual, expected, "datagram {:02X?}", datagram);
+        }
+        // A read reply that cannot be parsed is an error, not someone else's.
+        assert!(MemoryConfigCmd::match_read_reply(&[0x20, 0x53, 0, 0], 0xFF, 0x40).is_err());
     }
 }

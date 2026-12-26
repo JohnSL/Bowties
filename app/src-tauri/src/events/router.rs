@@ -3,10 +3,11 @@
 use lcc_rs::{TransportHandle, ReceivedMessage, MTI};
 use serde::Serialize;
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use crate::node_key::NodeKey;
 use crate::node_registry::NodeRegistry;
 use crate::traffic::DecodedMessage;
+use crate::state::AppState;
 use crate::diagnostics::{DiagStats, FrameRing, NodeDiscoveryStat, FRAME_RING_CAPACITY, FrameEntry};
 
 /// Event payloads sent to the frontend
@@ -287,7 +288,11 @@ impl EventRouter {
 
                 // Auto-register proxy and signal reinitialization
                 if let Ok(proxy) = registry.get_or_create(parsed_node_id, alias).await {
-                    let _ = proxy.node_reinitialised().await;
+                    // Old readings must leave the editor too.
+                    if crate::live_values::note_restarted(&proxy).await {
+                        let state = app.state::<AppState>();
+                        crate::live_values::emit_board_tree_updated(app, &state, &node_key).await;
+                    }
                 }
 
                 // Always emit node-discovered so new nodes get added

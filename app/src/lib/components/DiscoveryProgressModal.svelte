@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
+  import NodeProgressList from './NodeProgressList.svelte';
   import type { ReadProgressState, NodeReadState } from '$lib/api/types';
 
   /** Whether the modal is visible */
@@ -103,42 +104,7 @@
       <div class="dm-body">
         {#if showNodeList}
           <!-- Per-node progress list -->
-          <div class="dm-node-list">
-            {#each nodeReadStates as nodeState}
-              <div class="dm-node-row">
-                <span class="dm-node-name" title={nodeState.nodeId}>{nodeState.name}</span>
-                <div class="dm-node-bar-track">
-                  <div
-                    class="dm-node-bar"
-                    class:dm-node-bar-waiting={nodeState.status === 'waiting' || nodeState.status === 'no-cdi'}
-                    class:dm-node-bar-reading={nodeState.status === 'reading'}
-                    class:dm-node-bar-complete={nodeState.status === 'complete'}
-                    class:dm-node-bar-failed={nodeState.status === 'failed'}
-                    style="width: {nodeState.status === 'complete' ? 100 : nodeState.status === 'reading' ? nodeState.percentage : 0}%"
-                  ></div>
-                </div>
-                <span
-                  class="dm-node-badge"
-                  class:dm-badge-complete={nodeState.status === 'complete'}
-                  class:dm-badge-reading={nodeState.status === 'reading'}
-                  class:dm-badge-failed={nodeState.status === 'failed'}
-                  class:dm-badge-nocdi={nodeState.status === 'no-cdi'}
-                >
-                  {#if nodeState.status === 'waiting'}
-                    Waiting
-                  {:else if nodeState.status === 'reading'}
-                    {nodeState.percentage}%
-                  {:else if nodeState.status === 'complete'}
-                    ✓
-                  {:else if nodeState.status === 'failed'}
-                    Failed
-                  {:else if nodeState.status === 'no-cdi'}
-                    No CDI
-                  {/if}
-                </span>
-              </div>
-            {/each}
-          </div>
+          <NodeProgressList nodes={nodeReadStates} />
           {#if phase === 'building-catalog'}
             <p class="dm-phase-text">Identifying event roles and building catalog…</p>
             <div class="dm-bar-track" aria-hidden="true">
@@ -320,59 +286,4 @@
   .dm-wide {
     width: 500px;
   }
-
-  .dm-node-list {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    max-height: 320px;
-    overflow-y: auto;
-  }
-
-  .dm-node-row {
-    display: grid;
-    grid-template-columns: 1fr 100px 44px;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .dm-node-name {
-    font-size: 13px;
-    color: #334155;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    min-width: 0;
-  }
-
-  .dm-node-bar-track {
-    width: 100%;
-    height: 6px;
-    background: #e2e8f0;
-    border-radius: 3px;
-    overflow: hidden;
-  }
-
-  .dm-node-bar {
-    height: 100%;
-    border-radius: 3px;
-    transition: width 0.3s ease-out;
-  }
-
-  .dm-node-bar-waiting  { background: #cbd5e1; }
-  .dm-node-bar-reading  { background: #2563eb; }
-  .dm-node-bar-complete { background: #16a34a; }
-  .dm-node-bar-failed   { background: #dc2626; }
-
-  .dm-node-badge {
-    font-size: 11px;
-    font-variant-numeric: tabular-nums;
-    text-align: right;
-    color: #94a3b8;
-  }
-
-  .dm-badge-complete { color: #16a34a; font-weight: 600; }
-  .dm-badge-reading  { color: #2563eb; }
-  .dm-badge-failed   { color: #dc2626; }
-  .dm-badge-nocdi    { color: #94a3b8; font-style: italic; }
 </style>

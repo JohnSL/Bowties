@@ -38,12 +38,12 @@ Which modules participate in each major workflow. For full ownership rules, see 
 
 ## Config Read Session
 - **Route:** `+page.svelte` (progress modal lifecycle)
-- **Component:** `DiscoveryProgressModal.svelte` (per-node progress + building-catalog phase)
+- **Component:** `DiscoveryProgressModal.svelte` (per-node progress through the shared `NodeProgressList.svelte` + building-catalog phase)
 - **Orchestrator:** `configReadSessionOrchestrator.ts` (session lifecycle, phase transitions), `configReadOrchestrator.ts` (eligibility, sequential read + tree reload)
 - **Store:** `configReadStatus.ts`
 - **API:** `config.ts`
 - **Orchestrator (acquisition):** `configAcquisitionOrchestrator.svelte.ts` creates a `readId` per node read and cancels by it (Spec 022 S2).
-- **Backend:** `commands/cdi.rs` (`read_all_config_values` — acquires `config_read_guard`, runs `read_config_stage` (no state change), commits through `config_read.rs::commit_first_read` only when the read is Complete; emits `BuildingCatalog` status on last node before event-role exchange and catalog build, `get_node_tree`, `cancel_config_reading(readId)`)
+- **Backend:** `commands/cdi.rs` (`read_all_config_values` — acquires `config_read_guard`, runs `BoardRead` (no state change), commits through `config_read.rs::commit_first_read` only when the read is Complete; emits `BuildingCatalog` status on last node before event-role exchange and catalog build, `get_node_tree`, `cancel_config_reading(readId)`)
 - **lcc-rs:** `protocol/memory_config.rs`, `protocol/datagram.rs`
 
 ## Node Re-read (Spec 022)
@@ -52,8 +52,17 @@ Which modules participate in each major workflow. For full ownership rules, see 
 - **Orchestrator:** `nodeRereadOrchestrator.ts` (one re-read per node, readId, progress subscription, cancel (the store restores the pre-read session), 3 s flash; replaces the node's entry in `layoutNodeSnapshotsStore` from the returned snapshot; on a staged result feeds `capturedChangesStore`)
 - **Store:** `nodeReread.svelte.ts` (session state per node, change list, `anyReading`; layout-scoped participant). `SyncPanel.svelte` disables Apply while `anyReading` ("Configuration re-read in progress"), `capturedChanges.svelte.ts` (dirty bucket; Discard → `discard_captured_changes`)
 - **API:** `api/reread.ts` (`rereadNodeConfig`, `listenRereadProgress`)
-- **Backend:** `commands/reread.rs` → `reread/mod.rs` (eligibility, offline/CDI checks, `config_read_guard`, `read_config_stage` emitting `node-reread-progress`, `apply_reread_read`)
+- **Backend:** `commands/reread.rs` → `reread/mod.rs` (eligibility, offline/CDI checks, `config_read_guard`, `BoardRead` emitting `node-reread-progress`, `apply_reread_read`)
+- **Live values (Spec 023 S5):** values of fields excluded from the layout are never compared or staged. After the layout lock is released, `deliver_reread` stores them on the board's proxy and `node-tree-updated` is sent, even when nothing was staged. `get_node_tree` overlays them.
 - **Core:** `reread::reconcile_reread` (saved snapshot leaves vs fresh tree by path; S6: groups each change Unmanaged / ManagedCompatible / Mismatch from `managed_fields::check_expectations` against the fresh tree, and sets `hidden`), `layout::update_node_captured_at` (no changes: journaled `capturedAt` write), `LayoutState::install_reread` / `effective_pending_changes` / `pending_changes_to_save` / `commit_dispositions` / `discard_unsaved_captures` (changes: staged in captured, committed on Save, dropped on Discard)
+
+## Write Layout to Boards (Spec 023, only with `BOWTIES_ADVANCED=1`)
+- **Menu:** `menu.rs` optional Tools item → `menu-write-layout-to-boards` → `menuListeners.ts` → `+page.svelte`
+- **Component:** `BoardWrite/BoardWriteDialog.svelte`
+- **Orchestrator:** `boardWriteOrchestrator.ts` (unsaved-changes check, run id, cancel, overwrite); `syncSessionOrchestrator.svelte.ts` starts no automatic session while the dialog is open
+- **Store:** `boardWrite.svelte.ts` (layout-scoped participant)
+- **API:** `api/boardWrite.ts` (`compareLayoutToBoards`, `writeLayoutToBoards`, `listenBoardWriteProgress`), `api/cdi.ts` (`cancelConfigReading`)
+- **Backend:** `commands/board_write.rs` → `board_write/mod.rs` (identity check of every board, then `BoardRead` and `bowties_core::board_compare` for each ready one, emitting `board-write-progress`; holds `config_read_guard` for the whole run and never changes the layout; keeps the result as `LastComparison`). Overwrite: `write_layout` → `sync::writer::write_board_fields` per board → one Update Complete per written board (step shared with `apply_write_effects`)
 
 ## Profile Tree Annotation
 - **Bootstrap/refinement source:** `profile-extractions/<node>/event-roles.json` classifies exact EventId `childFields`; `.claude/skills/_lib/profile_tools.py assemble` validates capture-derived event roles and relevance rules into a `*.bootstrap.profile.yaml` candidate.

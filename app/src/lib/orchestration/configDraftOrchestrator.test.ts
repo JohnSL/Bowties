@@ -53,6 +53,7 @@ import { stageConfigDraftsAsPendingChanges } from './configDraftOrchestrator';
 
 beforeEach(() => {
   vi.clearAllMocks();
+  nodeTreeStoreRef.trees.clear();
   configChangesStoreRef._entries = [];
   configChangesStoreRef.draftEntries.mockImplementation(() =>
     [...configChangesStoreRef._entries],
@@ -80,6 +81,28 @@ describe('stageConfigDraftsAsPendingChanges', () => {
     // after the rows are recorded in the layout file.
     expect(configChangesStoreRef.revert).not.toHaveBeenCalled();
     expect(configChangesStoreRef._entries).toHaveLength(1);
+  });
+
+  it("takes the baseline from the field in the draft's own memory space", () => {
+    const leaf = (space: number, value: number) => ({
+      kind: 'leaf',
+      space,
+      address: 100,
+      value: { type: 'int', value },
+    });
+    nodeTreeStoreRef.trees.set('050201020300', {
+      segments: [
+        { space: 251, children: [leaf(251, 1)] },
+        { space: 253, children: [leaf(253, 3)] },
+      ],
+    });
+    configChangesStoreRef._entries = [
+      { key: '050201020300:253:100', value: { type: 'int', value: 7 } },
+    ];
+
+    stageConfigDraftsAsPendingChanges();
+
+    expect(pendingChangesStoreRef.upsertConfigChange.mock.calls[0][0].baselineValue).toBe('3');
   });
 
   it('stages placeholder NodeKey drafts alongside real-node drafts (S8.12 unification)', () => {

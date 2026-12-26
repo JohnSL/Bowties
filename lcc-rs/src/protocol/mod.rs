@@ -12,5 +12,5 @@ pub use datagram::{
     build_datagram_received_ok_frame, build_datagram_rejected_frame,
     DatagramAssembler, DatagramState,
 };
-pub use memory_config::{MemoryConfigCmd, AddressSpace, ReadReply};
+pub use memory_config::{MemoryConfigCmd, AddressSpace, ReadReply, ReadReplyMatch, WriteReply};
 pub use oir::{build_oir_payload, parse_oir_payload};

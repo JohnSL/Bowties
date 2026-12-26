@@ -278,6 +278,18 @@ _Avoid_: refresh, sync, reload, reconcile (as the action name)
 A multi-step orchestrated process that sequentially reads CDI and PIP from each discovered node, updates the node tree, and signals completion.
 _Avoid_: config read (alone), CDI read (CDI read is one step), configuration sync
 
+**Layout value**:
+The value a configuration field should have according to the open layout: the planned value of its waiting **Pending Change** if there is one, otherwise its saved value.
+_Avoid_: expected value (that is a **Managed field**'s rule)
+
+**Difference**:
+A field whose value on the board is not its **Layout value**. A value the board already stores as closely as it can (a rounded decimal, text cut to fit) is not a difference.
+_Avoid_: conflict (a **Pending Change** status), mismatch (a **Managed field** that breaks its rule)
+
+**Live value**:
+A value a board only reports, such as Track Voltage. A **Profile** marks the field as not part of the layout, so Bowties shows the value after reading the board but never saves or compares it. It is gone after a disconnect.
+_Avoid_: read-only value (a read-only field can still be part of the layout)
+
 ## Profile System
 
 **Profile**:
@@ -285,7 +297,7 @@ A set of structured YAML/JSON files extracted from a node's CDI XML and PDF manu
 _Avoid_: node profile (redundant), configuration template, metadata file
 
 **Structure Profile**:
-The graduated `.profile.yaml` file shipped with the app and maintained as the durable runtime source for a specific node model. It contains event roles, relevance rules, connector definitions, and optional presentation metadata. Presentation metadata may target an exact integer leaf or an eligible non-replicated group; group presentation applies only to immediate integer-leaf children.
+The graduated `.profile.yaml` file shipped with the app and maintained as the durable runtime source for a specific node model. It contains event roles, relevance rules, connector definitions, field access (which fields are read-only, and which are not part of the layout), and optional presentation metadata. Presentation metadata may target an exact integer leaf or an eligible non-replicated group; group presentation applies only to immediate integer-leaf children.
 _Avoid_: extraction profile (that is the full 7-file authoring set)
 
 **Relevance Rules**:

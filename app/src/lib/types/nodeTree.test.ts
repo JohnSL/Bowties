@@ -7,7 +7,7 @@ import {
   isGroup,
   isLeaf,
   getChildrenAtPath,
-  findLeafByAddress,
+  findLeafByLocation,
   countLeaves,
   collectEventIdLeaves,
   groupReplicatedChildren,
@@ -141,26 +141,39 @@ describe('getChildrenAtPath', () => {
   });
 });
 
-// ─── findLeafByAddress ───────────────────────────────────────────────────────
+// ─── findLeafByLocation ──────────────────────────────────────────────────────
 
-describe('findLeafByAddress', () => {
+describe('findLeafByLocation', () => {
   const leaf1 = makeLeaf({ name: 'Addr 100', address: 100 });
   const leaf2 = makeLeaf({ name: 'Addr 200', address: 200, elementType: 'eventId', size: 8 });
   const group = makeGroup([leaf2], { path: ['seg:0', 'elem:1'] });
   const tree = makeTree([makeSegment([leaf1, group])]);
 
   it('finds a top-level leaf', () => {
-    const found = findLeafByAddress(tree, 100);
+    const found = findLeafByLocation(tree, 253, 100);
     expect(found).toBe(leaf1);
   });
 
   it('finds a nested leaf', () => {
-    const found = findLeafByAddress(tree, 200);
+    const found = findLeafByLocation(tree, 253, 200);
     expect(found).toBe(leaf2);
   });
 
   it('returns null for missing address', () => {
-    expect(findLeafByAddress(tree, 999)).toBeNull();
+    expect(findLeafByLocation(tree, 253, 999)).toBeNull();
+  });
+
+  it('picks the leaf in the requested space when two spaces share an address', () => {
+    const first = makeLeaf({ name: 'Space 251', address: 100, space: 251 });
+    const second = makeLeaf({ name: 'Space 250', address: 100, space: 250 });
+    const twoSpaces = makeTree([
+      makeSegment([first], { space: 251 }),
+      makeSegment([second], { space: 250 }),
+    ]);
+
+    expect(findLeafByLocation(twoSpaces, 251, 100)).toBe(first);
+    expect(findLeafByLocation(twoSpaces, 250, 100)).toBe(second);
+    expect(findLeafByLocation(twoSpaces, 253, 100)).toBeNull();
   });
 });
 
@@ -600,6 +613,20 @@ describe('groupReplicatedChildren — wrapper group handling', () => {
 // ─── buildElementLabel ───────────────────────────────────────────────────────
 
 describe('buildElementLabel', () => {
+  it('labels a leaf with its own segment and groups when an earlier segment shares its address', () => {
+    const macroLeaf = makeLeaf({ name: 'Macro Byte', address: 10, space: 251 });
+    const statusLeaf = makeLeaf({ name: 'Output State', address: 10, space: 250, path: ['seg:1', 'elem:0', 'elem:0'] });
+    const tree = makeTree([
+      makeSegment([makeGroup([macroLeaf], { instanceLabel: 'Macro 1' })], { name: 'Macros', space: 251 }),
+      makeSegment(
+        [makeGroup([statusLeaf], { instanceLabel: 'Output 1', path: ['seg:1', 'elem:0'] })],
+        { name: 'Status', space: 250 },
+      ),
+    ]);
+
+    expect(buildElementLabel(tree, statusLeaf)).toBe('Status.Output 1.Output State');
+  });
+
   it('includes the segment name as the first ancestor', () => {
     const leaf = makeLeaf({ name: 'Event On', address: 100 });
     const group = makeGroup([leaf], {

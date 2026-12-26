@@ -228,7 +228,7 @@
                 <p class="segment-empty">No segments available</p>
               {:else}
                 {#each segments as seg}
-                  {@const segmentPending = getSegmentPendingState(nodeId, tree, seg.origin, $layoutOpenInProgress, persistedRows)}
+                  {@const segmentPending = getSegmentPendingState(nodeId, tree, seg, $layoutOpenInProgress, persistedRows)}
                   {@const isSelected =
                     sidebarState.selectedSegment?.nodeId === nodeId &&
                     sidebarState.selectedSegment?.segmentId === seg.segmentId}

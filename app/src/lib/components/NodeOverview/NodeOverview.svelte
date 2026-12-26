@@ -7,6 +7,7 @@
   import type { NodeRereadChange, NodeRereadSession } from '$lib/stores/nodeReread.svelte';
   import type { RereadFailure } from '$lib/api/reread';
   import { REREAD_IN_PROGRESS_MESSAGE } from '$lib/utils/rereadEligibility';
+  import { formatSnapshotValue } from '$lib/utils/formatters';
   import Button from '$lib/components/Dialog/Button.svelte';
   import type { MismatchDto, ManagedFieldSummaryDto } from '$lib/layout';
   import type { UncheckedFacilityDto } from '$lib/api/reread';
@@ -89,8 +90,9 @@
     return showAll ? all : all.slice(0, CHANGE_CAP);
   });
 
+  /** Raw value of a field that is not in the live tree, so its type is unknown. */
   function shown(value: string | null): string {
-    return value === null || value === '' ? '—' : value;
+    return formatSnapshotValue(value, 'string');
   }
 
   const mismatchRows = $derived(

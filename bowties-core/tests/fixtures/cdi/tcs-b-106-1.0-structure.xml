@@ -1,0 +1,137 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Field structure of the board's CDI. Descriptions, value maps and hints are removed. -->
+<cdi xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://openlcb.org/schema/cdi/1/1/cdi.xsd">
+<identification>
+<manufacturer>Train Control Systems (TCS)</manufacturer>
+<model>B-106</model>
+<hardwareVersion>Rev C</hardwareVersion>
+<softwareVersion>1.0</softwareVersion>
+</identification>
+<acdi />
+<segment space="251" origin="1">
+<name>User Info Settings</name>
+<string size="63">
+<name>User Name</name>
+</string>
+<string size="64">
+<name>User Description</name>
+</string>
+</segment>
+<segment space="253" origin="128">
+<name>Booster Settings</name>
+<group offset="4" />
+<group>
+<name>Track Output</name>
+<int size="2">
+<name>Booster Trip Current</name>
+<min>1000</min>
+<max>6250</max>
+<default>6250</default>
+</int>
+<int size="2">
+<name>Booster Trip Inrush Delay</name>
+<min>10</min>
+<max>320</max>
+<default>320</default>
+</int>
+<int size="2">
+<name>Booster Kill Current</name>
+<min>2000</min>
+<max>9000</max>
+<default>9000</default>
+</int>
+<int size="2">
+<name>Booster Kill Delay</name>
+<min>10</min>
+<max>65</max>
+<default>65</default>
+</int>
+<int size="1">
+<name>Upon Fault (Short): Send Shared Event</name>
+<min>0</min>
+<max>1</max>
+<default>1</default>
+</int>
+<group>
+<name>Track Power Indicator</name>
+<eventid>
+<name>Track Power On (P)</name>
+</eventid>
+<eventid>
+<name>Track Power Off (P)</name>
+</eventid>
+</group>
+<group offset="7" />
+</group>
+<group>
+<name>Advanced Options</name>
+<int size="1">
+<name>Railcom Cutout</name>
+<min>0</min>
+<max>1</max>
+<default>1</default>
+</int>
+<int size="1">
+<name>Fail Safe Timeout</name>
+<min>0</min>
+<max>1</max>
+<default>1</default>
+</int>
+<group offset="1" />
+<int size="1">
+<name>Push Button Config</name>
+<min>0</min>
+<max>2</max>
+<default>1</default>
+</int>
+<eventid>
+<name>Toggle Track Output On</name>
+</eventid>
+<eventid>
+<name>Toggle Track Output Off</name>
+</eventid>
+<group offset="16" />
+<group offset="28" />
+</group>
+</segment>
+<segment space="1">
+<name>Status</name>
+<int size="4">
+<name>Track Voltage</name>
+</int>
+<int size="4">
+<name>Track Current</name>
+</int>
+<int size="1">
+<name>Track Status</name>
+</int>
+<string size="20">
+<name>Temperature</name>
+</string>
+<int size="4">
+<name>RailCom Shorts</name>
+</int>
+<int size="1">
+<name>LCC Cable</name>
+</int>
+<string size="10">
+<name>Free Memory</name>
+</string>
+<string size="16">
+<name>Mfg. Date</name>
+</string>
+<string size="22">
+<name>S/N</name>
+</string>
+<string size="21">
+<name>Software Version</name>
+</string>
+</segment>
+<segment space="2">
+<name>Utilities</name>
+<int size="1">
+<name>Identify Device</name>
+</int>
+</segment>
+<group offset="0" />
+</cdi>

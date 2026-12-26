@@ -250,7 +250,7 @@ describe('pending state helpers', () => {
     expect(getSegmentPendingState(
       '02.01.57.00.00.01',
       makeTree(),
-      0,
+      { space: 253, origin: 0 },
       false,
       pendingRows,
     )).toEqual({
@@ -264,7 +264,7 @@ describe('pending state helpers', () => {
     mockChangeLayers.mockReturnValue([]);
     capturedChangesStore.recordStaged('02.01.57.00.00.01', [{ space: 253, address: 16 }]);
     try {
-      expect(getSegmentPendingState('02.01.57.00.00.01', makeTree(), 0, false, [])
+      expect(getSegmentPendingState('02.01.57.00.00.01', makeTree(), { space: 253, origin: 0 }, false, [])
         .hasPendingEdits).toBe(true);
       expect(getNodePendingState('02.01.57.00.00.01', makeTree(), false, [])
         .hasPendingEdits).toBe(true);
@@ -287,7 +287,7 @@ describe('pending state helpers', () => {
     expect(getSegmentPendingState(
       '02.01.57.00.00.01',
       makeTree(),
-      0,
+      { space: 253, origin: 0 },
       false,
       [],
     )).toEqual({
@@ -299,13 +299,37 @@ describe('pending state helpers', () => {
     expect(getSegmentPendingState(
       '02.01.57.00.00.01',
       makeTree(),
-      999,
+      { space: 253, origin: 999 },
       false,
       [],
     )).toEqual({
       hasPendingApply: false,
       hasPendingEdits: false,
     });
+
+    mockChangeLayers.mockReturnValue([]);
+  });
+
+  it('keeps badges apart for segments that start at the same address in different spaces', () => {
+    // As on the TCS LT-50, where Macros and Status both start at address 0.
+    const [macros] = makeTree().segments;
+    const status = {
+      ...macros,
+      name: 'Status',
+      space: 1,
+      children: macros.children.map((child) => ({ ...child, space: 1 })),
+    };
+    const tree = { ...makeTree(), segments: [macros, status] };
+    const stateOf = (segment: { space: number; origin: number }) =>
+      getSegmentPendingState('02.01.57.00.00.01', tree, segment, false, pendingRows);
+    mockChangeLayers.mockImplementation((key: string) => (
+      key === '020157000001:253:16'
+        ? [{ type: 'draft', value: { type: 'int', value: 99 } }]
+        : []
+    ));
+
+    expect(stateOf(macros)).toEqual({ hasPendingApply: true, hasPendingEdits: true });
+    expect(stateOf(status)).toEqual({ hasPendingApply: false, hasPendingEdits: false });
 
     mockChangeLayers.mockReturnValue([]);
   });

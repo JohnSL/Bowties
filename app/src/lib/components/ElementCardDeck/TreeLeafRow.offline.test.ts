@@ -361,3 +361,42 @@ describe('indicators suppressed during layout open', () => {
     expect(screen.queryByText(/Bus:.*Pending:/)).not.toBeInTheDocument();
   });
 });
+
+// ─── A Pending Change left on a value kept out of the layout ──────────────────
+
+describe('waiting row on a value kept out of the layout', () => {
+  const row = {
+    changeId: 'persisted-7', kind: 'config', nodeId: NODE_ID,
+    space: 253, offset: '0x00000064', baselineValue: '3', plannedValue: '5', status: 'pending',
+  };
+
+  function renderExcluded(reading: number | null) {
+    mockChangeLayers = [
+      { type: 'offlinePending', value: { type: 'int', value: 5 } },
+      ...(reading === null ? [] : [{ type: 'baseline' as const, value: { type: 'int' as const, value: reading } }]),
+    ];
+    mockVisibleValue = { type: 'int', value: 5 };
+    mockFindPersistedConfigChange.mockReturnValue(row);
+    const leaf = makeLeaf({
+      readOnly: true,
+      excludedFromLayout: true,
+      value: reading === null ? null : { type: 'int', value: reading },
+    });
+    render(TreeLeafRow, { props: { leaf, nodeId: NODE_ID } });
+  }
+
+  it('shows the reading, not the planned value', () => {
+    renderExcluded(14);
+    expect(screen.getByRole('spinbutton')).toHaveValue(14);
+    expect(screen.getByText(/Bus: 14 \| Pending: 5/)).toBeInTheDocument();
+  });
+
+  it('shows no value without a reading, and the row can still be discarded', async () => {
+    renderExcluded(null);
+    expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument();
+    expect(screen.getByText('Pending: 5')).toBeInTheDocument();
+    expect(screen.queryByText(/Bus:/)).not.toBeInTheDocument();
+    await fireEvent.click(screen.getByRole('button', { name: /revert to baseline/i }));
+    expect(mockRevertToBaseline).toHaveBeenCalledWith('persisted-7');
+  });
+});

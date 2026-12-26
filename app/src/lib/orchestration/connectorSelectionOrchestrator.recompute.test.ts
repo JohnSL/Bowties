@@ -8,17 +8,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConnectorProfileView, ConnectorSelectionDocument } from '$lib/types/connectorProfile';
 import type { LeafConfigNode, NodeConfigTree } from '$lib/types/nodeTree';
 
-const { writeConfigValueSpy, setWarningsSpy, treeRef, profileRef, documentRef } = vi.hoisted(() => ({
-  writeConfigValueSpy: vi.fn(async () => true),
+const { invokeSpy, setWarningsSpy, treeRef, profileRef, documentRef } = vi.hoisted(() => ({
+  invokeSpy: vi.fn(),
   setWarningsSpy: vi.fn(),
   treeRef: { current: null as unknown },
   profileRef: { current: null as unknown },
   documentRef: { current: null as unknown },
 }));
 
-vi.mock('$lib/api/config', () => ({
-  writeConfigValue: writeConfigValueSpy,
-}));
+vi.mock('@tauri-apps/api/core', () => ({ invoke: invokeSpy }));
 
 vi.mock('$lib/stores/nodeTree.svelte', () => ({
   nodeTreeStore: {
@@ -154,7 +152,7 @@ describe('connector compatibility ownership', () => {
 
     await applyConnectorSelectionChange({ nodeId: NODE_ID, slotId: 'connector-a', selectedDaughterboardId: 'BOD-8-SM' });
 
-    expect(writeConfigValueSpy).not.toHaveBeenCalled();
+    expect(invokeSpy).not.toHaveBeenCalled();
     expect(configChangesStore.draftEntries().map((e) => e.value)).toEqual([{ type: 'int', value: 1 }]);
   });
 });

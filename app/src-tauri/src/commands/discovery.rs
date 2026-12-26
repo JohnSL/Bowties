@@ -206,6 +206,7 @@ pub async fn query_snip_batch(
 pub async fn verify_node_status(
     alias: u16,
     timeout_ms: Option<u64>,
+    app_handle: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
 ) -> Result<bool, String> {
     let timeout = timeout_ms.unwrap_or(500);
@@ -238,10 +239,12 @@ pub async fn verify_node_status(
     } else {
         // Find node by alias and mark as not responding
         if let Some(proxy) = state.node_registry.get_by_alias(alias).await {
-            let _ = proxy.update_connection_status(
-                ConnectionStatus::NotResponding,
-                None,
-            ).await;
+            if crate::live_values::mark_not_responding(&proxy).await {
+                if let Some(node_id) = proxy.node_id() {
+                    let key = crate::node_key::NodeKey::from_node_id(node_id);
+                    crate::live_values::emit_board_tree_updated(&app_handle, &state, &key).await;
+                }
+            }
         }
     }
     
@@ -259,6 +262,7 @@ pub async fn verify_node_status(
 /// persistent `EventRouter`), so any genuinely new nodes appear in the UI automatically.
 #[tauri::command]
 pub async fn refresh_all_nodes(
+    app_handle: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
 ) -> Result<Vec<String>, String> {
     let connection_arc = state.connection_arc().await
@@ -345,7 +349,12 @@ pub async fn refresh_all_nodes(
     // Remove stale nodes from the registry.
     if !stale.is_empty() {
         for id in &stale {
-            state.node_registry.remove(id).await;
+            // The frontend keeps a removed board's cached tree, so have it
+            // reload a tree that was showing live values.
+            if crate::live_values::remove_board(&state.node_registry, id).await {
+                let key = crate::node_key::NodeKey::from_node_id(*id);
+                crate::live_values::emit_board_tree_updated(&app_handle, &state, &key).await;
+            }
         }
     }
 

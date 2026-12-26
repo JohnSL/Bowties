@@ -21,6 +21,7 @@ import { effectiveNodeStore } from '$lib/layout';
 import { configChangesStore } from '$lib/stores/configChanges.svelte';
 import { editKeyForLeaf } from '$lib/utils/editKey';
 import { discardLayoutEdits } from '$lib/orchestration/layoutDiscardOrchestrator';
+import { boardWriteStore } from '$lib/stores/boardWrite.svelte';
 
 const {
   eventHandlers,
@@ -1395,3 +1396,60 @@ describe('+page facility mismatches (Spec 022 / S8 T1)', () => {
     expect(screen.getByRole('tab', { name: /Railroad/ })).toHaveAttribute('aria-selected', 'true');
   });
 });
+
+describe('+page Write Layout to Boards (Spec 023 / S1)', () => {
+  function useBus(connected: boolean) {
+    invokeRef.mockImplementation(async (command: string) => {
+      if (command === 'get_connection_status') {
+        return { connected, config: connected ? { name: 'Bench Bus' } : null };
+      }
+      if (command === 'list_pending_changes') return [];
+      if (command === 'compare_layout_to_boards') {
+        return {
+          kind: 'complete',
+          boards: [{ nodeKey: '050101010101', status: 'skipped', reason: 'The board is offline.' }],
+        };
+      }
+      return null;
+    });
+  }
+
+  async function renderWithOpenLayout() {
+    boardWriteStore.resetForNewLayout();
+    layoutStore.setActiveContext({
+      layoutId: 'Club Layout',
+      rootPath: 'C:/layouts/Club Layout',
+      mode: 'offline_file',
+      pendingChangeCount: 0,
+    });
+    render(Page);
+    await waitFor(() => expect(eventHandlers.has('menu-write-layout-to-boards')).toBe(true));
+  }
+
+  const menuStates = () => invokeRef.mock.calls.filter(([c]) => c === 'update_menu_state').map(([, a]) => a);
+
+  it('enables the menu item and shows the comparison from the menu event', async () => {
+    useBus(true);
+    await renderWithOpenLayout();
+    await waitFor(() => expect(menuStates().at(-1)?.canWriteLayoutToBoards).toBe(true));
+
+    await eventHandlers.get('menu-write-layout-to-boards')!({ payload: null });
+
+    const dialog = await screen.findByRole('dialog');
+    await waitFor(() => expect(dialog).toHaveTextContent('The board is offline.'));
+    expect(dialog).toHaveTextContent('Write Layout to Boards');
+    expect(dialog).toHaveTextContent('Club Layout');
+  });
+
+  it('opens nothing without a connection', async () => {
+    useBus(false);
+    await renderWithOpenLayout();
+    await waitFor(() => expect(menuStates().at(-1)?.canWriteLayoutToBoards).toBe(false));
+
+    await eventHandlers.get('menu-write-layout-to-boards')!({ payload: null });
+
+    expect(screen.queryByText('Write Layout to Boards')).not.toBeInTheDocument();
+    expect(invokeRef).not.toHaveBeenCalledWith('compare_layout_to_boards', expect.anything());
+  });
+});
+

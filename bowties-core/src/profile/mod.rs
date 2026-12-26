@@ -334,7 +334,7 @@ pub fn annotate_tree(
     for declaration in &profile.field_access {
         match resolver::resolve_named_path(&declaration.field_path, cdi) {
             Ok(resolved_path) => {
-                let applied = apply_field_access(tree, &resolved_path, declaration.read_only);
+                let applied = apply_field_access(tree, &resolved_path, declaration);
                 if applied == 0 {
                     push_annotation_warning(
                         &mut report,
@@ -957,14 +957,14 @@ fn apply_slider_control(leaf: &mut crate::node_tree::LeafNode, control: &types::
 fn apply_field_access(
     tree: &mut NodeConfigTree,
     resolved_path: &[String],
-    read_only: bool,
+    declaration: &FieldAccessDecl,
 ) -> usize {
     let mut applied = 0;
     for segment in &mut tree.segments {
         apply_field_access_to_children(
             &mut segment.children,
             resolved_path,
-            read_only,
+            declaration,
             &mut applied,
         );
     }
@@ -974,7 +974,7 @@ fn apply_field_access(
 fn apply_field_access_to_children(
     children: &mut [ConfigNode],
     resolved_path: &[String],
-    read_only: bool,
+    declaration: &FieldAccessDecl,
     applied: &mut usize,
 ) {
     for node in children {
@@ -982,13 +982,14 @@ fn apply_field_access_to_children(
             ConfigNode::Group(group) => apply_field_access_to_children(
                 &mut group.children,
                 resolved_path,
-                read_only,
+                declaration,
                 applied,
             ),
             ConfigNode::Leaf(leaf)
-                if resolver::strip_instance_steps(&leaf.path) == resolved_path =>
+                if resolver::strip_instance_steps(&leaf.path).starts_with(resolved_path) =>
             {
-                leaf.read_only |= read_only;
+                leaf.read_only |= declaration.read_only;
+                leaf.excluded_from_layout |= declaration.excluded_from_layout;
                 *applied += 1;
             }
             ConfigNode::Leaf(_) => {}

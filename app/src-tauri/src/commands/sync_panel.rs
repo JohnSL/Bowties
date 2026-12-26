@@ -12,7 +12,7 @@ use crate::layout::pending_changes::{PendingChange, PendingChangeKind, PendingCh
 use crate::state::{AppState, SyncMode};
 
 use bowties_core::sync::writer::{
-    self, BaselineUpdate, BusNodeError, LayoutNodeResources, LeafUpdate, MemoryPort,
+    self, BaselineUpdate, BusNodeError, LayoutNodeResources, LeafUpdate, MemoryPort, WriteFailure,
 };
 use bowties_core::sync::classifier::compute_layout_match;
 
@@ -32,7 +32,7 @@ fn load_layout_snapshot(
     crate::layout::read_node_snapshot(base_file, canonical_node_id)
 }
 
-fn resolve_layout_cdi_from_snapshot(
+pub(crate) fn resolve_layout_cdi_from_snapshot(
     snapshot: &crate::layout::node_snapshot::NodeSnapshot,
     root_path: &str,
     app: &tauri::AppHandle,
@@ -63,10 +63,10 @@ fn load_layout_node_resources(
 
 /// Adapts the live connection (peer sessions, node registry) and the active
 /// layout's files to the writer's `MemoryPort`.
-struct LivePort<'a> {
-    state: &'a AppState,
-    root_path: &'a str,
-    app: &'a tauri::AppHandle,
+pub(crate) struct LivePort<'a> {
+    pub(crate) state: &'a AppState,
+    pub(crate) root_path: &'a str,
+    pub(crate) app: &'a tauri::AppHandle,
 }
 
 impl LivePort<'_> {
@@ -126,12 +126,15 @@ impl MemoryPort for LivePort<'_> {
         address: u32,
         data: Vec<u8>,
         timeout_ms: u64,
-    ) -> Result<(), String> {
-        let session = self.session(node_key).await?;
+    ) -> Result<(), WriteFailure> {
+        let session = self
+            .session(node_key)
+            .await
+            .map_err(|message| WriteFailure::Other { message })?;
         session
             .write_memory(space, address, data, timeout_ms)
             .await
-            .map_err(|e| e.to_string())
+            .map_err(WriteFailure::from)
     }
 }
 
@@ -489,7 +492,7 @@ mod tests {
             Default::default(),
             [(key, write_tree(1))].into_iter().collect(),
         );
-        ls.install_read_tree(&key, write_tree(1), "2026-12-13T10:00:00Z");
+        let _ = ls.install_read_tree(&key, write_tree(1), "2026-12-13T10:00:00Z");
 
         let changed = fold_leaf_and_baseline_updates(
             &mut ls,
@@ -618,6 +621,13 @@ mod tests {
         let meta = find_field_meta_in_cdi(&cdi, 253, 32).expect("expected field metadata");
 
         assert_eq!(meta.field_label, "Port I/O.Line(2).Event(0).Indicator");
+    }
+
+    #[tokio::test]
+    async fn update_complete_without_a_connection_sends_nothing_and_is_not_an_error() {
+        let sent = super::send_node_update_complete(&crate::state::AppState::new(), "050201020300").await;
+
+        assert_eq!(sent, Ok(false));
     }
 
     #[test]
@@ -778,6 +788,21 @@ fn fold_leaf_and_baseline_updates(
     changed_trees
 }
 
+/// Send Update Complete to one node, so that it takes up what was written.
+/// `Ok(false)` when there is no connection or the node is unknown, so that
+/// nothing was sent.
+pub(crate) async fn send_node_update_complete(
+    state: &AppState,
+    node_key: &str,
+) -> Result<bool, String> {
+    let Some(connection) = state.connection_arc().await else { return Ok(false) };
+    let Ok(nk) = crate::node_key::NodeKey::parse(node_key) else { return Ok(false) };
+    let Some(proxy) = state.node_registry.get_by_node_key(&nk).await else { return Ok(false) };
+    let mut conn = connection.lock().await;
+    conn.send_update_complete(proxy.alias()).await.map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
 /// Fold a writer's results into the app: commit or mark leaves in the
 /// `LayoutState` trees and saved snapshots, send Update Complete to written
 /// nodes, update and persist the Pending Change rows, and persist snapshot
@@ -807,20 +832,9 @@ pub(crate) async fn apply_write_effects(
     }
 
     // Send Update Complete to each node that had successful writes
-    if !effects.nodes_written.is_empty() {
-        if let Some(connection) = state.connection_arc().await {
-            for node_key in effects.nodes_written {
-                let nk = match crate::node_key::NodeKey::parse(node_key) {
-                    Ok(nk) => nk,
-                    Err(_) => continue,
-                };
-                if let Some(proxy) = state.node_registry.get_by_node_key(&nk).await {
-                    let mut conn = connection.lock().await;
-                    if let Err(e) = conn.send_update_complete(proxy.alias()).await {
-                        errors.push(format!("Update Complete failed for {}: {}", node_key, e));
-                    }
-                }
-            }
+    for node_key in effects.nodes_written {
+        if let Err(e) = send_node_update_complete(state, node_key).await {
+            errors.push(format!("Update Complete failed for {}: {}", node_key, e));
         }
     }
 

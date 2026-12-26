@@ -74,6 +74,8 @@
   import SaveControls from '$lib/components/ElementCardDeck/SaveControls.svelte';
   import CdiDownloadDialog from '$lib/components/CdiDownloadDialog.svelte';
   import CdiRedownloadDialog from '$lib/components/CdiRedownloadDialog.svelte';
+  import BoardWriteDialog from '$lib/components/BoardWrite/BoardWriteDialog.svelte';
+  import { boardWriteOrchestrator } from '$lib/orchestration/boardWriteOrchestrator';
   import ErrorDialog from '$lib/components/ErrorDialog.svelte';
   import SaveProgressDialog from '$lib/components/SaveProgressDialog.svelte';
   import AddBoardDialog from '$lib/components/AddBoardDialog.svelte';
@@ -1145,6 +1147,9 @@ import { layoutNodeSnapshotsStore } from '$lib/stores/layoutNodeSnapshots.svelte
         saveLayout: () => runSaveLayoutAction(),
         saveLayoutAs: () => runSaveLayoutAsAction(),
         syncToBus: () => runSyncToBus(),
+        writeLayoutToBoards: () => {
+          if (layoutSession.isConnected && layoutSession.hasLayoutFile) void boardWriteOrchestrator.start();
+        },
         addPlaceholderBoard: () => {
           // FR-017a: only meaningful with an active offline layout — the menu
           // item is already gated, but guard here too for completeness.
@@ -1345,6 +1350,7 @@ import { layoutNodeSnapshotsStore } from '$lib/stores/layoutNodeSnapshots.svelte
     canSyncToBus: boolean,
     canAddPlaceholderBoard: boolean,
     canDeletePlaceholderBoard: boolean,
+    canWriteLayoutToBoards: boolean,
   ) {
     try {
       await invoke("update_menu_state", {
@@ -1359,6 +1365,7 @@ import { layoutNodeSnapshotsStore } from '$lib/stores/layoutNodeSnapshots.svelte
         canSyncToBus,
         canAddPlaceholderBoard,
         canDeletePlaceholderBoard,
+        canWriteLayoutToBoards,
       });
     } catch (e) {
       console.warn("Failed to update menu state:", e);
@@ -1406,6 +1413,7 @@ import { layoutNodeSnapshotsStore } from '$lib/stores/layoutNodeSnapshots.svelte
       menu.canSyncToBus,
       menu.canAddPlaceholderBoard,
       menu.canDeletePlaceholderBoard,
+      menu.canWriteLayoutToBoards,
     );
   });
 
@@ -1821,6 +1829,9 @@ import { layoutNodeSnapshotsStore } from '$lib/stores/layoutNodeSnapshots.svelte
     onClose={() => cdiInspection.closeRedownload()}
   />
 {/if}
+
+<!-- Write Layout to Boards (Spec 023) — renders only while boardWriteStore is open -->
+<BoardWriteDialog layoutName={activeLayoutLabel ?? ''} />
 
 <!-- CDI Download Dialog — shown when nodes lack a cached CDI after discovery -->
 {#if configAcquisition.cdiDownloadDialogVisible}

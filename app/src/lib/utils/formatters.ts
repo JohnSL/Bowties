@@ -8,6 +8,9 @@ import type { ConfigValue } from '$lib/api/types';
 import type { LeafType, TreeConfigValue, TreeMapEntry } from '$lib/types/nodeTree';
 import { formatEventIdHex } from '$lib/utils/serialize';
 
+/** How a text value with nothing in it is shown; a dash means there is no value. */
+export const EMPTY_TEXT = '(empty)';
+
 /**
  * Format a configuration value for display (T038)
  * 
@@ -156,15 +159,16 @@ export function formatTreeConfigValue(
  * Format a value string as the backend sends it for a re-read change
  * (`ConfigValue::to_snapshot_string`: decimal int, plain string, hex event id,
  * decimal float) for display, using the leaf's type and option list.
- * Empty or missing values show as a dash; an unparseable number falls back to
- * the raw text.
+ * A missing value shows as a dash and empty text as `EMPTY_TEXT`; an unparseable
+ * number falls back to the raw text.
  */
 export function formatSnapshotValue(
   raw: string | null,
   elementType: LeafType,
   mapEntries?: TreeMapEntry[] | null,
 ): string {
-  if (raw === null || raw === '') return '—';
+  if (raw === null) return '—';
+  if (raw === '') return elementType === 'string' ? EMPTY_TEXT : '—';
   let value: TreeConfigValue | null = null;
   switch (elementType) {
     case 'int': {
@@ -185,4 +189,13 @@ export function formatSnapshotValue(
       break;
   }
   return value ? formatTreeConfigValue(value, mapEntries) : raw;
+}
+
+/**
+ * A value in a board-versus-layout difference. Numbers are shown exactly as
+ * received: rounding could make two different values look the same.
+ */
+export function formatDifferenceValue(raw: string, elementType: LeafType): string {
+  if (raw !== '' && (elementType === 'int' || elementType === 'float')) return raw;
+  return formatSnapshotValue(raw, elementType);
 }

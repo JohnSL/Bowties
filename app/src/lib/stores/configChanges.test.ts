@@ -602,3 +602,38 @@ describe('edge cases', () => {
     expect(configChangesStore.visibleValue(KEY)).toBeNull();
   });
 });
+
+// ─── Same address in two memory spaces ────────────────────────────────────────
+
+describe('a field is identified by space and address', () => {
+  const OTHER_SPACE = 251;
+  const target = { name: 'Target', space: SPACE, leaf: { ...makeLeaf(ADDRESS, intVal(3)), space: SPACE } };
+  const other = { name: 'Other', space: OTHER_SPACE, leaf: { ...makeLeaf(ADDRESS, intVal(1)), space: OTHER_SPACE } };
+
+  it.each([
+    ['target segment first', [target, other]],
+    ['target segment last', [other, target]],
+  ])("compares a draft with its own field's value (%s)", (_label, order) => {
+    mockTreesMap.set(NODE_ID, {
+      nodeId: NODE_ID,
+      identity: null,
+      segments: order.map(({ name, space, leaf }) => ({
+        name,
+        description: null,
+        origin: 0,
+        space,
+        children: [leaf],
+      })),
+    });
+
+    expect(configChangesStore.visibleValue(KEY)).toEqual(intVal(3));
+
+    configChangesStore.set(KEY, intVal(1));
+
+    expect(configChangesStore.draftEntries()).toEqual([{ key: KEY, value: intVal(1) }]);
+    expect(configChangesStore.changeLayers(KEY)).toEqual([
+      { type: 'draft', value: intVal(1) },
+      { type: 'baseline', value: intVal(3) },
+    ]);
+  });
+});

@@ -18,7 +18,7 @@
 
 import { nodeTreeStore } from '$lib/stores/nodeTree.svelte';
 import { pendingChangesStore } from '$lib/stores/pendingChanges.svelte';
-import { findLeafByAddress, isLeaf, isGroup } from '$lib/types/nodeTree';
+import { isLeaf, isGroup } from '$lib/types/nodeTree';
 import type { TreeConfigValue, NodeConfigTree, ConfigNode, LeafConfigNode } from '$lib/types/nodeTree';
 import {
   parseEditKey,
@@ -28,38 +28,47 @@ import {
 import { toCanonicalNodeKey } from '$lib/utils/nodeKey';
 import type { PendingChangeOrigin } from '$lib/api/sync';
 
-// ─── Address index cache ──────────────────────────────────────────────────────
+// ─── Location index cache ─────────────────────────────────────────────────────
 //
-// Lazily builds an address→LeafConfigNode map for each tree, cached via WeakMap.
-// When a tree object is replaced (e.g. by nodeTreeStore.setTree or updateLeafValue),
-// the old entry is GC'd and a fresh index is built on next access.  This turns
-// the O(N) recursive findLeafByAddress walk into an amortised O(1) lookup.
+// Lazily builds a (space, address)→LeafConfigNode map for each tree, cached via
+// WeakMap.  Different memory spaces can hold the same address, so both are part
+// of the key.  When a tree object is replaced (e.g. by nodeTreeStore.setTree or
+// updateLeafValue), the old entry is GC'd and a fresh index is built on next
+// access.  This turns the O(N) recursive walk into an amortised O(1) lookup.
 
-const addressIndexCache = new WeakMap<NodeConfigTree, Map<number, LeafConfigNode>>();
+const locationIndexCache = new WeakMap<NodeConfigTree, Map<string, LeafConfigNode>>();
 
-function getAddressIndex(tree: NodeConfigTree): Map<number, LeafConfigNode> {
-  let index = addressIndexCache.get(tree);
+function locationKey(space: number, address: number): string {
+  return `${space}:${address}`;
+}
+
+function getLocationIndex(tree: NodeConfigTree): Map<string, LeafConfigNode> {
+  let index = locationIndexCache.get(tree);
   if (index) return index;
   index = new Map();
   for (const seg of tree.segments) {
     indexChildren(seg.children, index);
   }
-  addressIndexCache.set(tree, index);
+  locationIndexCache.set(tree, index);
   return index;
 }
 
-function indexChildren(children: ConfigNode[], index: Map<number, LeafConfigNode>): void {
+function indexChildren(children: ConfigNode[], index: Map<string, LeafConfigNode>): void {
   for (const child of children) {
     if (isLeaf(child)) {
-      index.set(child.address, child);
+      index.set(locationKey(child.space, child.address), child);
     } else if (isGroup(child)) {
       indexChildren(child.children, index);
     }
   }
 }
 
-function findLeafByAddressIndexed(tree: NodeConfigTree, address: number): LeafConfigNode | null {
-  return getAddressIndex(tree).get(address) ?? null;
+function findLeafByLocationIndexed(
+  tree: NodeConfigTree,
+  space: number,
+  address: number,
+): LeafConfigNode | null {
+  return getLocationIndex(tree).get(locationKey(space, address)) ?? null;
 }
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -319,7 +328,7 @@ class ConfigChangesStore {
    * Read the baseline value from the tree store for this key.
    *
    * Iterates nodeTreeStore.trees to find the matching tree by normalized
-   * nodeId, then uses findLeafByAddress. Returns null when tree is not loaded
+   * nodeId, then looks the field up by space and address. Returns null when tree is not loaded
    * or leaf has no value.
    */
   private _resolveBaseline(key: string): TreeConfigValue | null {
@@ -332,17 +341,17 @@ class ConfigChangesStore {
    * Find a leaf in the tree store by normalized nodeId, space, and address.
    * Handles trees stored under dotted and undotted node ID keys.
    *
-   * Uses a WeakMap-backed address index so repeated lookups into the same
+   * Uses a WeakMap-backed location index so repeated lookups into the same
    * tree are O(1) instead of O(N) recursive walks.
    */
   private _findLeaf(
     normalizedNodeId: string,
-    _space: number,
+    space: number,
     address: number,
   ): import('$lib/types/nodeTree').LeafConfigNode | null {
     for (const [treeKey, tree] of nodeTreeStore.trees.entries()) {
       if (toCanonicalNodeKey(treeKey) !== normalizedNodeId) continue;
-      const leaf = findLeafByAddressIndexed(tree, address);
+      const leaf = findLeafByLocationIndexed(tree, space, address);
       if (leaf) return leaf;
     }
     return null;

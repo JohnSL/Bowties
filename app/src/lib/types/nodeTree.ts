@@ -193,6 +193,8 @@ export interface LeafConfigNode extends ConfigNodeBase {
    * (address is read-only). Disables the control for the rest of the session.
    */
   readOnly?: boolean;
+  /** Set by a profile: the value is not saved in the layout. */
+  excludedFromLayout?: boolean;
   /**
    * Backend-only: set to true when a persisted pending change is pending.
    * The frontend derives pending state from configChangesStore layers
@@ -322,29 +324,32 @@ export function getChildrenAtPath(
 }
 
 /**
- * Find a leaf node by its absolute memory address.
+ * Find a leaf node by its memory space and absolute memory address.
+ * Both are needed: different spaces can hold the same address.
  * Returns `null` if not found.
  */
-export function findLeafByAddress(
+export function findLeafByLocation(
   tree: NodeConfigTree,
+  space: number,
   address: number,
 ): LeafConfigNode | null {
   for (const seg of tree.segments) {
-    const found = findLeafInChildren(seg.children, address);
+    const found = findLeafInChildrenByLocation(seg.children, space, address);
     if (found) return found;
   }
   return null;
 }
 
-export function findLeafInChildren(
+function findLeafInChildrenByLocation(
   children: ConfigNode[],
+  space: number,
   address: number,
 ): LeafConfigNode | null {
   for (const child of children) {
     if (isLeaf(child)) {
-      if (child.address === address) return child;
+      if (child.space === space && child.address === address) return child;
     } else if (isGroup(child)) {
-      const found = findLeafInChildren(child.children, address);
+      const found = findLeafInChildrenByLocation(child.children, space, address);
       if (found) return found;
     }
   }
@@ -398,7 +403,7 @@ export function buildElementLabel(
   // Find the leaf's ancestors by walking the tree
   const ancestors: string[] = [];
   for (const seg of tree.segments) {
-    if (collectAncestorNames(seg.children, leaf.address, ancestors, resolveValue)) {
+    if (collectAncestorNames(seg.children, leaf, ancestors, resolveValue)) {
       // Prepend segment name as root-most ancestor
       const segName = seg.name?.trim() ?? '';
       if (segName) ancestors.unshift(segName);
@@ -421,23 +426,23 @@ export function buildElementLabel(
 }
 
 /**
- * Walk children to find a leaf by address, collecting group names along the path.
+ * Walk children to find a leaf by space and address, collecting group names along the path.
  * Returns true if the leaf was found in this subtree.
  */
 function collectAncestorNames(
   children: ConfigNode[],
-  address: number,
+  target: LeafConfigNode,
   ancestors: string[],
   resolveValue?: (leaf: LeafConfigNode) => TreeConfigValue | null,
 ): boolean {
   for (const child of children) {
-    if (isLeaf(child) && child.address === address) {
+    if (isLeaf(child) && child.space === target.space && child.address === target.address) {
       return true;
     }
     if (isGroup(child)) {
       const name = (child.displayName ?? getInstanceDisplayName(child, resolveValue)).trim();
       ancestors.push(name);
-      if (collectAncestorNames(child.children, address, ancestors, resolveValue)) {
+      if (collectAncestorNames(child.children, target, ancestors, resolveValue)) {
         return true;
       }
       ancestors.pop();
@@ -740,25 +745,6 @@ export function resolvePillSelectionsForPath(
 
 /** State of an overall save operation. */
 export type SaveState = 'idle' | 'saving' | 'completed' | 'partial-failure';
-
-/**
- * Outcome of a write operation for a single field.
- * Mirrors the Rust `WriteResponse` struct (camelCase via serde).
- */
-export interface WriteResult {
-  /** Memory address that was written */
-  address: number;
-  /** Address space byte that was written */
-  space: number;
-  /** Whether the write succeeded */
-  success: boolean;
-  /** Protocol-level error code if the write failed */
-  errorCode: number | null;
-  /** Human-readable error message if the write failed */
-  errorMessage: string | null;
-  /** Number of attempts made (1–3) */
-  retryCount: number;
-}
 
 /**
  * Tracks the overall progress of a save operation in the UI.

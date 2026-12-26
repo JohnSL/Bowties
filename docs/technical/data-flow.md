@@ -94,12 +94,14 @@ the operation times out.  Typical lifetime: 100 ms – 5 seconds.
 | **SNIP query**     | `query_snip_handle_internal()`         | `subscribe_all` | One query (~1–5 s)   |
 | **PIP query**      | `query_pip()`                          | `subscribe_all` | One query (~1–5 s)   |
 | **Memory read**    | `read_memory_with_handle_timed()`      | `subscribe_all` | One read (~100–500 ms)|
-| **Memory write**   | `write_memory_with_handle()`           | `subscribe_all` | One write (~100–500 ms)|
 | **Node discovery**  | `discover_nodes()`                    | `subscribe_mti` | One scan (~250 ms)   |
 
 All ephemeral subscriptions use the **subscribe-before-send** pattern:
 subscribe first, then transmit the request.  This ensures no reply frames are
 missed between sending and listening.
+
+Memory writes are not in this table: they go only through the board's peer session
+(`PeerSessionHandle::write_memory`, ADR-0018).
 
 The CDI download subscribes once for the entire multi-chunk transfer,
 ensuring no frames are lost between chunks.  An address check inside the
@@ -130,7 +132,7 @@ receive loop provides additional defence against stale replies.
 │                                                           │
 │  Tauri Commands (frontend ↔ backend IPC)                  │
 │  ├── download_cdi()                                       │
-│  ├── read_config_value() / write_config_value()           │
+│  ├── read_all_config_values()                             │
 │  ├── get_discovered_nodes()                               │
 │  └── ...                                                  │
 └──────────────────────────────────────────────────────────┘

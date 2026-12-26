@@ -23,6 +23,7 @@ export interface MenuActionHandlers {
   saveLayout: () => void;
   saveLayoutAs: () => void;
   syncToBus: () => void;
+  writeLayoutToBoards: () => void;
   addPlaceholderBoard: () => void;
   deletePlaceholderBoard: () => void;
   diagnostics: () => void | Promise<void>;
@@ -48,6 +49,7 @@ export const MENU_EVENT_BINDINGS: ReadonlyArray<readonly [string, keyof MenuActi
   ['menu-save-layout', 'saveLayout'],
   ['menu-save-layout-as', 'saveLayoutAs'],
   ['menu-sync-to-bus', 'syncToBus'],
+  ['menu-write-layout-to-boards', 'writeLayoutToBoards'],
   ['menu-add-placeholder-board', 'addPlaceholderBoard'],
   ['menu-delete-placeholder-board', 'deletePlaceholderBoard'],
   ['menu-diagnostics', 'diagnostics'],

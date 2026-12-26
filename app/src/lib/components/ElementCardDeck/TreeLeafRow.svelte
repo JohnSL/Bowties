@@ -40,7 +40,7 @@
 
   import { syncReviewRequestStore } from '$lib/stores/syncReviewRequest.svelte';
   import { editKeyForLeaf } from '$lib/utils/editKey';
-  import { formatTreeConfigValue } from '$lib/utils/formatters';
+  import { EMPTY_TEXT, formatTreeConfigValue } from '$lib/utils/formatters';
   import { parseEventIdHex, formatEventIdHex, canonicalEventIdHex } from '$lib/utils/serialize';
   import {
     parseOfflineStoredValueForLeaf,
@@ -141,8 +141,16 @@
    */
   let isPlaceholderNode = $derived(isPlaceholderInput(nodeId));
 
-  /** Current display value from changes store layer resolution. */
-  let displayValue = $derived(editKey ? configVisibleValue(editKey) ?? leaf.value : leaf.value);
+  /** A value the board only reports, not read this session: there is nothing to show. */
+  let isUnreadLiveValue = $derived(!!leaf.excludedFromLayout && leaf.value === null);
+
+  /**
+   * Current display value from changes store layer resolution. A value kept out
+   * of the layout shows only the board's reading, never a planned value.
+   */
+  let displayValue = $derived(
+    editKey && !leaf.excludedFromLayout ? configVisibleValue(editKey) ?? leaf.value : leaf.value,
+  );
 
   let selectViewState = $derived(resolveLeafSelectViewState({
     leaf,
@@ -157,9 +165,7 @@
   let isEventIdPlaceholder = $derived.by(() => {
     if (isPlaceholderNode) return false;
     if (!(nodeId.length > 0 && leaf.elementType === 'eventId')) return false;
-    const vis = editKey ? configVisibleValue(editKey) : null;
-    const ev = vis ?? leaf.value;
-    return ev?.type === 'eventId' && ev.bytes[0] === 0;
+    return displayValue?.type === 'eventId' && displayValue.bytes[0] === 0;
   });
 
   let isInvalid = $derived(localInvalidValue !== null);
@@ -481,7 +487,7 @@
   function formatValue(v: TreeConfigValue | null): string {
     if (v === null) return '—';
     const formatted = formatTreeConfigValue(v, leaf.constraints?.mapEntries);
-    if (v.type === 'string' && formatted === '') return '(empty)';
+    if (v.type === 'string' && formatted === '') return EMPTY_TEXT;
     if (v.type === 'eventId' && v.bytes.every(b => b === 0)) return '(not set)';
     return formatted;
   }
@@ -529,6 +535,12 @@
 
     {#if leaf.elementType === 'unknown'}
       <span class="unsupported-msg">Not supported by this version of Bowties. A newer version may be needed.</span>
+    {:else if isUnreadLiveValue}
+      <span class="live-value-msg">
+        {isNodeOffline
+          ? 'Live value, not saved in the layout'
+          : 'Live value, not saved in the layout. Read the board to see it.'}
+      </span>
     {:else if isEditable && leaf.elementType === 'string' && isMultilineString}
       <textarea
         class="field-input field-input--multiline"
@@ -734,9 +746,9 @@
     {#if !suppressTransientIndicators && hasPendingApplyVisible && !isDirty}
       {@const pendingLayer = layers.find(l => l.type === 'offlinePending')}
       {@const baselineLayer = layers.find(l => l.type === 'baseline')}
-      {#if pendingLayer && baselineLayer}
+      {#if pendingLayer && (baselineLayer || leaf.excludedFromLayout)}
       <span class="offline-pending-msg" role="status">
-        Bus: {formatValue(baselineLayer.value)} | Pending: {formatValue(pendingLayer.value)}
+        {baselineLayer ? `Bus: ${formatValue(baselineLayer.value)} | ` : ''}Pending: {formatValue(pendingLayer.value)}
       </span>
       <button
         class="revert-baseline-btn"
@@ -1065,6 +1077,7 @@
     font-style: italic;
   }
 
+  .live-value-msg,
   .read-only-indicator {
     color: #605e5c;
     font-size: 11px;

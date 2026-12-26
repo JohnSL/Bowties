@@ -836,3 +836,94 @@ async fn cdi_sustained_lag_storm_exhausts_recovery_then_cleans_up() {
         "lag exhaustion must emit exactly one TerminateDueToError",
     );
 }
+
+// -- Datagrams that do not answer the chunk request in flight --
+
+/// A matching 0x1082 (address out of bounds) at the cursor is the peer's own
+/// end-of-CDI signal: the bytes assembled so far are the result.
+#[tokio::test]
+async fn cdi_out_of_bounds_reply_at_cursor_ends_download_cleanly() {
+    let node_alias: u16 = 0x3AE;
+
+    let mut transport = MockTransport::new();
+    for f in build_cdi_reply_frames(node_alias, our_alias(), 0, &[b'A'; 64]) {
+        transport.add_receive_frame(f);
+    }
+    for f in build_cdi_reply_failed_frames(node_alias, our_alias(), 0x40, 0x1082) {
+        transport.add_receive_frame(f);
+    }
+
+    let (mut actor, handle) = make_actor(transport);
+    let session = PeerSession::spawn(peer_node_id(0xC4), node_alias, our_alias(), handle);
+
+    let completion = session.download_cdi(cdi_test_config()).await.expect("cdi ok");
+    assert_eq!(completion.bytes, vec![b'A'; 64]);
+
+    actor.shutdown().await;
+}
+
+/// Datagrams that must not end or feed a CDI download whose cursor is 0x40.
+fn stale_datagrams() -> Vec<(&'static str, Vec<u8>)> {
+    vec![
+        (
+            "failure at another address",
+            MemoryConfigCmd::build_read_reply_failed(AddressSpace::Cdi, 0x00, 0x1082),
+        ),
+        (
+            "failure from another space",
+            MemoryConfigCmd::build_read_reply_failed(AddressSpace::Configuration, 0x40, 0x1082),
+        ),
+        (
+            "success from another space",
+            MemoryConfigCmd::build_read_reply_success(AddressSpace::Configuration, 0x40, &[b'X', 0x00]),
+        ),
+        ("late write reply", vec![0x20, 0x11, 0x00, 0x00, 0x00, 0x40]),
+        ("non-memory-config datagram", vec![0x30, 0x00, 0x00, 0x00]),
+    ]
+}
+
+#[tokio::test]
+async fn cdi_download_ignores_datagrams_that_do_not_answer_it() {
+    let node_alias: u16 = 0x3AE;
+    let mut expected = vec![b'A'; 64];
+    expected.extend_from_slice(b"BB");
+    let mut failures = Vec::new();
+
+    for (name, stale) in stale_datagrams() {
+        let mut transport = MockTransport::new();
+        for f in build_cdi_reply_frames(node_alias, our_alias(), 0, &[b'A'; 64]) {
+            transport.add_receive_frame(f);
+        }
+        for f in GridConnectFrame::create_datagram_frames(node_alias, our_alias(), stale)
+            .expect("build stale datagram frames")
+        {
+            transport.add_receive_frame(f.to_string());
+        }
+        for f in build_cdi_reply_frames(node_alias, our_alias(), 0x40, &[b'B', b'B', 0x00]) {
+            transport.add_receive_frame(f);
+        }
+        let transport_probe = transport.clone();
+
+        let (mut actor, handle) = make_actor(transport);
+        let session = PeerSession::spawn(peer_node_id(0xC5), node_alias, our_alias(), handle);
+
+        let result = session.download_cdi(cdi_test_config()).await.map(|c| c.bytes);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let ack_header = format!(":X{:08X}N", (MTI::DatagramReceivedOk.value() << 12) | our_alias() as u32);
+        let acks = transport_probe
+            .get_sent_frames()
+            .iter()
+            .filter(|f| f.starts_with(&ack_header))
+            .count();
+        let tde = count_terminate_due_to_error(&transport_probe, our_alias(), node_alias);
+
+        if !matches!(&result, Ok(bytes) if *bytes == expected) || acks != 3 || tde != 0 {
+            let result = result.map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+            failures.push(format!("{name}: result={result:?} acks={acks} tde={tde}"));
+        }
+
+        actor.shutdown().await;
+    }
+
+    assert!(failures.is_empty(), "stale datagrams not ignored:\n{}", failures.join("\n"));
+}

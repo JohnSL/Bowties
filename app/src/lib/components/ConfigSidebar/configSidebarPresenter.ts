@@ -14,6 +14,7 @@ import {
   isLeaf,
   type ConfigNode,
   type NodeConfigTree,
+  type SegmentNode,
 } from '$lib/types/nodeTree';
 
 import { isUnsavedDiscoveredNode } from '$lib/utils/nodeRoster';
@@ -124,7 +125,7 @@ export function getNodePendingState(
 export function getSegmentPendingState(
   nodeId: string,
   tree: NodeConfigTree | null,
-  segmentOrigin: number,
+  segmentRef: Pick<SegmentNode, 'space' | 'origin'>,
   layoutOpenInProgress: boolean,
   persistedRows: PendingChangeRow[],
 ): SidebarPendingState {
@@ -132,7 +133,10 @@ export function getSegmentPendingState(
     return { hasPendingApply: false, hasPendingEdits: false };
   }
 
-  const segment = tree.segments.find((candidate) => candidate.origin === segmentOrigin);
+  // Segments in different memory spaces can start at the same address.
+  const segment = tree.segments.find(
+    (candidate) => candidate.space === segmentRef.space && candidate.origin === segmentRef.origin,
+  );
   if (!segment) {
     return { hasPendingApply: false, hasPendingEdits: false };
   }

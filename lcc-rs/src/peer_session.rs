@@ -16,7 +16,9 @@
 use crate::datagram_reader::MemoryReadConfig;
 use crate::protocol::datagram::DatagramAssembler;
 use crate::protocol::frame::GridConnectFrame;
-use crate::protocol::memory_config::{AddressSpace, MemoryConfigCmd, ReadReply};
+use crate::protocol::memory_config::{
+    AddressSpace, MemoryConfigCmd, ReadReplyMatch, WriteReply,
+};
 use crate::protocol::mti::MTI;
 use crate::protocol::parse_oir_payload;
 use crate::transport_actor::{ReceivedMessage, TransportHandle, TransportHealth};
@@ -197,6 +199,18 @@ impl PeerError {
                 | PeerError::Protocol(_)
                 | PeerError::Timeout { .. }
         )
+    }
+
+    /// The peer refused the request and sending it again will not help: the
+    /// error code has the permanent bit (0x1000) and not the temporary one
+    /// (0x2000) of S-9.7.3 §3.5.5.
+    pub fn is_permanent_refusal(&self) -> bool {
+        matches!(self, PeerError::Rejected { code, .. } if code & 0x3000 == 0x1000)
+    }
+
+    /// The peer refused a write because the address is read-only (0x1083).
+    pub fn is_read_only_refusal(&self) -> bool {
+        matches!(self, PeerError::Rejected { code: 0x1083, .. })
     }
 }
 
@@ -392,6 +406,8 @@ enum ActiveExchange {
         address: u32,
         /// Payload to write (1..=64 bytes).
         data: Vec<u8>,
+        /// Reassembler for the write-reply datagram (reply-pending path).
+        assembler: DatagramAssembler,
         /// Resend-OK DR retry counter.
         retry_count: u32,
         /// Cumulative inbound-lag recovery counter (S7 D2=C).
@@ -507,8 +523,7 @@ impl PeerSessionHandle {
     }
 
     /// Write `data` to `space` at `address`. Data longer than 64 bytes is
-    /// automatically chunked into sequential ≤64-byte single-datagram writes
-    /// (mirroring the legacy `LccConnection::write_memory` contract); each
+    /// automatically chunked into sequential ≤64-byte single-datagram writes; each
     /// chunk serialises through the actor's FIFO. Success requires every
     /// chunk to complete.
     pub async fn write_memory(
@@ -1422,7 +1437,15 @@ impl PeerSession {
         }
 
         // Parse the memory-config reply.
-        let reply = match MemoryConfigCmd::parse_read_reply(&complete_data) {
+        let address_cursor = match &self.active {
+            Some(ActiveExchange::CdiDownload { address_cursor, .. }) => *address_cursor,
+            _ => return,
+        };
+        let reply = match MemoryConfigCmd::match_read_reply(
+            &complete_data,
+            AddressSpace::Cdi.value(),
+            address_cursor,
+        ) {
             Ok(r) => r,
             Err(e) => {
                 let err = PeerError::Protocol(format!("CDI reply parse failed: {}", e));
@@ -1433,20 +1456,11 @@ impl PeerSession {
         };
 
         match reply {
-            ReadReply::Success { address: reply_address, data: chunk, .. } => {
-                // Reply-identity check: the peer's reply address must match
-                // the request-in-flight cursor. SPROG USB-LCC has been
-                // observed emitting replies for a stale address after a
-                // retry; those must be ACKed (already done above) but
-                // otherwise discarded so the exchange survives.
-                let expected_cursor = match &self.active {
-                    Some(ActiveExchange::CdiDownload { address_cursor, .. }) => *address_cursor,
-                    _ => return,
-                };
-                if reply_address != expected_cursor {
-                    return;
-                }
-
+            // ACKed above; discard and keep waiting (ADR-0018 policy). SPROG
+            // USB-LCC has been observed emitting replies for a stale address
+            // after a retry.
+            ReadReplyMatch::NotOurs => {}
+            ReadReplyMatch::Success { data: chunk } => {
                 // Address-out-of-bounds / null-terminator detection.
                 let (assembled_len, chunk_len, hit_null_pos) = {
                     let ActiveExchange::CdiDownload { assembled, .. } =
@@ -1504,7 +1518,7 @@ impl PeerSession {
                 }
                 self.send_next_chunk_request().await;
             }
-            ReadReply::Failed { error_code, .. } => {
+            ReadReplyMatch::Failed { error_code, .. } => {
                 // Peer reports read failure. Some codes (e.g. 0x1082 "address
                 // out of bounds") are natural short-read terminators for CDI.
                 // Match datagram_reader.rs: treat 0x1082 as clean termination.
@@ -1729,7 +1743,11 @@ impl PeerSession {
             let _ = self.transport.send_direct(&ack).await;
         }
 
-        let reply = match MemoryConfigCmd::parse_read_reply(&complete_data) {
+        let (space, address) = match &self.active {
+            Some(ActiveExchange::MemoryRead { space, address, .. }) => (*space, *address),
+            _ => return,
+        };
+        let reply = match MemoryConfigCmd::match_read_reply(&complete_data, space, address) {
             Ok(r) => r,
             Err(e) => {
                 let err = PeerError::Protocol(format!("read reply parse failed: {}", e));
@@ -1740,15 +1758,15 @@ impl PeerSession {
         };
 
         match reply {
-            ReadReply::Success { address: reply_address, data, .. } => {
-                let expected = match &self.active {
-                    Some(ActiveExchange::MemoryRead { address, .. }) => *address,
-                    _ => return,
-                };
-                if reply_address != expected {
-                    // ACKed above; discard stale reply and keep waiting.
-                    return;
+            // ACKed above; discard and keep waiting (ADR-0018 policy). Timing
+            // must describe only the reply that is accepted.
+            ReadReplyMatch::NotOurs => {
+                if let Some(ActiveExchange::MemoryRead { first_frame_at, frame_times, .. }) = &mut self.active {
+                    *first_frame_at = None;
+                    frame_times.clear();
                 }
+            }
+            ReadReplyMatch::Success { data } => {
                 let timing = match &self.active {
                     Some(ActiveExchange::MemoryRead { request_start, first_frame_at, frame_times, .. }) => {
                         let first_frame_latency_ms = first_frame_at
@@ -1769,7 +1787,7 @@ impl PeerSession {
                 };
                 self.complete_memory_read(Ok((data, timing))).await;
             }
-            ReadReply::Failed { error_code, .. } => {
+            ReadReplyMatch::Failed { error_code, .. } => {
                 // Per ADR-0019 Option B, JMRI never emits TerminateDueToError
                 // after a peer-reported read failure inside a valid
                 // memory-config reply; Bowties mirrors that here too.
@@ -1809,6 +1827,7 @@ impl PeerSession {
             space,
             address,
             data,
+            assembler: DatagramAssembler::new(),
             retry_count: 0,
             lag_recovery_count: 0,
             timeout_ms,
@@ -1818,7 +1837,8 @@ impl PeerSession {
     }
 
     /// Build + send the write datagram for the active `MemoryWrite`. Refreshes
-    /// the deadline (used for the initial send and resend-OK retries).
+    /// the deadline and reassembler (used for the initial send, resend-OK
+    /// retries and lag recovery).
     async fn send_write_request(&mut self) {
         let (frames, timeout_ms) = match &self.active {
             Some(ActiveExchange::MemoryWrite { space, address, data, timeout_ms, .. }) => {
@@ -1844,8 +1864,9 @@ impl PeerSession {
             _ => return,
         };
 
-        if let Some(ActiveExchange::MemoryWrite { deadline, .. }) = &mut self.active {
+        if let Some(ActiveExchange::MemoryWrite { deadline, assembler, .. }) = &mut self.active {
             *deadline = TokioInstant::now() + Duration::from_millis(timeout_ms);
+            *assembler = DatagramAssembler::new();
         }
 
         for frame in &frames {
@@ -1928,29 +1949,71 @@ impl PeerSession {
             return;
         }
 
-        // Write-reply datagram (reply-pending path): command 0x20, reply byte;
-        // error bit 0x08 set → failure. ACK then complete.
-        if matches!(mti, MTI::DatagramOnly | MTI::DatagramFirst | MTI::DatagramMiddle | MTI::DatagramFinal) {
-            if frame.data.len() >= 2 && frame.data[0] == 0x20 {
-                let reply_cmd = frame.data[1];
-                if let Ok(ack) = DatagramAssembler::send_acknowledgment(self.our_alias, self.alias) {
-                    let _ = self.transport.send(&ack).await;
-                }
-                if reply_cmd & 0x08 != 0 {
-                    let error_code = if frame.data.len() >= 4 {
-                        ((frame.data[2] as u16) << 8) | frame.data[3] as u16
-                    } else {
-                        0
-                    };
-                    self.complete_memory_write(Err(PeerError::Rejected {
-                        mti: MTI::DatagramRejected.value(),
-                        code: error_code,
-                    })).await;
-                } else {
-                    self.complete_memory_write(Ok(())).await;
+        if !matches!(
+            mti,
+            MTI::DatagramOnly | MTI::DatagramFirst | MTI::DatagramMiddle | MTI::DatagramFinal
+        ) {
+            return;
+        }
+
+        // Write-reply datagram (reply-pending path).
+        let complete_data = match &mut self.active {
+            Some(ActiveExchange::MemoryWrite { assembler, .. }) => {
+                match assembler.handle_frame(frame) {
+                    Ok(Some(data)) => data,
+                    Ok(None) => return,
+                    Err(_) => {
+                        assembler.clear_source(self.alias);
+                        return;
+                    }
                 }
             }
+            _ => return,
+        };
+
+        // Sole ACK owner for this reply datagram.
+        if let Ok(ack) = DatagramAssembler::send_acknowledgment(self.our_alias, self.alias) {
+            let _ = self.transport.send(&ack).await;
         }
+
+        // Anything that is not a write reply (e.g. a late read reply) has been
+        // ACKed above; keep waiting.
+        if !matches!(complete_data.as_slice(), [0x20, command, ..] if command & 0xF0 == 0x10) {
+            return;
+        }
+
+        let reply = match MemoryConfigCmd::parse_write_reply(&complete_data) {
+            Ok(r) => r,
+            Err(e) => {
+                let err = PeerError::Protocol(format!("write reply parse failed: {}", e));
+                self.emit_terminate_due_to_error(0x0200).await;
+                self.complete_memory_write(Err(err)).await;
+                return;
+            }
+        };
+
+        let (reply_address, reply_space, result) = match reply {
+            WriteReply::Success { address, space } => (address, space, Ok(())),
+            // As for read failures (ADR-0019 Option B), no
+            // TerminateDueToError after a peer-reported failure.
+            WriteReply::Failed { address, space, error_code, .. } => (
+                address,
+                space,
+                Err(PeerError::Rejected {
+                    mti: MTI::DatagramRejected.value(),
+                    code: error_code,
+                }),
+            ),
+        };
+
+        // Reply-identity check. JMRI resends the request on a mismatched
+        // reply; Bowties discards it and keeps waiting (ADR-0018 policy).
+        match &self.active {
+            Some(ActiveExchange::MemoryWrite { address, space, .. })
+                if *address == reply_address && *space == reply_space.value() => {}
+            _ => return,
+        }
+        self.complete_memory_write(result).await;
     }
 
     /// Finalise a memory write exchange: deliver the terminal result and
@@ -2178,6 +2241,25 @@ impl PeerSession {
 #[cfg(test)]
 mod classifier_tests {
     use super::PeerError;
+
+    #[test]
+    fn refusals_are_told_apart_by_their_error_code() {
+        // (code, permanent, read-only)
+        for (code, permanent, read_only) in [
+            (0x1083, true, true),
+            (0x1000, true, false),
+            (0x1081, true, false),
+            (0x2000, false, false),
+            (0x0000, false, false),
+        ] {
+            let error = PeerError::Rejected { mti: 0x1C48, code };
+            assert_eq!(error.is_permanent_refusal(), permanent, "code {code:#06x}");
+            assert_eq!(error.is_read_only_refusal(), read_only, "code {code:#06x}");
+        }
+        let error = PeerError::Protocol("0x1083".into());
+        assert!(!error.is_permanent_refusal());
+        assert!(!error.is_read_only_refusal());
+    }
 
     #[test]
     fn our_fault_live_wire_covers_live_wire_faults() {

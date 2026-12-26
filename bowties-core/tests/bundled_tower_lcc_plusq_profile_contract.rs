@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use bowties_core::node_tree::build_node_config_tree;
+use bowties_core::node_tree::{build_node_config_tree, ConfigNode, LeafNode};
 use bowties_core::profile::{
     annotate_tree, build_connector_profile_with_diagnostics, SharedDaughterboardLibrary,
     StructureProfile,
@@ -19,6 +19,8 @@ const PROFILE_YAML: &str = include_str!(
 const SHARED_DAUGHTERBOARDS_YAML: &str = include_str!(
     "../../app/src-tauri/profiles/RR-CirKits.shared-daughterboards.yaml"
 );
+const SHIPPED_CDI_XML: &str =
+    include_str!("../../app/src-tauri/profiles/RR-CirKits_Inc._Tower-LCC+Q.cdi.xml");
 const REPRESENTATIVE_CDI_XML: &str = include_str!("fixtures/cdi/tower-lcc-plusq-representative.xml");
 
 #[test]
@@ -100,4 +102,50 @@ fn bundled_tower_lcc_plusq_profile_matches_representative_cdi() {
             "Tower-LCC+Q must hide its consumer-command group for detector inputs"
         );
     }
+}
+
+/// The board owns its Tx Link Addresses and rewrites its Syntax Messages after
+/// each restart, so an overwrite can never make them match the layout. Both
+/// stay in the layout: the addresses link other boards, and the messages
+/// describe the logic text saved with them.
+#[test]
+fn board_owned_fields_are_read_only_and_saved_in_the_layout() {
+    let profile: StructureProfile =
+        serde_yaml_ng::from_str(PROFILE_YAML).expect("Tower-LCC+Q profile must parse");
+    let cdi = parse_cdi(SHIPPED_CDI_XML).expect("shipped Tower-LCC+Q CDI must parse");
+    let mut tree = build_node_config_tree("05.01.01.01.7E.00.00.01", &cdi);
+    let annotation = annotate_tree(&mut tree, &profile, &BTreeMap::new(), &cdi);
+    assert!(annotation.warnings.is_empty(), "{:?}", annotation.warnings);
+
+    fn collect<'a>(children: &'a [ConfigNode], found: &mut Vec<&'a LeafNode>) {
+        for child in children {
+            match child {
+                ConfigNode::Group(group) => collect(&group.children, found),
+                ConfigNode::Leaf(leaf) => found.push(leaf),
+            }
+        }
+    }
+
+    let mut read_only = Vec::new();
+    for segment in &tree.segments {
+        let mut leaves = Vec::new();
+        collect(&segment.children, &mut leaves);
+        for leaf in leaves {
+            assert!(!leaf.excluded_from_layout, "{} must be saved", leaf.name);
+            if leaf.read_only {
+                read_only.push((segment.name.as_str(), leaf.name.as_str(), leaf.address));
+            }
+        }
+    }
+
+    let mut expected: Vec<_> = (0..16)
+        .map(|circuit| ("Track Transmitters", "Link Address", 0x4EB1 + circuit * 40))
+        .collect();
+    expected.extend([
+        ("Syntax Messages", "Message 1", 0x5122),
+        ("Syntax Messages", "Message 2", 0x5162),
+        ("Syntax Messages", "Message 3", 0x51A2),
+    ]);
+    read_only.sort_by_key(|(_, _, address)| *address);
+    assert_eq!(read_only, expected);
 }

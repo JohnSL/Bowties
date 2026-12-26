@@ -43,6 +43,11 @@ Open candidates:
 
 ## Entries
 
+### Write Layout to Boards departs from three ADR rules (accepted while experimental)
+- **Area**: `app/src-tauri/src/board_write/`, `bowties-core/src/sync/writer.rs` `write_board_fields`
+- **Risk**: these are not drift, and not precedents. The hidden command writes fields that have no Pending Change (ADR-0001). A confirmed write does not update the saved and captured layers, and `LastComparison` holds copies of layout values outside `LayoutState` (ADR-0015). It holds the configuration read guard while writing (ADR-0016).
+- **Outstanding**: settle all three before the command is offered to users. See "ADR exceptions" in `specs/023-write-layout-to-boards/plan.md`.
+
 ### Two frontend board-name rules (open, 2026-12-20, Spec 022 S8b)
 - **Area**: `components/SignalLcc/signalLccLabel.ts` (`signalLccName`: user name, else "model · address") and `layout/effectiveLayoutStore.svelte.ts` `resolveNodeNameForKey` / `boardName` (user name, else model).
 - **Risk**: the editors (picker, Wiring step labels) and the Panel card / Channels panel can label the same board differently when it has no user name.

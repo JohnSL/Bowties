@@ -126,6 +126,9 @@ pub struct AppState {
     /// Single-flight guard and per-read cancellation for configuration reads.
     pub config_read_guard: crate::config_read_guard::ConfigReadGuard,
 
+    /// The last complete layout-to-boards comparison, until a write takes it.
+    pub last_comparison: Arc<RwLock<Option<crate::board_write::LastComparison>>>,
+
     // ── Feature 006: Bowtie catalog fields ────────────────────────────────
 
     /// Finished bowtie catalog built after CDI reads + Identify Events exchange.
@@ -177,6 +180,7 @@ impl AppState {
             session: Arc::new(RwLock::new(None)),
             node_registry: Arc::new(NodeRegistry::new()),
             config_read_guard: crate::config_read_guard::ConfigReadGuard::new(),
+            last_comparison: Arc::new(RwLock::new(None)),
             bowties_catalog: Arc::new(RwLock::new(None)),
             active_layout: Arc::new(RwLock::new(None)),
             sync_mode: Arc::new(RwLock::new(None)),

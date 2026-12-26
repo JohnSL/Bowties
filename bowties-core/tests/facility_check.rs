@@ -156,6 +156,7 @@ fn event_leaf(name: &str, path: Vec<String>, hex: &str) -> ConfigNode {
         hint_slider: None,
         hint_radio: false,
         read_only: false,
+        excluded_from_layout: false,
     })
 }
 
@@ -1155,7 +1156,7 @@ fn a_draft_carrying_the_facilitys_value_hides_its_mismatch() {
 
 // ---- Re-read classification (spec 022 S8, B5c) ----
 
-use bowties_core::layout::capture::flatten_tree_leaves;
+use bowties_core::layout::layout_values::layout_values_from_tree;
 use bowties_core::managed_fields::{check_expectations, layout_expectations};
 use bowties_core::reread::{reconcile_reread, ChangeGroup, FieldChange};
 
@@ -1165,8 +1166,8 @@ fn reread_changes(layout: &LayoutState, before: &NodeConfigTree, after: &NodeCon
     let expectations = layout_expectations(layout).for_node(&board).to_vec();
     let mismatches = check_expectations(&expectations, after);
     reconcile_reread(
-        &flatten_tree_leaves(before),
-        &flatten_tree_leaves(after),
+        &layout_values_from_tree(before),
+        &layout_values_from_tree(after),
         &[],
         &expectations,
         &mismatches,

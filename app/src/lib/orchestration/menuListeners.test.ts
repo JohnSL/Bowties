@@ -19,6 +19,7 @@ function makeActions() {
     saveLayout: vi.fn(() => {}),
     saveLayoutAs: vi.fn(() => {}),
     syncToBus: vi.fn(() => {}),
+    writeLayoutToBoards: vi.fn(() => {}),
     addPlaceholderBoard: vi.fn(() => {}),
     deletePlaceholderBoard: vi.fn(() => {}),
     diagnostics: vi.fn(() => {}),
@@ -56,6 +57,20 @@ describe('registerMenuListeners', () => {
       handlers.get(event)!();
       expect(actions[key]).toHaveBeenCalledTimes(1);
     }
+  });
+
+  it('dispatches the write-layout-to-boards menu event', async () => {
+    const handlers = new Map<string, () => void>();
+    const listenFn: MenuListenFn = async (event, handler) => {
+      handlers.set(event, handler);
+      return () => {};
+    };
+    const actions = makeActions();
+
+    await registerMenuListeners(actions, listenFn);
+    handlers.get('menu-write-layout-to-boards')?.();
+
+    expect(actions.writeLayoutToBoards).toHaveBeenCalledTimes(1);
   });
 
   it('returns a teardown that removes every listener', async () => {

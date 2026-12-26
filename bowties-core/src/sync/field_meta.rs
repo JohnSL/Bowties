@@ -194,6 +194,7 @@ pub fn field_meta_to_leaf(meta: &FieldMeta, space: u8, address: u32) -> LeafNode
         hint_slider: None,
         hint_radio: false,
         read_only: false,
+        excluded_from_layout: false,
     }
 }
 

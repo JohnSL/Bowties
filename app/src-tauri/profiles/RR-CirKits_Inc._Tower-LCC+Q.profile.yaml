@@ -83,6 +83,22 @@ eventRoles:
   - groupPath: "Syntax Messages/Syntax Events"
     role: Producer
 
+# Field access overrides
+#
+# The board owns these values, so they are visible but not editable. Both are
+# still saved in the layout.
+#   - Tx Link Address: the board keeps its own address, whatever is written
+#     (its CDI says "Write Limited"). The saved value links other boards.
+#     Rx Link Addresses hold a copy of another board's address and stay
+#     editable.
+#   - Syntax Messages: the board rewrites them when it checks the logic text
+#     after a restart. They describe the MultiLine text saved with them.
+fieldAccess:
+  - fieldPath: "Track Transmitters/Tx Circuit/Link Address"
+    readOnly: true
+  - fieldPath: "Syntax Messages/Syntax Messages"
+    readOnly: true
+
 # No manual/evidence-backed relevance rules yet (mirrors the conservative
 # choice made for classic Tower-LCC, which has the same Output/Input
 # Function fields but no authored relevance rules).

@@ -88,6 +88,29 @@ describe('mismatchResolutionOrchestrator.restoreMismatch', () => {
     expect(configChangesStore.draftEntries()[0].origin).toBeUndefined();
   });
 
+  it('stages a draft when a same-address field in another space already holds the expected value', () => {
+    nodeTreeStore.setTree(NODE_ID, {
+      nodeId: NODE_ID,
+      identity: null,
+      segments: [
+        { name: 'Seg', description: null, origin: 0, space: 253, children: [makeLeaf()] },
+        {
+          name: 'Other',
+          description: null,
+          origin: 0,
+          space: 251,
+          children: [makeLeaf({ space: 251, path: ['seg:1', 'elem:0'], value: { type: 'int', value: 1 } })],
+        },
+      ],
+    } as any);
+
+    expect(restoreMismatch(makeMismatch())).toBe(true);
+
+    expect(configChangesStore.draftEntries()).toEqual([
+      { key: editKeyForLeaf(NODE_KEY, 253, 16), value: { type: 'int', value: 1 } },
+    ]);
+  });
+
   it('does nothing while any re-read is running', () => {
     seedTree(makeLeaf());
     nodeRereadStore.start('09.00.99.05.00.01', 'r1');
