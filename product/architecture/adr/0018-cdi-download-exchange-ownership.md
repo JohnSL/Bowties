@@ -590,6 +590,28 @@ without unwinding this decision.
 - Correcting only the byte offsets: replies of several frames and replies to other requests stay wrong.
 - One shared reply check for reads, CDI downloads and writes: it would change how the other two exchanges behave, and they differ on purpose.
 
-**Not covered.** Reads and CDI downloads check the address of a successful reply, but not of a failed one.
+**Not covered here.** Reads and CDI downloads checked the address of a successful reply, but not of a failed one. The 2026-12-25 extension closes this.
 
 **Protected by.** Codec tests in `memory_config.rs` and delayed-reply tests in `lcc-rs/tests/peer_session_config.rs`.
+
+## 2026-12-25 extension: Read replies are matched before their result is used
+
+**Problem.** The 2026-07-14 reply check compared the address of successful replies only, in one copy for CDI downloads and one for memory reads. A late failure from an earlier request ended the current one; a late 0x1082 (address out of bounds) ended a CDI download early. Neither copy compared the address space, so a late success from another space at the same address was accepted as data. A late write reply, or any other datagram, failed the exchange and sent `TerminateDueToError`.
+
+A reply can arrive late after a timeout, a cancel or a resent request. A session does not read its inbound channel while idle (ADR-0016), so such a reply goes to the next exchange, however much later that starts.
+
+**Decision.** `MemoryConfigCmd::match_read_reply` is the only rule for whether a datagram answers a read. It takes the requested space and address, and returns a success or failure only for a reply that names both. `on_cdi_frame` and `on_memory_read_frame` use it, and each keeps its own handling of the result: 0x1082 ends a CDI download cleanly and fails a memory read. Anything else is acknowledged and discarded, and the exchange keeps waiting. A read reply that cannot be parsed still fails the exchange.
+
+**JMRI alignment (ADR-0019).** OpenLCB_Java `MemoryConfigurationService` compares address and space before it looks at the failure bit. On a mismatch it resends; we keep waiting, for the reason given in the write-reply extension above.
+
+**Consequence.** A board whose failed reply names an address or space other than the requested one now causes a timeout. S-9.7.4.2 section 4.5 defines the field as the starting address, and no such board is known.
+
+**Rejected.**
+
+- Adding the missing checks to each result branch: keeps two copies of the rule, and other datagrams stay fatal.
+- Accepting 0x1082 at any address: keeps the early end of a CDI download.
+- Discarding inbound frames while idle: does not cover queued requests or resends.
+
+**Not covered.** Datagram Received OK, Datagram Rejected and Optional Interaction Rejected carry no address or space, so a late one can still affect the next exchange.
+
+**Protected by.** Matcher tests in `memory_config.rs` and late-reply tests in `lcc-rs/tests/peer_session_config.rs` and `lcc-rs/tests/peer_session_cdi.rs`.

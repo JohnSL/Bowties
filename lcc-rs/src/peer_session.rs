@@ -16,7 +16,9 @@
 use crate::datagram_reader::MemoryReadConfig;
 use crate::protocol::datagram::DatagramAssembler;
 use crate::protocol::frame::GridConnectFrame;
-use crate::protocol::memory_config::{AddressSpace, MemoryConfigCmd, ReadReply, WriteReply};
+use crate::protocol::memory_config::{
+    AddressSpace, MemoryConfigCmd, ReadReplyMatch, WriteReply,
+};
 use crate::protocol::mti::MTI;
 use crate::protocol::parse_oir_payload;
 use crate::transport_actor::{ReceivedMessage, TransportHandle, TransportHealth};
@@ -1435,7 +1437,15 @@ impl PeerSession {
         }
 
         // Parse the memory-config reply.
-        let reply = match MemoryConfigCmd::parse_read_reply(&complete_data) {
+        let address_cursor = match &self.active {
+            Some(ActiveExchange::CdiDownload { address_cursor, .. }) => *address_cursor,
+            _ => return,
+        };
+        let reply = match MemoryConfigCmd::match_read_reply(
+            &complete_data,
+            AddressSpace::Cdi.value(),
+            address_cursor,
+        ) {
             Ok(r) => r,
             Err(e) => {
                 let err = PeerError::Protocol(format!("CDI reply parse failed: {}", e));
@@ -1446,20 +1456,11 @@ impl PeerSession {
         };
 
         match reply {
-            ReadReply::Success { address: reply_address, data: chunk, .. } => {
-                // Reply-identity check: the peer's reply address must match
-                // the request-in-flight cursor. SPROG USB-LCC has been
-                // observed emitting replies for a stale address after a
-                // retry; those must be ACKed (already done above) but
-                // otherwise discarded so the exchange survives.
-                let expected_cursor = match &self.active {
-                    Some(ActiveExchange::CdiDownload { address_cursor, .. }) => *address_cursor,
-                    _ => return,
-                };
-                if reply_address != expected_cursor {
-                    return;
-                }
-
+            // ACKed above; discard and keep waiting (ADR-0018 policy). SPROG
+            // USB-LCC has been observed emitting replies for a stale address
+            // after a retry.
+            ReadReplyMatch::NotOurs => {}
+            ReadReplyMatch::Success { data: chunk } => {
                 // Address-out-of-bounds / null-terminator detection.
                 let (assembled_len, chunk_len, hit_null_pos) = {
                     let ActiveExchange::CdiDownload { assembled, .. } =
@@ -1517,7 +1518,7 @@ impl PeerSession {
                 }
                 self.send_next_chunk_request().await;
             }
-            ReadReply::Failed { error_code, .. } => {
+            ReadReplyMatch::Failed { error_code, .. } => {
                 // Peer reports read failure. Some codes (e.g. 0x1082 "address
                 // out of bounds") are natural short-read terminators for CDI.
                 // Match datagram_reader.rs: treat 0x1082 as clean termination.
@@ -1742,7 +1743,11 @@ impl PeerSession {
             let _ = self.transport.send_direct(&ack).await;
         }
 
-        let reply = match MemoryConfigCmd::parse_read_reply(&complete_data) {
+        let (space, address) = match &self.active {
+            Some(ActiveExchange::MemoryRead { space, address, .. }) => (*space, *address),
+            _ => return,
+        };
+        let reply = match MemoryConfigCmd::match_read_reply(&complete_data, space, address) {
             Ok(r) => r,
             Err(e) => {
                 let err = PeerError::Protocol(format!("read reply parse failed: {}", e));
@@ -1753,15 +1758,15 @@ impl PeerSession {
         };
 
         match reply {
-            ReadReply::Success { address: reply_address, data, .. } => {
-                let expected = match &self.active {
-                    Some(ActiveExchange::MemoryRead { address, .. }) => *address,
-                    _ => return,
-                };
-                if reply_address != expected {
-                    // ACKed above; discard stale reply and keep waiting.
-                    return;
+            // ACKed above; discard and keep waiting (ADR-0018 policy). Timing
+            // must describe only the reply that is accepted.
+            ReadReplyMatch::NotOurs => {
+                if let Some(ActiveExchange::MemoryRead { first_frame_at, frame_times, .. }) = &mut self.active {
+                    *first_frame_at = None;
+                    frame_times.clear();
                 }
+            }
+            ReadReplyMatch::Success { data } => {
                 let timing = match &self.active {
                     Some(ActiveExchange::MemoryRead { request_start, first_frame_at, frame_times, .. }) => {
                         let first_frame_latency_ms = first_frame_at
@@ -1782,7 +1787,7 @@ impl PeerSession {
                 };
                 self.complete_memory_read(Ok((data, timing))).await;
             }
-            ReadReply::Failed { error_code, .. } => {
+            ReadReplyMatch::Failed { error_code, .. } => {
                 // Per ADR-0019 Option B, JMRI never emits TerminateDueToError
                 // after a peer-reported read failure inside a valid
                 // memory-config reply; Bowties mirrors that here too.

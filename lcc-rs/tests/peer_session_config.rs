@@ -964,3 +964,85 @@ async fn write_memory_malformed_write_reply_returns_protocol_error() {
     assert_eq!(count_terminate_due_to_error(&transport_probe, our_alias(), node_alias), 1);
     actor.shutdown().await;
 }
+
+// -- Datagrams that do not answer the read in flight --
+
+/// Datagrams that must not end or feed a read of config space (0xFD) at
+/// address 0x10.
+fn stale_datagrams() -> Vec<(&'static str, Vec<u8>)> {
+    vec![
+        (
+            "failure at another address",
+            MemoryConfigCmd::build_read_reply_failed(AddressSpace::Configuration, 0x00, 0x1082),
+        ),
+        (
+            "failure from another space",
+            MemoryConfigCmd::build_read_reply_failed(AddressSpace::AllMemory, 0x10, 0x1082),
+        ),
+        (
+            "success from another space",
+            MemoryConfigCmd::build_read_reply_success(AddressSpace::AcdiUser, 0x10, &[0x11; 4]),
+        ),
+        ("late write reply", vec![0x20, 0x11, 0x00, 0x00, 0x00, 0x10]),
+        ("non-memory-config datagram", vec![0x30, 0x00, 0x00, 0x00]),
+    ]
+}
+
+#[tokio::test]
+async fn read_memory_ignores_datagrams_that_do_not_answer_it() {
+    let node_alias: u16 = 0x3AE;
+    let payload: Vec<u8> = vec![0xDE, 0xAD, 0xBE, 0xEF];
+    let mut failures = Vec::new();
+
+    for (name, stale) in stale_datagrams() {
+        let mut transport = MockTransport::new();
+        for f in GridConnectFrame::create_datagram_frames(node_alias, our_alias(), stale)
+            .expect("build stale datagram frames")
+        {
+            transport.add_receive_frame(f.to_string());
+        }
+        for f in build_read_reply_frames(node_alias, our_alias(), AddressSpace::Configuration, 0x10, &payload) {
+            transport.add_receive_frame(f);
+        }
+        let transport_probe = transport.clone();
+
+        let (mut actor, handle) = make_actor(transport);
+        let session = PeerSession::spawn(peer_node_id(0xA2), node_alias, our_alias(), handle);
+
+        let result = session.read_memory(0xFD, 0x10, 4, 500).await.map(|(data, _)| data);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let acks = count_acks(&transport_probe, our_alias(), node_alias);
+        let tde = count_terminate_due_to_error(&transport_probe, our_alias(), node_alias);
+
+        if !matches!(&result, Ok(data) if *data == payload) || acks != 2 || tde != 0 {
+            failures.push(format!("{name}: result={result:?} acks={acks} tde={tde}"));
+        }
+
+        actor.shutdown().await;
+    }
+
+    assert!(failures.is_empty(), "stale datagrams not ignored:\n{}", failures.join("\n"));
+}
+
+#[tokio::test]
+async fn read_memory_timing_describes_only_the_reply_it_accepts() {
+    let node_alias: u16 = 0x3AE;
+
+    let mut transport = MockTransport::new();
+    // Two-frame reply to an earlier read, then the two-frame reply to this one.
+    for address in [0x00, 0x10] {
+        for f in build_read_reply_frames(node_alias, our_alias(), AddressSpace::Configuration, address, &[0xAB; 4]) {
+            transport.add_receive_frame(f);
+        }
+    }
+
+    let (mut actor, handle) = make_actor(transport);
+    let session = PeerSession::spawn(peer_node_id(0xA3), node_alias, our_alias(), handle);
+
+    let (_, timing) = session.read_memory(0xFD, 0x10, 4, 500).await.expect("read ok");
+
+    assert_eq!(timing.frame_count, 2, "discarded reply's frames must not be counted");
+    assert_eq!(timing.frame_gaps_ms.len(), 1, "one gap between the accepted reply's two frames");
+
+    actor.shutdown().await;
+}
