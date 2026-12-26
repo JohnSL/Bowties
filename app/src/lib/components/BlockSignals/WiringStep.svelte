@@ -6,7 +6,7 @@
    * store's view and emits wiring intents; the check itself is the store's.
    */
   import type { SignalLamp, SignalOutputHost } from '$lib/api/signaling';
-  import { lampName, signalTypeName } from '$lib/utils/signalTypes';
+  import { CENTER_LAMP_NOTE, lampName, lampRoleName, signalTypeName } from '$lib/utils/signalTypes';
   import { canonicalizeNodeId } from '$lib/utils/nodeRoster';
   import type { NodeConfigTree } from '$lib/types/nodeTree';
   import { effectiveLayoutStore } from '$lib/layout';
@@ -28,7 +28,8 @@
   import AttentionMark from '$lib/components/Attention/AttentionMark.svelte';
   import { aspectDisplayNames, lampPinConflictText, type IssueNaming } from '$lib/utils/wiringIssueText';
   import { pinLegend, pinView, type PinHold, type PinViewContext } from '$lib/utils/pinView';
-  import { claimantNames, joinNames } from '$lib/utils/pinOwnerText';
+  import { claimantNames } from '$lib/utils/pinOwnerText';
+  import { joinNames } from '$lib/utils/joinNames';
   import { headerBlockedReason, headerPins, type HeaderPins } from '$lib/utils/headerPins';
 
   let {
@@ -83,13 +84,13 @@
       .filter((item) => item.kind !== 'mixed' || item.issue.lamp === selectedLamp)
       .map((item): PartMessage => ({
         severity: 'blocking',
-        text: attentionText(item, host?.outputs ?? [], naming),
+        text: attentionText(item, view.settings.signalType, host?.outputs ?? [], naming),
         clashPin:
           item.kind === 'issue' && item.issue.bindingIssue?.kind === 'signalOutputConflict' && wiring
             ? { nodeKey: wiring.nodeKey, output: item.issue.bindingIssue.output }
             : undefined,
       })),
-    ...view.facilityWiringIssues.map((issue): PartMessage => ({ severity: 'blocking', text: issueText(issue, host?.outputs ?? [], naming) })),
+    ...view.facilityWiringIssues.map((issue): PartMessage => ({ severity: 'blocking', text: issueText(issue, view.settings.signalType, host?.outputs ?? [], naming) })),
     ...mixedPinConflicts,
   ]);
 
@@ -124,6 +125,9 @@
   const naming: IssueNaming = $derived({
     facilityId: view.facilityId,
     partName: (claimant) => effectiveLayoutStore.claimantPartName(claimant),
+    // A facility being created is not in the layout yet, so its own lamps are named from the edit.
+    signalType: (claimant) =>
+      claimant.facility?.facilityId === view.facilityId ? view.settings.signalType : effectiveLayoutStore.claimantSignalType(claimant),
     nameOwn: (claimant) => (claimant.facility?.facilityId === view.facilityId ? effectiveLayoutStore.claimantPartName(claimant) : null),
   });
 
@@ -134,7 +138,7 @@
   const lampOf = (output: PinOutput): SignalLamp | null => view.lamps.find((lamp) => pinOf(lamp) === output.ordinal) ?? null;
   const ownLampName = (output: PinOutput) => {
     const lamp = lampOf(output);
-    return lamp ? lampName(lamp) : '';
+    return lamp ? lampName(view.settings.signalType, lamp) : '';
   };
   /** A pin this signal chose that something outside Bowties still holds. */
   const heldOutside = (output: PinOutput) => lampOf(output) !== null && !!output.claimants?.length && !output.claimants[0].facility;
@@ -145,12 +149,12 @@
     if (!output) return null;
     for (const lamp of view.lamps) {
       const reading = mixedOf(lamp)?.pins.find((candidate) => candidate.pin === ordinal);
-      if (reading) return { kind: 'onBoard', who: lampName(lamp), aspects: aspectDisplayNames(reading.aspects), selectedLamp: lamp === selectedLamp };
+      if (reading) return { kind: 'onBoard', who: lampName(view.settings.signalType, lamp), aspects: aspectDisplayNames(reading.aspects), selectedLamp: lamp === selectedLamp };
     }
     if (ordinal === pinOf(selectedLamp)) return { kind: 'selected', who: ownLampName(output) };
     if (lampOf(output) !== null) return { kind: 'ownOther', who: ownLampName(output) };
     const holder = siblingOf(output);
-    return holder ? { kind: 'sibling', who: `${holder.name} · ${lampName(holder.lamp)}` } : null;
+    return holder ? { kind: 'sibling', who: `${holder.name} · ${lampName(view.settings.signalType, holder.lamp)}` } : null;
   }
 
   const pinContext = $derived<PinViewContext>({ ...naming, partNoun: 'signal', held: heldBy });
@@ -327,8 +331,11 @@
         <h3>Lamps</h3>
         <div class="head-card">
           <h4>Head 1 · {signalTypeName(view.settings.signalType)}</h4>
+          {#if view.settings.signalType === 'positionLight'}
+            <p class="muted small">{CENTER_LAMP_NOTE}</p>
+          {/if}
           {#each view.lamps as lamp (lamp)}
-            {@const title = lampName(lamp)}
+            {@const title = lampName(view.settings.signalType, lamp)}
             {@const pin = pinOf(lamp)}
             {@const pinText = pin === null ? 'No pin' : pinLabel(pin)}
             <div class="lamp-row" class:active={selectedLamp === lamp}>
@@ -336,7 +343,7 @@
                 type="button"
                 class="lamp-pick"
                 aria-pressed={selectedLamp === lamp}
-                aria-label={`${title} lamp: ${pinText}${lampNeedsAttention(lamp) ? ', needs attention' : lampWarned(lamp) ? ', has a warning' : ''}`}
+                aria-label={`${lampRoleName(view.settings.signalType, lamp)}: ${pinText}${lampNeedsAttention(lamp) ? ', needs attention' : lampWarned(lamp) ? ', has a warning' : ''}`}
                 disabled={!host}
                 onclick={() => (pickedLamp = lamp)}
               >
@@ -399,7 +406,7 @@
               mentionsOtherSenders={card.isMast}
               releaseLabel={inspectedLamp
                 ? `Release ${card.owner}`
-                : `Release and put ${lampName(selectedLamp)} on ${pinLabel(inspectedPin ?? card.pins[0].ordinal)}`}
+                : `Release and put ${lampName(view.settings.signalType, selectedLamp)} on ${pinLabel(inspectedPin ?? card.pins[0].ordinal)}`}
               onRelease={() => releaseAndUse(card, inspectedPin ?? card.pins[0].ordinal)}
               onClose={closeCard}
               onShowInConfiguration={target

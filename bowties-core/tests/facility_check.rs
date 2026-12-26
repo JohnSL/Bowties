@@ -395,7 +395,9 @@ fn a_mixed_lamp_names_its_signal_and_lamp_in_the_cannot_check() {
     let layout = layout_with(channels(), board);
 
     match compile_saved_facility(&layout, FACILITY) {
-        SavedFacilityCompile::CannotCheck { part, .. } => {
+        SavedFacilityCompile::CannotCheck { detail, part, .. } => {
+            // The lamp is data in `part`: what it is called depends on the signal type.
+            assert_eq!(detail, "A lamp of Main 1 West is not on a single output pin of its board.");
             let part = part.expect("a mixed lamp names its part");
             assert_eq!(part.part_id, "sig-a");
             assert_eq!(part.lamp, SignalLamp::Stop);
@@ -1332,14 +1334,14 @@ mod lamp_sets_by_type {
     }
 
     #[test]
-    fn a_three_led_signal_with_no_approach_pin_cannot_be_checked_and_names_yellow() {
+    fn a_three_led_signal_with_no_approach_pin_cannot_be_checked_and_names_the_approach_lamp() {
         let mut board = three_led_board();
         set_three_lamps(&mut board, 1, [3, 0, 1]);
 
         match compile_saved_facility(&three_led_layout(board), FACILITY) {
             SavedFacilityCompile::CannotCheck { reason, detail, part, .. } => {
                 assert_eq!(reason, CannotCheckReason::SignalWiringMissing);
-                assert!(detail.contains("yellow"), "{detail}");
+                assert!(!detail.contains("yellow"), "the lamp is data, not a color in {detail}");
                 assert_eq!(part.map(|p| p.lamp), Some(SignalLamp::Approach));
             }
             other => panic!("expected CannotCheck, got {other:?}"),

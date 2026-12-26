@@ -77,6 +77,15 @@ function show(extra = {}, nodeTree: ((nodeKey: string) => NodeConfigTree | undef
 
 const chosen = (nodeKey: string, red: number | null, green: number | null) => () => ({ nodeKey, pins: { stop: red, approach: null, clear: green } });
 
+describe('WiringStep center lamp', () => {
+  it.each(Object.keys(LAMP_SETS) as Array<keyof typeof LAMP_SETS>)('explains the wired center lamp only for a position light (%s)', (signalType) => {
+    show({ settings: { ...fakeView().settings, signalType }, lamps: LAMP_SETS[signalType].lamps, lampSet: LAMP_SETS[signalType] });
+    const note = screen.queryByText('The center lamp is wired to stay lit and does not use a pin.');
+    if (signalType === 'positionLight') expect(note).toBeInTheDocument();
+    else expect(note).not.toBeInTheDocument();
+  });
+});
+
 describe('WiringStep attention', () => {
   const second = { ...previewWith().signals[0], signalId: 'sig-2', name: 'Cedar Hill West' };
 
@@ -598,9 +607,17 @@ describe('WiringStep facility warnings at the lamp (Spec 022 / S8c T10)', () => 
 
   const showEdit = (mismatches: MismatchDto[], extra = {}) => {
     mismatchesStore.replace({ mismatches, unchecked: [], pinClashes: [] }, 1);
+    // The saved facility under edit, whose signal type names the lamps in its warnings.
+    facilitiesStore.hydrateBaseline([{
+      facilityId: 'facility-under-edit', templateId: 'automatic-block-signals', name: 'Cedar Hill', slotBindings: {},
+      blockSignals: { settings: { signalType: 'searchlightTwoLed' }, signals: [] },
+    } as never]);
     return show({ mode: 'edit', wiringFor: chosen(NODE_A, 1, 2), ...extra });
   };
-  afterEach(() => mismatchesStore.reset());
+  afterEach(() => {
+    mismatchesStore.reset();
+    facilitiesStore.reset();
+  });
 
   it('marks only the lamp that has a warning, by name and not by colour alone', () => {
     showEdit([RED]);

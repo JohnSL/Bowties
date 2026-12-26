@@ -391,8 +391,7 @@ fn compile_block_signals_record(
                 Err(Unchecked {
                     reason,
                     detail: format!(
-                        "The {} lamp of {} is not on a single output pin of its board.",
-                        lamp.color(),
+                        "A lamp of {} is not on a single output pin of its board.",
                         signal.name
                     ),
                     part: Some(UncheckedPart { part_id: signal.signal_id.clone(), lamp }),

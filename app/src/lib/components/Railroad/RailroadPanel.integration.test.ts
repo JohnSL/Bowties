@@ -413,6 +413,40 @@ describe('RailroadPanel (Spec 018 / S3 — hardware-organised Channels panel)', 
         expect(channelsStore.channels.map((c) => c.role)).not.toContain('signal-indication');
       });
 
+      it('creates a position light: previews it, names its rows on Wiring and needs all three pins', { timeout: 20000 }, async () => {
+        const editor = await openEditor('Cedar Hill — Eastward', undefined, ipc);
+        const centerNote = 'The center lamp is wired to stay lit and does not use a pin.';
+        await addBlock('Cedar Hill');
+        await fireEvent.click(within(editor).getByRole('button', { name: 'Next: Aspects' }));
+        await fireEvent.click(await within(editor).findByRole('button', { name: 'Next: Appearance' }));
+        await fireEvent.click(within(editor).getByRole('radio', { name: /^Position light/ }));
+
+        const appearance = within(editor).getByRole('region', { name: 'Appearance for each indication' });
+        for (const row of ['horizontal', 'diagonal', 'vertical']) {
+          expect(within(appearance).getByRole('img', { name: `Position light: ${row} row and center lit` })).toBeInTheDocument();
+        }
+        expect(within(appearance).getByText(centerNote)).toBeInTheDocument();
+
+        await fireEvent.click(within(editor).getByRole('button', { name: 'Next: Wiring' }));
+        await chooseWiringNode(editor);
+        const grid = await within(editor).findByRole('group', { name: 'Pins on 02.01.57.00.00.01' });
+        const lamps = within(editor).getByRole('region', { name: 'Lamps' });
+        for (const row of ['Horizontal', 'Diagonal', 'Vertical']) {
+          expect(within(lamps).getByRole('button', { name: `${row} row: No pin` })).toBeInTheDocument();
+        }
+        expect(within(lamps).getByText(centerNote)).toBeInTheDocument();
+
+        const done = within(editor).getByRole('button', { name: 'Done' });
+        await fireEvent.click(within(grid).getByRole('button', { name: /H1-R/ }));
+        await fireEvent.click(within(lamps).getByRole('button', { name: /^Vertical row/ }));
+        await fireEvent.click(within(grid).getByRole('button', { name: /#1 H1-G/ }));
+        await waitFor(() => expect(within(lamps).getByRole('button', { name: /^Vertical row: #1 H1-G/ })).toBeInTheDocument());
+        expect(done).toBeDisabled();
+
+        await fireEvent.click(within(grid).getByRole('button', { name: /#2 H2-R/ }));
+        await waitFor(() => expect(done).toBeEnabled());
+      });
+
       it('shows a compose issue on Wiring and keeps Done disabled', async () => {
         composeIssues = [{ code: 'outputInUse', signalId: null, nodeKey: SIGNAL_NODE, detail: 'H1-R is used' }];
         const editor = await openEditor('Cedar Hill — Eastward', undefined, ipc);

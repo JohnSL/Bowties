@@ -165,7 +165,7 @@ describe('effectiveLayoutStore mismatch reads (Spec 022 / S6)', () => {
     const PIN_MAP = [{ value: 8, label: '#8 H2-L' }, { value: 10, label: '#10 H3-Y' }];
     const abs = (facilityId = 'f-1') => ({
       facilityId, templateId: 'automatic-block-signals', name: 'Main ABS', slotBindings: {},
-      blockSignals: { signals: [{ signalId: 'sig-a', name: 'B3 East' }] },
+      blockSignals: { settings: { signalType: 'searchlightTwoLed' }, signals: [{ signalId: 'sig-a', name: 'B3 East' }] },
     }) as any;
     const panel = () => ({
       facilityId: 'f-2', templateId: 'panel', name: 'Yard', slotBindings: {},
@@ -255,6 +255,25 @@ describe('effectiveLayoutStore mismatch reads (Spec 022 / S6)', () => {
       expect(effectiveLayoutStore.claimantPartName({ kind: 'mast', mast: 1, facility: { facilityId: 'f-1', name: 'Main ABS' }, partId: 'nope' })).toBeNull();
       expect(effectiveLayoutStore.claimantPartName({ kind: 'mast', mast: 1, partId: 'sig-a' })).toBeNull();
       expect(effectiveLayoutStore.claimantPartName({ kind: 'directLamp', row: 1, facility: { facilityId: 'zz', name: 'X' }, partId: 'sig-a' })).toBeNull();
+    });
+
+    it("names a claimant's lamp and a warning's lamp from the owning facility's signal type, not the warned one's", () => {
+      const position = { ...abs('f-3'), name: 'East Signals' };
+      position.blockSignals = { settings: { signalType: 'positionLight' }, signals: [{ signalId: 'sig-p', name: 'B1 East' }] };
+      facilitiesStore.hydrateBaseline([abs(), panel(), position]);
+      const claimant = { kind: 'mast' as const, mast: 1, facility: { facilityId: 'f-3', name: 'East Signals' }, partId: 'sig-p', lamp: 'stop' as const };
+      mismatchesStore.replace({
+        mismatches: [drift({ owner: { kind: 'facility', facilityId: 'f-3', name: 'East Signals', partId: 'sig-p', role: { kind: 'signalLamp', lamp: 'stop', lampIndex: 1, aspect: 'stop' } } })],
+        pinClashes: [{ facilityId: 'f-2', entryId: 'e1', nodeKey: NODE, pin: 8, claimant }],
+        unchecked: [{ facilityId: 'f-3', name: 'East Signals', nodeKeys: [NODE], reason: 'signalLampMixed', detail: 'd', partId: 'sig-p', lamp: 'stop' }],
+      }, 1);
+
+      expect(effectiveLayoutStore.claimantSignalType(claimant)).toBe('positionLight');
+      expect(effectiveLayoutStore.claimantSignalType({ kind: 'mast', mast: 1 })).toBeNull();
+      expect(effectiveLayoutStore.facilityWarnings('f-2')[0]).toMatchObject({ kind: 'pinClash', claimantSignalType: 'positionLight' });
+      const [mismatched, uncheckedWarning] = effectiveLayoutStore.facilityWarnings('f-3');
+      expect(mismatched).toMatchObject({ kind: 'mismatch', label: 'Horizontal row · Stop' });
+      expect(uncheckedWarning).toMatchObject({ kind: 'unchecked', signalType: 'positionLight' });
     });
 
     it('describes a facility that could not be checked', () => {

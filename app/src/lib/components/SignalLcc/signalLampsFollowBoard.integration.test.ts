@@ -48,7 +48,7 @@ const { default: PanelEditor } = await import('$lib/components/Panel/PanelEditor
 
 const ABS = {
   facilityId: 'f-1', templateId: 'automatic-block-signals', name: 'Test', slotBindings: {},
-  blockSignals: { signals: [{ signalId: 'sig-a', name: 'B3 East' }] },
+  blockSignals: { settings: { signalType: 'searchlightTwoLed' }, signals: [{ signalId: 'sig-a', name: 'B3 East' }] },
 } as unknown as Facility;
 const PANEL = {
   facilityId: 'p-1', templateId: 'panel', name: 'Test Panel', slotBindings: {},

@@ -103,7 +103,7 @@ The currently supported ABS arrangement is:
 
 - One direction of travel.
 - Three aspects: **Stop**, **Approach**, and **Clear**.
-- One always-lit searchlight per signal, with two LEDs (red and green) or three (red, yellow and green).
+- One always-lit head per signal: a searchlight, color light, position light or color position light.
 
 Other arrangements may be visible but disabled. **Interlocking Plant** is not available yet.
 
@@ -142,12 +142,17 @@ Do not treat the diagram as confirmation that the board is already programmed.
 
 ### Appearance: choose the signal type
 
-Choose the type that matches how your signals are wired. It applies to every signal in the facility.
+Choose the type that matches your signals. It applies to every signal in the facility, and the page draws what each signal shows for Stop, Approach and Clear.
 
-| Signal type | Stop | Approach | Clear |
-|---|---|---|---|
-| **Searchlight, two LEDs** | Red | Red and green together | Green |
-| **Searchlight, three LEDs** | Red | Yellow | Green |
+| Signal type | Pins per signal | Stop | Approach | Clear |
+|---|---|---|---|---|
+| **Searchlight, two LEDs** | 2 | Red | Red and green together (looks yellow) | Green |
+| **Searchlight, three LEDs** | 3 | Red | Yellow | Green |
+| **Color light** | 3 | Red lamp | Yellow lamp | Green lamp |
+| **Position light** | 3 | Horizontal row | Diagonal row | Vertical row |
+| **Color position light** | 3 | Red pair | Yellow pair | Green pair |
+
+A position light's center lamp is wired to stay lit and does not use a pin. The four three-pin types configure the Signal-LCC the same way; they differ in how Bowties draws the signal and names its lamps.
 
 A new facility starts with two LEDs. Choose the type before you click **Done**, because you can't change it afterward. To use another type, remove the facility and create it again.
 
@@ -162,7 +167,7 @@ Disabled choices indicate arrangements not currently supported, rather than sett
 For each signal:
 
 1. Choose its Signal-LCC.
-2. Choose the pin wired to each of its lamps: red and green, or red, yellow and green. Bowties never picks a pin for you, and **Done** stays unavailable until every lamp has one.
+2. Choose the pins wired to its lamps. To place a whole head at once, pick its header, **H1** to **H4**, above the pin map: the first lamp in the table above takes the header's R pin, the second Y and the third G. A two-LED searchlight uses R and G. The lunar (L) pin stays free. To place or move one lamp, pick the lamp and then a pin. A header that holds a pin in use elsewhere is unavailable and says what holds it. Bowties never picks a pin for you, and **Done** stays unavailable until every lamp has one.
 3. Check the resource information and any reported problems.
 
 Pins already assigned to another facility cannot simply be reused. If outside configuration holds a resource, inspect the release proposal before accepting it. Bowties needs readable board configuration to assess those resources.

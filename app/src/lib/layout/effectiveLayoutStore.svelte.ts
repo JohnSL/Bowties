@@ -54,7 +54,7 @@ import type {
 } from '$lib/types/bowtie';
 import type { ChannelRole, InformationChannel } from '$lib/api/channels';
 import type { Facility } from '$lib/api/facilities';
-import type { PinClaimant } from '$lib/api/signaling';
+import type { PinClaimant, SignalType } from '$lib/api/signaling';
 import { editKeyForLeaf, offsetHexToAddress } from '$lib/utils/editKey';
 import { formatSnapshotValue } from '$lib/utils/formatters';
 import { toCanonicalNodeKey } from '$lib/utils/nodeKey';
@@ -91,6 +91,12 @@ function partNameOf(facility: Facility | undefined, partId: string): string | nu
   if (signal) return signal.name;
   const entry = facility?.panel?.entries.find((e) => e.entryId === partId);
   return entry ? (channelsStore.channels.find((ch) => ch.id === entry.blockId)?.name ?? null) : null;
+}
+
+/** The signal type of a signal facility, which names its lamps; `null` for any other facility or none. */
+function signalTypeOf(facilityId: string): SignalType | null {
+  const facility = facilitiesStore.facilities.find((f) => f.facilityId === facilityId);
+  return facility?.blockSignals?.settings?.signalType ?? null;
 }
 
 class EffectiveLayoutStore {
@@ -561,12 +567,16 @@ class EffectiveLayoutStore {
       pinLabel: this.signalPinLabel(c.nodeKey, c.pin),
       claimant: c.claimant,
       claimantPartName: this.claimantPartName(c.claimant),
+      claimantSignalType: this.claimantSignalType(c.claimant),
     }));
+    const signalType = signalTypeOf(facilityId);
     const unchecked = this.uncheckedForFacility(facilityId).map((u): FacilityWarning => ({
       kind: 'unchecked',
       reason: u.reason,
       detail: u.detail,
-      ...(u.partId ? { partId: u.partId, partName: partNameOf(facility, u.partId), lamp: u.lamp } : {}),
+      ...(u.partId
+        ? { partId: u.partId, partName: partNameOf(facility, u.partId), lamp: u.lamp, ...(signalType ? { signalType } : {}) }
+        : {}),
     }));
     return [...mismatches, ...pinClashes, ...unchecked];
   }
@@ -581,9 +591,14 @@ class EffectiveLayoutStore {
     return partNameOf(facility, claimant.partId);
   }
 
+  /** The signal type of the facility a pin claimant belongs to, which names the claim's lamp; null outside Bowties. */
+  claimantSignalType(claimant: PinClaimant): SignalType | null {
+    return claimant.facility ? signalTypeOf(claimant.facility.facilityId) : null;
+  }
+
   /** A mismatch's field label: the facility's domain role, else the element label, else the managed field's label, else its path. */
   mismatchFieldLabel(m: MismatchDto, managedFields: ManagedFieldSummaryDto | undefined = this.managedFieldsForNode(m.nodeKey)): string {
-    if (m.owner.kind === 'facility' && m.owner.role) return fieldRoleText(m.owner.role);
+    if (m.owner.kind === 'facility' && m.owner.role) return fieldRoleText(m.owner.role, signalTypeOf(m.owner.facilityId));
     const described = m.elementPath ? describeChangedField(m.nodeKey, m.elementPath, m.effectiveValue, m.restoreValue) : null;
     const managed = managedFields
       ?.owners.flatMap((o) => o.fields)

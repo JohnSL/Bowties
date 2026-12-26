@@ -7,7 +7,7 @@ const mismatch = (over: Partial<Extract<FacilityWarning, { kind: 'mismatch' }>> 
   kind: 'mismatch', nodeKey: '050101010101', space: 253, address: 16, label: 'Mast.Lamp Selection',
   boardValue: '#8', savedValue: '#10', restorable: true, partName: 'B3 East', partId: 'sig-a', role: null, ...over,
 });
-const clash: FacilityWarning = { kind: 'pinClash', entryId: 'e1', nodeKey: '050101010101', pin: 8, pinLabel: '#8', claimant: { kind: 'mast', mast: 1, facility: { facilityId: 'f-1', name: 'Test' }, partId: 's1', lamp: 'stop' }, claimantPartName: 'B3 East' };
+const clash: FacilityWarning = { kind: 'pinClash', entryId: 'e1', nodeKey: '050101010101', pin: 8, pinLabel: '#8', claimant: { kind: 'mast', mast: 1, facility: { facilityId: 'f-1', name: 'Test' }, partId: 's1', lamp: 'stop' }, claimantPartName: 'B3 East', claimantSignalType: 'searchlightTwoLed' };
 const unchecked: FacilityWarning = { kind: 'unchecked', reason: 'signalWiringMissing', detail: 'no signal wiring saved' };
 
 describe('FacilityWarningList', () => {

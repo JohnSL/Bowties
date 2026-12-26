@@ -4,19 +4,24 @@
  * `facilityWarnings`) to text; a new warning kind fails to compile here.
  */
 import type { FieldRoleDto, UncheckedFacilityDto } from '$lib/api/reread';
-import type { PinClaimant, SignalLamp } from '$lib/api/signaling';
+import type { PinClaimant, SignalLamp, SignalType } from '$lib/api/signaling';
 import { claimantText } from './pinOwnerText';
-import { lampName } from './signalTypes';
+import { lampRoleName, lampsPhrase } from './signalTypes';
 
 const ASPECT_WORD = { stop: 'Stop', approach: 'Approach', clear: 'Clear' } as const;
 const PANEL_FIELD_WORD = {
   pin: 'Lamp pin', onEvent: 'Lamp On event', offEvent: 'Lamp Off event', description: 'Lamp description',
 } as const;
 
-/** The one wording of a field's domain role, for example "Red lamp · Stop" or "Lamp pin". */
-export function fieldRoleText(role: FieldRoleDto): string {
+/**
+ * The one wording of a field's domain role, for example "Red lamp · Stop" or "Lamp pin". `signalType`
+ * is the owning facility's, which names a signal lamp; a panel has none.
+ */
+export function fieldRoleText(role: FieldRoleDto, signalType: SignalType | null): string {
   if (role.kind === 'panelLamp') return PANEL_FIELD_WORD[role.field];
-  const lamp = role.lamp === 'unused' ? `Unused lamp ${role.lampIndex}` : `${lampName(role.lamp)} lamp`;
+  const lamp = role.lamp === 'unused'
+    ? `Unused lamp ${role.lampIndex}`
+    : signalType ? lampRoleName(signalType, role.lamp) : 'Lamp';
   return `${lamp} · ${ASPECT_WORD[role.aspect]}`;
 }
 
@@ -41,7 +46,7 @@ export type FacilityWarning =
       /** The field's domain role from the emit stage, as data (worded by `fieldRoleText`); `null` when none. */
       role: FieldRoleDto | null;
     }
-  | { kind: 'pinClash'; entryId: string; nodeKey: string; pin: number; pinLabel: string; claimant: PinClaimant; claimantPartName: string | null }
+  | { kind: 'pinClash'; entryId: string; nodeKey: string; pin: number; pinLabel: string; claimant: PinClaimant; claimantPartName: string | null; claimantSignalType: SignalType | null }
   | {
       kind: 'unchecked';
       reason: UncheckedFacilityDto['reason'];
@@ -50,6 +55,8 @@ export type FacilityWarning =
       partId?: string;
       partName?: string | null;
       lamp?: SignalLamp;
+      /** The facility's signal type, which names the lamp. */
+      signalType?: SignalType;
     };
 
 /** Pass this to get the editor form; `outcome` says what Done does with a mismatch. */
@@ -76,11 +83,15 @@ export function facilityWarningText(warning: FacilityWarning, editor?: EditorWor
         : `${base} Done changes it to ${outcome.value}.`;
     }
     case 'pinClash':
-      return `Pin ${warning.pinLabel} is also used by ${claimantText(warning.claimant, warning.claimantPartName)}`;
+      return `Pin ${warning.pinLabel} is also used by ${claimantText(warning.claimant, warning.claimantPartName, warning.claimantSignalType)}`;
     case 'unchecked':
-      if (!editor && warning.reason === 'signalLampMixed' && warning.lamp) {
+      if (!editor && warning.reason === 'signalLampMixed' && warning.lamp && warning.signalType) {
         const subject = warning.partName ? `${warning.partName}'s` : "A signal's";
-        return `${subject} ${lampName(warning.lamp).toLowerCase()} lamp is set to two different pins on the board. Open Edit to choose one.`;
+        return `${subject} ${lampsPhrase(warning.signalType, [warning.lamp])} is set to two different pins on the board. Open Edit to choose one.`;
+      }
+      // The core's detail cannot name the lamp; the signal type does.
+      if (!editor && warning.lamp && warning.partName && warning.signalType) {
+        return `Can't check: ${warning.partName}'s ${lampsPhrase(warning.signalType, [warning.lamp])} is not on a single output pin of its board.`;
       }
       return editor
         ? "Bowties couldn't check this facility against the board. Done writes the facility's settings to the board, replacing any changes made outside Bowties."

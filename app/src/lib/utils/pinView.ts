@@ -6,7 +6,8 @@
  */
 import type { PinClaimant } from '$lib/api/signaling';
 import type { PinGridState } from '$lib/components/SignalLcc/PinGrid.svelte';
-import { alsoUsedByText, claimantNames, conflictSubLabel, joinNames, staleOwnClaimText, type ClaimantNaming } from './pinOwnerText';
+import { alsoUsedByText, claimantNames, conflictSubLabel, staleOwnClaimText, type ClaimantNaming } from './pinOwnerText';
+import { joinNames } from './joinNames';
 
 /** A pin held within this editor session. `who` is the editor's own words ("Red", "This block", "B3 West · Red"). */
 export type PinHold =
@@ -84,7 +85,7 @@ export function pinView(
   // The edit holds nothing on this pin, so this facility's own claims on it are the board's, kept until Done.
   const stale = claimants.filter(isOwn).flatMap((claimant) => {
     const name = ctx.nameOwn?.(claimant);
-    return name ? [staleOwnClaimText(name, claimant)] : [];
+    return name ? [staleOwnClaimText(name, claimant, ctx.signalType(claimant))] : [];
   });
   if (others.length === 0) {
     const own = stale.length > 0 ? joinNames(stale) : null;

@@ -1,9 +1,9 @@
 /** Product wording for the problems found when checking the signals' wiring. */
-import type { ComposeIssue, ComposeIssueCode, SignalLamp, SignalOutputHost } from '$lib/api/signaling';
+import type { ComposeIssue, ComposeIssueCode, SignalLamp, SignalOutputHost, SignalType } from '$lib/api/signaling';
 import type { WiringAttentionItem } from '$lib/stores/blockSignalsEditor.svelte';
 import type { ClaimantNaming } from '$lib/utils/pinOwnerText';
 import { outputInUseText, signalLampMixedText } from '$lib/utils/wiringIssueText';
-import { lampName } from '$lib/utils/signalTypes';
+import { lampsPhrase } from '$lib/utils/signalTypes';
 import type { FacilityWarning } from '$lib/utils/facilityWarningText';
 
 /** Issues worded from the Logic numbers they name, so they are not in `ISSUE_TEXT`. */
@@ -67,31 +67,40 @@ function logicIssueText(issue: ComposeIssue & { code: LogicIssueCode }): string 
 }
 
 /** Names facilities only, for a caller that cannot resolve parts. */
-const NO_PARTS: ClaimantNaming = { partName: () => null };
+const NO_PARTS: ClaimantNaming = { partName: () => null, signalType: () => null };
 
-function missingText(item: Extract<WiringAttentionItem, { kind: 'missing' }>): string {
+function missingText(item: Extract<WiringAttentionItem, { kind: 'missing' }>, signalType: SignalType): string {
   if (item.what === 'signalLcc') return 'Choose a Signal LCC for this signal.';
-  const names = item.lamps.map((lamp) => lampName(lamp).toLowerCase());
-  if (names.length === 1) return `Head 1: choose a pin for the ${names[0]} lamp.`;
-  return `Head 1: choose pins for the ${names.slice(0, -1).join(', ')} and ${names[names.length - 1]} lamps.`;
+  const pins = item.lamps.length === 1 ? 'a pin' : 'pins';
+  return `Head 1: choose ${pins} for the ${lampsPhrase(signalType, item.lamps)}.`;
 }
 
-/** One Wiring attention item in words: a missing choice or a check issue. */
-export function attentionText(item: WiringAttentionItem, outputs: SignalOutputHost['outputs'], naming: ClaimantNaming = NO_PARTS): string {
-  if (item.kind === 'missing') return missingText(item);
-  if (item.kind === 'mixed') return signalLampMixedText(item.issue.lamp, item.issue.pins, outputs);
-  return issueText(item.issue, outputs, naming);
+/** One Wiring attention item in words: a missing choice or a check issue. `signalType` is the edited facility's. */
+export function attentionText(
+  item: WiringAttentionItem,
+  signalType: SignalType,
+  outputs: SignalOutputHost['outputs'],
+  naming: ClaimantNaming = NO_PARTS,
+): string {
+  if (item.kind === 'missing') return missingText(item, signalType);
+  if (item.kind === 'mixed') return signalLampMixedText(signalType, item.issue.lamp, item.issue.pins, outputs);
+  return issueText(item.issue, signalType, outputs, naming);
 }
 
 /** `outputs` are the chosen Signal LCC's pins, used to name the pin an issue is about. */
-export function issueText(issue: ComposeIssue, outputs: SignalOutputHost['outputs'], naming: ClaimantNaming = NO_PARTS): string {
+export function issueText(
+  issue: ComposeIssue,
+  // Null where no signal type applies (a facility removal): no lamp is named then.
+  signalType: SignalType | null,
+  outputs: SignalOutputHost['outputs'],
+  naming: ClaimantNaming = NO_PARTS,
+): string {
   if (issue.code === 'outputInUse') {
     const named = outputInUseText(issue, outputs, naming);
     if (named) return named;
   }
-  if (issue.bindingIssue?.kind === 'duplicateSignalOutputs') {
-    const [first, second] = issue.bindingIssue.lamps.map((lamp) => lampName(lamp).toLowerCase());
-    return `The ${first} and ${second} lamps need different pins.`;
+  if (issue.bindingIssue?.kind === 'duplicateSignalOutputs' && signalType) {
+    return `The ${lampsPhrase(signalType, issue.bindingIssue.lamps)} need different pins.`;
   }
   if (issue.code.startsWith('logic')) {
     return logicIssueText(issue as ComposeIssue & { code: LogicIssueCode }) ?? issue.detail;

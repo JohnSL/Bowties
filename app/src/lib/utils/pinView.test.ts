@@ -15,7 +15,7 @@ const partNames: Record<string, string> = { s1: 'B3 East', e1: 'B4', 'own-sig': 
 const partName = (claimant: PinClaimant) => (claimant.partId ? (partNames[claimant.partId] ?? null) : null);
 
 const pin = (claimants: PinClaimant[]) => ({ output: 8, label: '#8 H2-L', claimants });
-const ctx = (over: Partial<PinViewContext> = {}): PinViewContext => ({ facilityId: 'f-own', partNoun: 'signal', partName, ...over });
+const ctx = (over: Partial<PinViewContext> = {}): PinViewContext => ({ facilityId: 'f-own', partNoun: 'signal', partName, signalType: () => 'searchlightTwoLed', ...over });
 const held = (hold: PinHold | null) => ({ held: () => hold });
 
 describe('pinView for an ABS signal', () => {

@@ -70,7 +70,7 @@
       console.error('[facility] previewFacilityRemoval failed', preview.error);
       removal = { facilityId, claims: [], reason: 'The board settings could not be checked.' };
     } else if (preview.issues.length > 0) {
-      removal = { facilityId, claims: preview.claims, reason: preview.issues.map((issue) => issueText(issue, [])).join(' ') };
+      removal = { facilityId, claims: preview.claims, reason: preview.issues.map((issue) => issueText(issue, null, [])).join(' ') };
     } else if (preview.claims.length === 0) {
       // Nothing to reset: no confirmation, the generic removal path.
       await facilityOrchestrator.removeFacility({ facilityId }).catch((err) => {
@@ -93,7 +93,7 @@
       await startRemoval(facilityId);
       if (removal && !removal.reason) removal = { ...removal, error: 'The board changed while this was open. Check the list and confirm again.' };
     } else if ('issues' in result) {
-      removal = { facilityId, claims, reason: result.issues.map((issue) => issueText(issue, [])).join(' ') };
+      removal = { facilityId, claims, reason: result.issues.map((issue) => issueText(issue, null, [])).join(' ') };
     } else {
       removal = { facilityId, claims, error: 'The facility could not be removed. Try again.' };
     }

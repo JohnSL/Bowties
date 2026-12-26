@@ -2,8 +2,9 @@
  * The words for a blocking pin issue in the wiring steps: ABS `outputInUse` and Panel
  * `pinOwnedElsewhere`. Other users of a pin are named by `pinOwnerText`, the one naming rule.
  */
-import type { ComposeIssue, LampPinReading, PinClaimant, SignalLamp, SignalOutputHost } from '$lib/api/signaling';
-import { alsoUsedByText, claimantNames, joinNames, type ClaimantNaming } from './pinOwnerText';
+import type { ComposeIssue, LampPinReading, PinClaimant, SignalLamp, SignalOutputHost, SignalType } from '$lib/api/signaling';
+import { alsoUsedByText, claimantNames, type ClaimantNaming } from './pinOwnerText';
+import { joinNames } from './joinNames';
 import { lampName } from './signalTypes';
 
 /** The naming an editor supplies, plus the facility being edited. */
@@ -51,10 +52,16 @@ export const aspectDisplayNames = (aspects: LampPinReading['aspects']): string[]
 const labelOf =(outputs: SignalOutputHost['outputs'], pin: number) => outputs.find((output) => output.ordinal === pin)?.label ?? `#${pin}`;
 
 /** An ABS lamp the board sets to several pins, and what to do: "Red is set to two different pins on the board: #8 H2-L for Stop and #10 H3-Y for Approach. Choose one pin for Red." */
-export function signalLampMixedText(lamp: SignalLamp, pins: LampPinReading[], outputs: SignalOutputHost['outputs']): string {
+export function signalLampMixedText(
+  signalType: SignalType,
+  lamp: SignalLamp,
+  pins: LampPinReading[],
+  outputs: SignalOutputHost['outputs'],
+): string {
   const readings = pins.map((reading) => `${labelOf(outputs, reading.pin)} for ${joinNames(aspectDisplayNames(reading.aspects))}`);
   const count = pins.length === 2 ? 'two' : 'several';
-  return `${lampName(lamp)} is set to ${count} different pins on the board: ${joinNames(readings)}. Choose one pin for ${lampName(lamp)}.`;
+  const name = lampName(signalType, lamp);
+  return `${name} is set to ${count} different pins on the board: ${joinNames(readings)}. Choose one pin for ${name}.`;
 }
 
 /**

@@ -46,6 +46,7 @@
     facilityId: view.facilityId,
     partNoun: 'block',
     partName: (claimant) => effectiveLayoutStore.claimantPartName(claimant),
+    signalType: (claimant) => effectiveLayoutStore.claimantSignalType(claimant),
     held: heldBy,
   });
 

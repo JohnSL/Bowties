@@ -2,7 +2,7 @@
 
 Branch: 024-abs-heads-both-directions
 Generated: 2026-12-25
-Status: 4/9 slices complete
+Status: 5/9 slices complete
 
 Source: [plan.md](plan.md) (Architecture Assessment), [spec.md](spec.md), [data-model.md](data-model.md), [contracts/tauri-ipc.md](contracts/tauri-ipc.md). Bench steps are in [quickstart.md](quickstart.md).
 
@@ -94,7 +94,7 @@ flowchart LR
 | S2 | Build a three-LED searchlight facility | HITL (bench) | S1 | done |
 | F1 | Keep Wiring up to date when a check starts early | BUGFIX | S2 | done |
 | S3 | Wire a head by picking a header | AFK | S2 + F1 | done |
-| S4 | Offer color, position and color position lights | AFK, then bench | S2 + S3 | sketched |
+| S4 | Offer color, position and color position lights | AFK, then bench | S2 + S3 | done |
 | S5 | Change a saved facility's signal type | AFK, then bench | S2 + S4 | sketched |
 | S6 | Prove two facilities sharing blocks | HITL (bench) | S3 + S4 | sketched |
 | S7 | Recognize a signal by run and block | HITL | S2 | sketched |
@@ -243,19 +243,41 @@ S4 waits for S3 because the Story 1 bench and the user guide use headers.
 **Intent**: The modeler chooses any of the five signal types and sees its preview and its own lamp names. Ends with the Story 1 bench.
 **Boundary**: Component → Utils → Layout facade → Core
 **Blocked by**: S2 + S3
-**Status**: sketched
+**Status**: done (validated by the user, 2026-12-26)
+**Complexity**: medium
+**User stories**: US1
 
 **Acceptance criteria**:
-- [ ] Appearance previews Stop, Approach and Clear for all five types
-- [ ] Position lights explain that the center lamp is wired to stay lit and uses no pin
-- [ ] The four three-pin types give identical board configuration for the same pins
-- [ ] A conflict with another facility uses that facility's lamp names in Wiring, in the signal and Panel pin maps, and in card warnings
-- [ ] The Story 1 bench passes: every type lights exactly the lamps listed for each aspect
-- [ ] The user guide describes the signal types and picking a header
+- [x] Appearance previews Stop, Approach and Clear for all five types
+- [x] Position lights explain that the center lamp is wired to stay lit and uses no pin
+- [x] The four three-pin types give identical board configuration for the same pins
+- [x] A conflict with another facility uses that facility's lamp names in Wiring, in the signal and Panel pin maps, and in card warnings
+- [x] The Story 1 bench passes: every type lights exactly the lamps listed for each aspect
+- [x] The user guide describes the signal types and picking a header
+
+**Drawing reference**: `specs/proposals/signaling-ux/signaling-facilities-storyboard.html`, the Appearance page and `headAppearance` drawing code. The storyboard isn't updated for this feature, so the spec wins where they differ. Use its colors, lamp positions, type descriptions and drawing labels.
+
+**Choices where the spec is silent**:
+- In sentences, color lamps read as "red lamp", position light lamps as "horizontal row", and color position light lamps as "red pair". Lists share the noun: "horizontal, diagonal and vertical rows".
+- The center-lamp explanation appears on Appearance and on Wiring.
+- Core already accepts all five types. The frontend words "Can't check" for a lamp from the part and lamp it receives, so core doesn't name colors.
+
+**Tasks**:
+- [x] S4-T1: UI integration test: choose a position light, see the three previews and the center-lamp explanation; in another facility, a conflict with it uses its row names
+- [x] S4-T2: Utils: `signalTypes.ts` names lamps by type and lamp; missing-pin, duplicate, mixed-lamp and field-role wording take the type
+- [x] S4-T3: Layout facade: a claimant's lamp and a card warning's lamp are named from the owning facility's type, in the signal and Panel pin maps and on cards
+- [x] S4-T4: Core and utils: the "Can't check" lamp message names no color, and the card words it from the facility's type
+- [x] S4-T5: Components: `SignalHeadPreview.svelte`; Appearance offers all five types with previews; Wiring shows type lamp names and the center-lamp explanation
+- [x] S4-T6: Docs: user guide, `aiwiki/owners.md`, `seams.md`
+- [x] S4-T7: Validate: complete test runner, `npm run check`, running-app check
+- [x] S4-T8: Story 1 bench (user)
+
+**Validation (2026-12-26)**: The complete test runner passes (4,040 tests, 0 failed) and `npm run check` reports 0 errors. An earlier run exited 1, and tests in `RailroadPanel.integration.test.ts` have timed out under full load while passing alone. The user then validated the slice.
 
 ### S5: Change a saved facility's signal type [AFK]
 
 **Intent**: The modeler converts saved signals to another type without rebuilding them. Ends with the Story 2 bench.
+**From S4**: The layout facade names a claimant's lamp from the *saved* type. While an edit has a new type that isn't saved, the edited facility's own claims must be named from the editor's type.
 **Boundary**: Component → Store → Orchestrator → API → Backend command → Core
 **Blocked by**: S2 + S4
 **Status**: sketched
@@ -326,3 +348,5 @@ S4 waits for S3 because the Story 1 bench and the user guide use headers.
 <!-- Session: 2026-12-26 — Completed S2, validated by the user, and committed. Next: F1 (run it with /bugfix), then S3 (AFK). -->
 
 <!-- Session: 2026-12-26 — Completed F1 and S3, validated by the user. Next: S4 (AFK, then bench). -->
+
+<!-- Session: 2026-12-26 — Completed S4, validated by the user, and committed. Next: S5 (AFK, then bench). -->

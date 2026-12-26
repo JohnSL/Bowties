@@ -230,7 +230,7 @@ Which output pin a Panel lamp uses belongs to the board. If you move a lamp to a
 
 ### Signal lamp pins
 
-Which output pins a signal's lamps use also belongs to the board. If you move a lamp to another pin with another tool, Bowties takes in the new pin: the channel row in **Railroad** shows it, and the Automatic Block Signals editor selects it. **Done** keeps the board's pin.
+A signal's lamps are named for its signal type: Red, Yellow and Green, or Horizontal, Diagonal and Vertical row on a position light, or Red, Yellow and Green pair on a color position light. Another facility's lamp is named for that facility's type. Which output pins a signal's lamps use also belongs to the board. If you move a lamp to another pin with another tool, Bowties takes in the new pin: the channel row in **Railroad** shows it, and the Automatic Block Signals editor selects it. **Done** keeps the board's pin.
 
 If the board puts one lamp on different pins for different aspects, for example Red on #8 for Stop and #10 for Approach, the editor marks the lamp with a circled **!** and outlines both pins as "on board" (filled in light blue while that lamp is selected). The lamp pane says "Red is set to two different pins on the board: … Choose one pin for Red." **Done** stays unavailable until you pick one. Once you pick a pin, the mark goes away. If one of those pins is also used by something else, the lamp pane says that too. A signal lamp's pin that is also used outside Bowties is shown as in conflict, as in the Panel editor.
 
