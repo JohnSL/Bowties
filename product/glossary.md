@@ -178,7 +178,7 @@ _Avoid_: Signal Line (pre-S2R name), ABS system, signal wizard
 
 **Signal**:
 An entrance signal of an **Automatic Block Signals** facility. It has a stable identity, a name, the block it protects, and one `signal-indication` **Channel** for its outputs. It shows an **Aspect** chosen by its own block's occupancy and the next signal's Aspect.
-_Avoid_: mast (the Signal LCC CDI structure that realises a signal), head (one lamp group of a signal)
+_Avoid_: mast (the Signal LCC CDI structure that realises a signal), head (one lamp group of a signal, not the signal itself)
 
 **Protected Block**:
 A detected block a **Signal** watches: the block it enters plus any blocks joined to it in the facility's block list. Any protected block occupied means the signal shows Stop.
@@ -207,6 +207,14 @@ _Avoid_: style (the channel's hardware shape), display type
 **Lamp**:
 One LED, or a row or pair of LEDs wired together, driven from one Signal LCC pin. A signal's lamp is named by the **Aspect** it shows (stop, approach or clear); "Red" or "Horizontal row" is its display name. On a two-LED searchlight, Approach lights both lamps. A **Panel** lamp shows a block instead of an aspect.
 _Avoid_: output, pin (the board connection a lamp uses), color (as the lamp's identity)
+
+**Head**:
+One group of **Lamp**s on a **Signal** that shows one indication. Every signal has one head today, shown as "Head 1" in Wiring.
+_Avoid_: signal (the whole thing), target
+
+**Header**:
+One of a Signal LCC's labeled pin groups, H1 to H4, each with green, yellow, red and lunar pins. Picking a header in Wiring places all of a **Head**'s lamps at once; it is a shortcut and is not saved.
+_Avoid_: port, connector, row
 
 **Claimed Resource**:
 A Signal LCC slot that a facility configured: a mast, Logic conditional or Track Circuit for **Automatic Block Signals**, or a Direct Lamp Control row for a **Panel**. Derived, never stored: from the ABS signals' resources and the recorded Logic placement, and from the lamp channels in a panel's `lamps` slot. Recomposition reuses the same slots; removal resets only claimed slots. A slot that is needed but already in use is a blocking issue, never silently overwritten.

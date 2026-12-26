@@ -4,6 +4,7 @@ import {
   type EntranceEnd,
   type ExitEnd,
   type FacilitySignalSettings,
+  type LampPins,
   type Movements,
   type ReleasedOwner,
   type SelectedDetectedBlock,
@@ -236,6 +237,8 @@ export const setSignalName = (signalId: string, name: string) => o.edit(() => st
 export const chooseWiringNode = (signalId: string, nodeKey: string) => o.wire(() => store.chooseWiringNode(signalId, nodeKey));
 /** Seat a lamp on a pin: place it, clear it from its own pin, or swap with the lamp already there. */
 export const placeLamp = (signalId: string, lamp: SignalLamp, output: number) => o.wire(() => store.seatLamp(signalId, lamp, output));
+/** Seat all of a head's lamps on a header's pins in one edit, so one pick runs one check. */
+export const placeHeader = (signalId: string, pins: LampPins) => o.wire(() => store.placeHeader(signalId, pins));
 /** Release an untracked owner and place the lamp on its pin; the release rides every later preview and check. */
 export const releaseAndPlaceOutput = (signalId: string, lamp: SignalLamp, owner: ReleasedOwner, output: number) =>
   o.edit(() => store.releaseAndPlace(signalId, lamp, owner, output));
@@ -266,6 +269,7 @@ export const blockSignalsEditorActions = {
   setSignalName,
   chooseWiringNode,
   placeLamp,
+  placeHeader,
   releaseAndPlaceOutput,
 };
 export type BlockSignalsEditorActions = typeof blockSignalsEditorActions;

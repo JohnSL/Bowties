@@ -171,6 +171,22 @@ describe('blockSignalsEditorStore pins held by other signals in the edit', () =>
     store.seatLamp('sig-2', 'stop', 5);
     expect(store.wiringFor('sig-2')).toMatchObject({ pins: { stop: 5 } });
   });
+
+  it('places a whole header at once, freeing the old pins, and refuses all of it when any pin is held', () => {
+    store.placeHeader('sig-2', { stop: 7, clear: 3 });
+    expect(store.wiringFor('sig-2')).toMatchObject({ pins: { stop: null, clear: null } });
+
+    store.placeHeader('sig-2', { stop: 7, clear: 5 });
+    store.placeHeader('sig-2', { stop: 7, clear: 5 });
+    expect(store.wiringFor('sig-2')).toMatchObject({ pins: { stop: 7, approach: null, clear: 5 } });
+
+    store.placeHeader('sig-2', { stop: 11, clear: 9 });
+    expect(store.wiringFor('sig-2')).toMatchObject({ pins: { stop: 11, approach: null, clear: 9 } });
+    expect(store.pinHolder('sig-1', '020157000001', 7)).toBeNull();
+
+    store.placeHeader('unwired', { stop: 13 });
+    expect(store.wiringFor('unwired')).toBeNull();
+  });
 });
 
 describe('blockSignalsEditorStore released owners (E2c B1)', () => {
@@ -244,7 +260,21 @@ describe('blockSignalsEditorStore wiring attention', () => {
     expect(store.wiringAttentionCounts).toEqual({ 'sig-2': 1 });
     store.chooseWiringNode('sig-2', 'node-a');
     store.seatLamp('sig-2', 'clear', 3);
-    expect(store.wiringAttentionFor('sig-2')).toEqual([{ kind: 'missing', what: 'pin', lamp: 'stop' }]);
+    expect(store.wiringAttentionFor('sig-2')).toEqual([{ kind: 'missing', what: 'pins', lamps: ['stop'] }]);
+  });
+
+  it('counts a head\'s missing pins as one item, leaving a mixed lamp to its own item', () => {
+    store.startEdit({ ...seed(), wiring: { 'sig-1': { nodeKey: 'node-a', pins: { stop: null, approach: null, clear: null } } } });
+    store.acceptPreview(previewWith());
+    expect(store.wiringAttentionFor('sig-1')).toEqual([{ kind: 'missing', what: 'pins', lamps: ['stop', 'clear'] }]);
+    expect(store.wiringAttentionCounts).toEqual({ 'sig-1': 1 });
+
+    const mixed = { kind: 'signalLampMixed' as const, signalId: 'sig-1', lamp: 'stop' as const, pins: [] };
+    store.acceptPreview({ ...previewWith(), issues: [mixed] });
+    expect(store.wiringAttentionFor('sig-1')).toEqual([
+      { kind: 'mixed', issue: mixed },
+      { kind: 'missing', what: 'pins', lamps: ['clear'] },
+    ]);
   });
 
   it('is not complete when wiring is complete but the accepted check has an issue for a signal', () => {
@@ -306,7 +336,7 @@ describe('blockSignalsEditorStore lamps of the chosen signal type', () => {
     expect(store.wiringComplete).toBe(true);
 
     openWithRedAndGreen('searchlightThreeLed');
-    expect(store.wiringAttentionFor('sig-1')).toEqual([{ kind: 'missing', what: 'pin', lamp: 'approach' }]);
+    expect(store.wiringAttentionFor('sig-1')).toEqual([{ kind: 'missing', what: 'pins', lamps: ['approach'] }]);
     expect(store.wiringComplete).toBe(false);
   });
 

@@ -81,4 +81,38 @@ describe('PinGrid', () => {
     await fireEvent.click(conflict);
     expect(onPinClick).toHaveBeenCalledWith(2);
   });
+
+  it('makes a row header a button when the caller gives it a view, and keeps a blocked one focusable with its reason', async () => {
+    const onHeaderClick = vi.fn();
+    const reason = "Head 1 can't go on H2: North uses R";
+    renderGrid({
+      headerView: (header: string) => ({
+        ariaLabel: `Head 1 on ${header}`,
+        pressed: header === 'H1',
+        reason: header === 'H2' ? reason : null,
+      }),
+      onHeaderClick,
+    });
+    const free = screen.getByRole('button', { name: 'Head 1 on H1' });
+    expect(free).toHaveTextContent('H1');
+    expect(free).toHaveAttribute('aria-pressed', 'true');
+    expect(free).not.toHaveAttribute('aria-disabled');
+    await fireEvent.click(free);
+    expect(onHeaderClick).toHaveBeenCalledExactlyOnceWith('H1');
+
+    const blocked = screen.getByRole('button', { name: 'Head 1 on H2' });
+    expect(blocked).toHaveAttribute('aria-pressed', 'false');
+    expect(blocked).toHaveAttribute('aria-disabled', 'true');
+    expect(blocked).toBeEnabled();
+    expect(blocked).toHaveAccessibleDescription(reason);
+    expect(screen.getByText(reason)).toBeVisible();
+    await fireEvent.click(blocked);
+    expect(onHeaderClick).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a row header as plain text without a header view, or when its view is null', () => {
+    renderGrid({ headerView: (header: string) => (header === 'H1' ? { ariaLabel: 'Head 1 on H1', pressed: false } : null) });
+    expect(screen.getByText('H2').tagName).toBe('SPAN');
+    expect(screen.getAllByRole('button')).toHaveLength(4);
+  });
 });

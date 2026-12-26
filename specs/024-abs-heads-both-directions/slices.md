@@ -2,7 +2,7 @@
 
 Branch: 024-abs-heads-both-directions
 Generated: 2026-12-25
-Status: 2/9 slices complete
+Status: 4/9 slices complete
 
 Source: [plan.md](plan.md) (Architecture Assessment), [spec.md](spec.md), [data-model.md](data-model.md), [contracts/tauri-ipc.md](contracts/tauri-ipc.md). Bench steps are in [quickstart.md](quickstart.md).
 
@@ -92,8 +92,8 @@ flowchart LR
 |---|---|---|---|---|
 | S1 | Name lamps by aspect and keep one lamp table | REFACTOR | None | done |
 | S2 | Build a three-LED searchlight facility | HITL (bench) | S1 | done |
-| F1 | Keep Wiring up to date when a check starts early | BUGFIX | S2 | built |
-| S3 | Wire a head by picking a header | AFK | S2 + F1 | sketched |
+| F1 | Keep Wiring up to date when a check starts early | BUGFIX | S2 | done |
+| S3 | Wire a head by picking a header | AFK | S2 + F1 | done |
 | S4 | Offer color, position and color position lights | AFK, then bench | S2 + S3 | sketched |
 | S5 | Change a saved facility's signal type | AFK, then bench | S2 + S4 | sketched |
 | S6 | Prove two facilities sharing blocks | HITL (bench) | S3 + S4 | sketched |
@@ -186,7 +186,7 @@ S4 waits for S3 because the Story 1 bench and the user guide use headers.
 **Intent**: Wiring always shows the signals of the current blocks, however quickly the modeler opens it after an edit.
 **Boundary**: Orchestrator
 **Blocked by**: S2
-**Status**: built 2026-12-26 (Option A, approved by the user: checks depend on previews, in the orchestrator). Not yet checked in the running app. Until the new preview arrives, Wiring still shows the old signals.
+**Status**: done (Option A, approved by the user: checks depend on previews, in the orchestrator; validated by the user in the app, 2026-12-26). Until the new preview arrives, Wiring still shows the old signals.
 
 **Acceptance criteria**:
 - [x] Opening Wiring before a pending preview arrives still shows the new signals once it does, with the correct wired count and the step marked as needing work
@@ -207,17 +207,36 @@ S4 waits for S3 because the Story 1 bench and the user guide use headers.
 **Intent**: One click on H1 to H4 places all the lamps of a head.
 **Boundary**: Component → Store → Utils
 **Blocked by**: S2 + F1
-**Status**: sketched
+**Status**: done (validated by the user in the app, 2026-12-26)
+**Complexity**: medium
+**User stories**: US1
 
 **Acceptance criteria**:
-- [ ] Picking H1 fills the red, yellow and green lamps from that header and leaves its lunar pin free; for two LEDs it fills only red and green
-- [ ] The result is the same as placing each lamp by hand, and one lamp can then be moved without changing the others
-- [ ] Picking another header frees the pins the head no longer uses
-- [ ] An unavailable header says what holds its pins, and the reason can be reached by keyboard and read by a screen reader
-- [ ] A pin the header would not use never makes it unavailable
-- [ ] Lamps of one head with no pin share one message, and each conflict keeps its own
-- [ ] A short hint says that a pin places one lamp and a header places the whole head
-- [ ] Lamps still appear under "Head 1" with the full pin legend, and the Panel's pin map is unchanged
+- [x] Picking H1 fills the red, yellow and green lamps from that header and leaves its lunar pin free; for two LEDs it fills only red and green
+- [x] The result is the same as placing each lamp by hand, and one lamp can then be moved without changing the others
+- [x] Picking another header frees the pins the head no longer uses
+- [x] An unavailable header says what holds its pins, and the reason can be reached by keyboard and read by a screen reader
+- [x] A pin the header would not use never makes it unavailable
+- [x] Lamps of one head with no pin share one message, and each conflict keeps its own
+- [x] A short hint says that a pin places one lamp and a header places the whole head
+- [x] Lamps still appear under "Head 1" with the full pin legend, and the Panel's pin map is unchanged
+
+**Choices where the spec is silent**:
+- Missing pins are one attention item per head, so they count as one to resolve.
+- A blocked header's reason is visible under the pin map and is the button's accessible description.
+- Only a pin held by another signal, another facility or something outside Bowties blocks a header. Pins of the same signal never do, including contested and mixed ones.
+- The header the head is already on shows as pressed, and picking it again changes nothing.
+- A header without every pin the lamps need has no button.
+
+**Tasks**:
+- [x] S3-T1: Utils: `signalOutputLabels.ts` also gives the color position; new `headerPins.ts` gives each header's pins by lamp and words why a header is blocked
+- [x] S3-T2: Store and orchestrator: `placeHeader` places every lamp with one check and refuses a pin of another signal
+- [x] S3-T3: Store and wording: one missing-pins item per head
+- [x] S3-T4: Components: `PinGrid` optional header buttons; Wiring places a head by header, with reason and hint (integration test through `WiringStep`)
+- [x] S3-T5: Docs: glossary (head, header), `aiwiki/owners.md`
+- [x] S3-T6: Validate: complete test runner, `npm run check`, running-app check
+
+**Validation (2026-12-26)**: Vitest 2,481 passed and 1 timed out under full load (`RailroadPanel.integration.test.ts`, which passes 17/17 alone); `npm run check` reports 0 errors. No Rust changed, so the Rust tests were not run. The user then validated the behavior in the running app.
 
 ### S4: Offer color, position and color position lights [AFK]
 
@@ -305,3 +324,5 @@ S4 waits for S3 because the Story 1 bench and the user guide use headers.
 <!-- Session: 2026-12-25 — Completed S1, validated by the user 2026-12-26. Next: S2 (HITL: present the architecture and decisions before tasking). -->
 
 <!-- Session: 2026-12-26 — Completed S2, validated by the user, and committed. Next: F1 (run it with /bugfix), then S3 (AFK). -->
+
+<!-- Session: 2026-12-26 — Completed F1 and S3, validated by the user. Next: S4 (AFK, then bench). -->

@@ -70,9 +70,10 @@ function logicIssueText(issue: ComposeIssue & { code: LogicIssueCode }): string 
 const NO_PARTS: ClaimantNaming = { partName: () => null };
 
 function missingText(item: Extract<WiringAttentionItem, { kind: 'missing' }>): string {
-  return item.what === 'signalLcc'
-    ? 'Choose a Signal LCC for this signal.'
-    : `Choose a pin for the ${lampName(item.lamp).toLowerCase()} lamp.`;
+  if (item.what === 'signalLcc') return 'Choose a Signal LCC for this signal.';
+  const names = item.lamps.map((lamp) => lampName(lamp).toLowerCase());
+  if (names.length === 1) return `Head 1: choose a pin for the ${names[0]} lamp.`;
+  return `Head 1: choose pins for the ${names.slice(0, -1).join(', ')} and ${names[names.length - 1]} lamps.`;
 }
 
 /** One Wiring attention item in words: a missing choice or a check issue. */

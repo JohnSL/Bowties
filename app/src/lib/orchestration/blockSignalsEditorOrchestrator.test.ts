@@ -427,6 +427,20 @@ describe('blockSignalsEditor compose check and Done (E1a B11b)', () => {
     expect(store.canFinish).toBe(true);
   });
 
+  it('runs one check for a header pick, with all its pins placed', async () => {
+    startBlockSignalsEditor('Main line');
+    await addSignaledBlock(CEDAR);
+    navigateBlockSignalsEditor('wiring');
+    await chooseWiringNode('s1', HOST.nodeKey);
+    composeBlockSignalsMock.mockClear();
+
+    await blockSignalsEditorActions.placeHeader('s1', { stop: 1, clear: 3 });
+
+    expect(composeBlockSignalsMock).toHaveBeenCalledTimes(1);
+    expect(composeBlockSignalsMock.mock.lastCall![0].wiring).toEqual([{ signalId: 's1', nodeKey: HOST.nodeKey, pins: { stop: 1, clear: 3 } }]);
+    expect(store.canFinish).toBe(true);
+  });
+
   it('keeps the check\'s edits (not fresh-event-ID ones) for the Done outcome, and drops them with the check', async () => {
     const edit = { nodeKey: HOST.nodeKey, space: 253, address: 16, path: 'seg:0/elem:0', value: { type: 'int' as const, value: 10 } };
     composeBlockSignalsMock.mockResolvedValue({

@@ -14,6 +14,14 @@
     /** Exposed as `data-owner` so a caller can return focus to a pin. */
     dataOwner?: string;
   }
+
+  /** A row header the caller offers as a button. */
+  export interface PinGridHeaderView {
+    ariaLabel: string;
+    pressed: boolean;
+    /** Why the header cannot be picked: the button stays focusable, does nothing and shows this. */
+    reason?: string | null;
+  }
 </script>
 
 <script lang="ts">
@@ -21,7 +29,8 @@
    * PinGrid — the Signal LCC pin chooser shared by the Automatic Block Signals
    * and Panel Wiring steps: one row per head, one button per pin, with a
    * swatch legend. Purely presentational: the editor decides what each pin
-   * means (`pinView`) and what a click does (`onPinClick`).
+   * means (`pinView`) and what a click does (`onPinClick`). A caller may also
+   * make row headers buttons (`headerView`, `onHeaderClick`).
    */
   import AttentionMark from '$lib/components/Attention/AttentionMark.svelte';
   import { signalOutputRows } from '$lib/utils/signalOutputLabels';
@@ -33,6 +42,8 @@
     legend,
     ariaLabel,
     element = $bindable(null),
+    headerView,
+    onHeaderClick,
   }: {
     outputs: Array<{ ordinal: number; label: string }>;
     pinView: (ordinal: number) => PinGridPinView;
@@ -40,15 +51,34 @@
     legend: Array<{ state: PinGridState; text: string }>;
     ariaLabel: string;
     element?: HTMLElement | null;
+    headerView?: (header: string) => PinGridHeaderView | null;
+    onHeaderClick?: (header: string) => void;
   } = $props();
+
+  const uid = $props.id();
+  const reasonId = (header: string) => `${uid}-${header}-reason`;
 
   const rows = $derived(signalOutputRows(outputs));
   const columns = $derived(Math.max(1, ...rows.map((row) => row.cells.length)));
+  const headerViews = $derived(new Map(rows.map((row) => [row.header, headerView?.(row.header) ?? null])));
 </script>
 
 <div class="pin-grid" role="group" aria-label={ariaLabel} style:--pin-columns={columns} bind:this={element}>
   {#each rows as row (row.header)}
-    <span class="pin-header">{row.header}</span>
+    {@const head = headerViews.get(row.header)}
+    {#if head}
+      <button
+        type="button"
+        class="pin-header"
+        aria-label={head.ariaLabel}
+        aria-pressed={head.pressed}
+        aria-disabled={head.reason ? 'true' : undefined}
+        aria-describedby={head.reason ? reasonId(row.header) : undefined}
+        onclick={() => { if (!head.reason) onHeaderClick?.(row.header); }}
+      >{row.header}</button>
+    {:else}
+      <span class="pin-header">{row.header}</span>
+    {/if}
     {#each row.cells as output (output.ordinal)}
       {@const view = pinView(output.ordinal)}
       <button
@@ -70,6 +100,11 @@
     {/each}
   {/each}
 </div>
+{#each [...headerViews] as [header, head] (header)}
+  {#if head?.reason}
+    <p class="header-reason" id={reasonId(header)}>{head.reason}</p>
+  {/if}
+{/each}
 <div class="pin-key" aria-hidden="true">
   {#each legend as entry (entry.state)}
     <span><i class={entry.state}></i>{entry.text}</span>
@@ -79,6 +114,14 @@
 <style>
   .pin-grid { display: grid; grid-template-columns: auto repeat(var(--pin-columns, 4), minmax(0, 1fr)); gap: 4px; align-items: stretch; margin-top: 8px; font-size: 12px; }
   .pin-header { display: flex; align-items: center; padding: 0 8px; color: var(--abs-brand, var(--pe-brand, #0f6cbd)); font-size: 12px; font-weight: 700; }
+  button.pin-header {
+    justify-content: center; border: 1px solid var(--abs-border, var(--pe-border, #d1d1d1)); border-radius: 4px; background: #fff;
+    font: inherit; font-size: 12px; font-weight: 700; cursor: pointer;
+  }
+  button.pin-header:hover:not([aria-disabled='true']) { border-color: var(--abs-brand, var(--pe-brand, #0f6cbd)); }
+  button.pin-header[aria-pressed='true'] { border-color: var(--abs-brand, var(--pe-brand, #0f6cbd)); background: var(--abs-selected, var(--pe-selected, #ebf3fc)); }
+  button.pin-header[aria-disabled='true'] { color: var(--abs-muted, var(--pe-muted, #616161)); cursor: not-allowed; }
+  .header-reason { margin: 4px 0 0; font-size: 11px; color: var(--abs-muted, var(--pe-muted, #616161)); }
   .pin {
     display: flex; flex-direction: column; align-items: center; gap: 1px; min-width: 0; padding: 4px 2px;
     border: 1px solid var(--abs-border, var(--pe-border, #d1d1d1)); border-radius: 4px; background: #fff; color: var(--abs-text, var(--pe-text, #242424));

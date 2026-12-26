@@ -14,6 +14,7 @@ import { facilitiesStore } from '$lib/stores/facilities.svelte';
 import type { DiscoveredNode } from '$lib/api/tauri';
 import { nodeInfoStore } from '$lib/stores/nodeInfo';
 import { mismatchesStore } from '$lib/stores/mismatches.svelte';
+import { effectiveLayoutStore } from '$lib/layout';
 import type { FieldRoleDto, MismatchDto } from '$lib/api/reread';
 
 const NODE_A = '020157100997';
@@ -688,5 +689,101 @@ describe('WiringStep with three lamps', () => {
     const actions = show({ ...three, wiringFor: chosen(NODE_A, 1, null) });
     await fireEvent.click(within(screen.getByRole('group', { name: 'Pins on Yard Signals' })).getByRole('button', { name: /#2 H1-G.*Free/ }));
     expect(actions.placeLamp).toHaveBeenCalledWith('sig-1', 'approach', 2);
+  });
+});
+
+describe('WiringStep places a head by header', () => {
+  const NAME = 'Put every lamp of head 1 on H1';
+  const HINT = 'A pin places one lamp. A header places the whole head.';
+  type Claimants = NonNullable<SignalOutputHost['outputs'][number]['claimants']>;
+  const otherFacility: Claimants[number] = { kind: 'mast', mast: 2, facility: { facilityId: 'fac-1', name: 'Mill Signals' }, partId: 'sig-9' };
+  const ownFacility: Claimants[number] = { kind: 'mast', mast: 1, facility: { facilityId: 'facility-under-edit', name: 'Cedar Hill' }, partId: 'sig-1' };
+  const outside: Claimants[number] = { kind: 'mast', mast: 3 };
+  /** One header with an L pin the two-LED head does not use. */
+  const hostsWith = (claims: Partial<Record<number, Claimants>>): SignalOutputHost[] => [{
+    ...HOSTS[0],
+    outputs: ['R', 'G', 'L'].map((color, i) => ({
+      ordinal: i + 1, label: `#${i + 1} H1-${color}`, owner: claims[i + 1] ? 'Mast 3' : null, claimants: claims[i + 1],
+    })),
+  }];
+
+  it('puts every lamp on the header with one intent, then reselects the first unwired lamp and closes any owner card', async () => {
+    const actions = show({ wiringFor: chosen(NODE_A, null, null) });
+    const grid = screen.getByRole('group', { name: 'Pins on Yard Signals' });
+    expect(screen.getByText(HINT)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Put every lamp of head 1 on H2' })).not.toBeInTheDocument();
+    await fireEvent.click(screen.getByRole('button', { name: /Green lamp/ }));
+    await fireEvent.click(within(grid).getByRole('button', { name: /#4 H2-L/ }));
+    const header = within(grid).getByRole('button', { name: NAME });
+    expect(header).toHaveAttribute('aria-pressed', 'false');
+
+    await fireEvent.click(header);
+
+    expect(actions.placeHeader).toHaveBeenCalledExactlyOnceWith('sig-1', { stop: 1, clear: 2 });
+    expect(actions.placeLamp).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: /Red lamp/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByRole('region', { name: /not managed by Bowties/ })).not.toBeInTheDocument();
+  });
+
+  it('shows the header the head is already on as pressed and does nothing when it is picked again', async () => {
+    const actions = show({ wiringFor: chosen(NODE_A, 1, 2) });
+    const header = screen.getByRole('button', { name: NAME });
+    expect(header).toHaveAttribute('aria-pressed', 'true');
+    await fireEvent.click(header);
+    expect(actions.placeHeader).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { holder: 'another signal of this facility', claims: {}, sibling: [1, 2], reason: "Head 1 can't go on H1: B1 East uses G and R" },
+    { holder: 'another facility', claims: { 2: [otherFacility] }, sibling: [], reason: "Head 1 can't go on H1: Mill Signals uses G" },
+    { holder: 'something outside Bowties', claims: { 1: [outside] }, sibling: [], reason: "Head 1 can't go on H1: Outside Bowties · Mast 3 uses R" },
+  ])('blocks a header with a pin held by $holder and says why', async ({ claims, sibling, reason }) => {
+    const actions = show({
+      outputHosts: hostsWith(claims),
+      wiringFor: chosen(NODE_A, null, null),
+      pinHolder: (_signalId: string, _nodeKey: string, output: number) =>
+        (sibling as number[]).includes(output) ? { name: 'B1 East', lamp: 'stop' } : null,
+    });
+    const header = screen.getByRole('button', { name: NAME });
+    expect(header).toHaveAttribute('aria-disabled', 'true');
+    expect(header).toHaveAccessibleDescription(reason);
+    expect(screen.getByText(reason)).toBeVisible();
+    await fireEvent.click(header);
+    expect(actions.placeHeader).not.toHaveBeenCalled();
+  });
+
+  it('names another facility\'s signal once, however many of its lamps hold the header', () => {
+    const partName = vi.spyOn(effectiveLayoutStore, 'claimantPartName').mockReturnValue('B1 East');
+    const claims = { 1: [{ ...otherFacility, lamp: 'stop' as const }], 2: [{ ...otherFacility, lamp: 'clear' as const }] };
+    show({ outputHosts: hostsWith(claims), wiringFor: chosen(NODE_A, null, null) });
+    expect(screen.getByRole('button', { name: NAME }))
+      .toHaveAccessibleDescription("Head 1 can't go on H1: B1 East (Mill Signals) uses G and R");
+    partName.mockRestore();
+  });
+
+  it.each([
+    { pins: 'this signal chose, even when contested', claims: { 1: [outside], 2: [otherFacility] }, red: 1, green: 2 },
+    { pins: 'this facility last saved and the edit has freed', claims: { 1: [ownFacility] }, red: null, green: null },
+    { pins: 'the head does not use', claims: { 3: [otherFacility] }, red: null, green: null },
+  ])('is not blocked by pins $pins', ({ claims, red, green }) => {
+    show({ outputHosts: hostsWith(claims), wiringFor: chosen(NODE_A, red, green) });
+    expect(screen.getByRole('button', { name: NAME })).not.toHaveAttribute('aria-disabled');
+  });
+
+  it('is not blocked by the board pins of a mixed lamp of this signal', () => {
+    show({
+      outputHosts: hostsWith({ 1: [outside] }),
+      wiringFor: chosen(NODE_A, null, null),
+      wiringAttentionFor: () => [{
+        kind: 'mixed',
+        issue: { kind: 'signalLampMixed', signalId: 'sig-1', lamp: 'stop', pins: [{ pin: 1, aspects: ['stop'] }] },
+      }],
+    });
+    expect(screen.getByRole('button', { name: NAME })).not.toHaveAttribute('aria-disabled');
+  });
+
+  it('shows no hint when no header has every pin the lamps need', () => {
+    show({ outputHosts: [{ ...HOSTS[0], outputs: HOSTS[0].outputs.slice(2) }], wiringFor: chosen(NODE_A, null, null) });
+    expect(screen.queryByText(HINT)).not.toBeInTheDocument();
   });
 });

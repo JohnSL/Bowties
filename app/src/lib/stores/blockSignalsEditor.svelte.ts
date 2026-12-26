@@ -68,7 +68,7 @@ export interface PinHolder {
 /** One thing on the Wiring page that needs the user: a missing choice or a check issue. */
 export type WiringAttentionItem =
   | { kind: 'missing'; what: 'signalLcc' }
-  | { kind: 'missing'; what: 'pin'; lamp: SignalLamp }
+  | { kind: 'missing'; what: 'pins'; lamps: SignalLamp[] }
   | { kind: 'mixed'; issue: Extract<ProposalIssue, { kind: 'signalLampMixed' }> }
   | { kind: 'issue'; issue: ComposeIssue };
 
@@ -257,12 +257,15 @@ class BlockSignalsEditorStore implements BlockSignalsEditorView {
     if (!choice) items.push({ kind: 'missing', what: 'signalLcc' });
     else {
       // A lamp the board shows on several pins is a blocking issue in its own words, in place of "choose a pin".
+      const missing: SignalLamp[] = [];
       for (const lamp of this.lamps) {
         if (choice.pins[lamp] !== null) continue;
         const mixed = this._preview?.issues.find((issue) => issue.kind === 'signalLampMixed' && issue.signalId === signalId && issue.lamp === lamp);
         if (mixed?.kind === 'signalLampMixed') items.push({ kind: 'mixed', issue: mixed });
-        else items.push({ kind: 'missing', what: 'pin', lamp });
+        else missing.push(lamp);
       }
+      // One item per head, however many of its lamps have no pin.
+      if (missing.length > 0) items.push({ kind: 'missing', what: 'pins', lamps: missing });
     }
     const node = choice ? canonicalizeNodeId(choice.nodeKey) : null;
     for (const issue of this._issues) {
@@ -373,6 +376,16 @@ class BlockSignalsEditorStore implements BlockSignalsEditorView {
     if (!choice || this.pinHolder(signalId, choice.nodeKey, output)) return;
     const { assignments } = seatPin(choice.pins, lamp, output);
     this._wiring = { ...this._wiring, [signalId]: { ...choice, pins: assignments } };
+  }
+
+  /**
+   * Seat all of a head's lamps at once, replacing their previous pins. Nothing
+   * changes if another signal in this edit holds any of the pins.
+   */
+  placeHeader(signalId: string, pins: LampPins): void {
+    const choice = this._wiring[signalId];
+    if (!choice || Object.values(pins).some((pin) => this.pinHolder(signalId, choice.nodeKey, pin))) return;
+    this._wiring = { ...this._wiring, [signalId]: { ...choice, pins: { ...choice.pins, ...pins } } };
   }
 
   /** Release an untracked owner; the same owner is held once. */

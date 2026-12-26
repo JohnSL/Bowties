@@ -36,19 +36,25 @@ export interface SignalOutputRow<T> {
   cells: T[];
 }
 
-const OUTPUT_LABEL = /^#\d+\s+(H\d+)-\S+$/;
+const OUTPUT_LABEL = /^#\d+\s+(H\d+)-(\S+)$/;
+
+/** The header and color position (`H1`, `R`) named by a `#N Hx-Y` label, or null for any other form. */
+export function parseSignalOutputLabel(label: string): { header: string; color: string } | null {
+  const match = OUTPUT_LABEL.exec(label);
+  return match ? { header: match[1], color: match[2] } : null;
+}
 
 /** Group outputs into one row per head header, in ordinal order. */
 export function signalOutputRows<T extends { ordinal: number; label: string }>(outputs: T[]): SignalOutputRow<T>[] {
   const ordered = [...outputs].sort((a, b) => a.ordinal - b.ordinal);
-  const parsed = ordered.map((output) => ({ output, match: OUTPUT_LABEL.exec(output.label) }));
+  const parsed = ordered.map((output) => ({ output, parts: parseSignalOutputLabel(output.label) }));
   if (parsed.length === 0) return [];
-  if (parsed.some((p) => !p.match)) {
+  if (parsed.some((p) => !p.parts)) {
     return [{ header: '', cells: ordered }];
   }
   const rows: SignalOutputRow<T>[] = [];
-  for (const { output, match } of parsed) {
-    const header = match![1];
+  for (const { output, parts } of parsed) {
+    const header = parts!.header;
     let row = rows.find((r) => r.header === header);
     if (!row) rows.push((row = { header, cells: [] }));
     row.cells.push(output);

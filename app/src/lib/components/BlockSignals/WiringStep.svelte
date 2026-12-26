@@ -16,7 +16,7 @@
   import type { BlockSignalsEditorActions } from '$lib/orchestration/blockSignalsEditorOrchestrator';
   import SignalLccPicker from '$lib/components/SignalLcc/SignalLccPicker.svelte';
   import OutsideOwnerRelease from '$lib/components/SignalLcc/OutsideOwnerRelease.svelte';
-  import PinGrid, { type PinGridPinView, type PinGridState } from '$lib/components/SignalLcc/PinGrid.svelte';
+  import PinGrid, { type PinGridHeaderView, type PinGridPinView, type PinGridState } from '$lib/components/SignalLcc/PinGrid.svelte';
   import { signalLccName as hostName } from '$lib/components/SignalLcc/signalLccLabel';
   import TrackDiagram from './TrackDiagram.svelte';
   import { occupancyStatus, type BlockOccupancyMap } from './occupancy';
@@ -28,6 +28,8 @@
   import AttentionMark from '$lib/components/Attention/AttentionMark.svelte';
   import { aspectDisplayNames, lampPinConflictText, type IssueNaming } from '$lib/utils/wiringIssueText';
   import { pinLegend, pinView, type PinHold, type PinViewContext } from '$lib/utils/pinView';
+  import { claimantNames, joinNames } from '$lib/utils/pinOwnerText';
+  import { headerBlockedReason, headerPins, type HeaderPins } from '$lib/utils/headerPins';
 
   let {
     view,
@@ -172,6 +174,41 @@
   function pinClick(ordinal: number): void {
     const output = host?.outputs.find((candidate) => candidate.ordinal === ordinal);
     if (output) pinClicked(output, pinViewOf(ordinal).state);
+  }
+
+  /** The headers that have a pin for every lamp: each can take the whole head. */
+  const headers = $derived(host ? headerPins(host.outputs, view.lamps) : []);
+
+  /** Another user of a pin that keeps the head off its header; null for a free pin or one this signal holds. */
+  function headerHolder(ordinal: number): string | null {
+    const output = host?.outputs.find((candidate) => candidate.ordinal === ordinal);
+    if (!output) return null;
+    const hold = heldBy(ordinal);
+    if (hold) return hold.kind === 'sibling' ? (siblingOf(output)?.name ?? null) : null;
+    const others = (output.claimants ?? []).filter((claimant) => claimant.facility?.facilityId !== view.facilityId);
+    // Named by part, not lamp, so one holder of several pins is named once.
+    const parts = others.map((claimant) => ({ ...claimant, lamp: undefined }));
+    return parts.length > 0 ? joinNames([...new Set(claimantNames(parts, naming))]) : null;
+  }
+
+  const isOnHeader = ({ pins }: HeaderPins) => view.lamps.every((lamp) => pinOf(lamp) === pins[lamp]);
+
+  function headerViewOf(header: string): PinGridHeaderView | null {
+    const target = headers.find((candidate) => candidate.header === header);
+    if (!target) return null;
+    return {
+      ariaLabel: `Put every lamp of head 1 on ${header}`,
+      pressed: isOnHeader(target),
+      reason: headerBlockedReason(target, headerHolder),
+    };
+  }
+
+  function headerClick(header: string): void {
+    const target = headers.find((candidate) => candidate.header === header);
+    if (!signal || !target || isOnHeader(target)) return;
+    void actions.placeHeader(signal.signalId, target.pins);
+    pickedLamp = null;
+    inspectedOwner = null;
   }
 
   /** Owner whose details card is open, when it still exists on the chosen node. */
@@ -332,12 +369,17 @@
           {#if host.evidence !== 'complete'}
             <p class="muted evidence-note">{evidenceText(host)}</p>
           {:else}
+          {#if headers.length > 0}
+            <p class="muted header-hint">A pin places one lamp. A header places the whole head.</p>
+          {/if}
           <PinGrid
             outputs={host.outputs}
             pinView={pinViewOf}
             onPinClick={pinClick}
             legend={PIN_LEGEND}
             ariaLabel={`Pins on ${hostName(host.nodeKey)}`}
+            headerView={headerViewOf}
+            onHeaderClick={headerClick}
             bind:element={pinGrid}
           />
           {#if inspected}
@@ -380,6 +422,7 @@
   .wiring-head .field-label { margin: 0; }
   .selected-heading { margin: 10px 0 6px; }
   .evidence-note { margin: 0; }
+  .header-hint { margin: 0; font-size: 12px; }
   .wiring-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-bottom: 12px; }
   .wiring-title .selected-heading { margin: 0; }
   .wiring-progress { margin-left: auto; color: var(--text-muted, #666); font-size: 12px; }

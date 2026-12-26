@@ -98,8 +98,11 @@ describe('issueText two-block issues', () => {
 describe('attentionText', () => {
   it('words each missing choice and defers an issue item to issueText', () => {
     expect(attentionText({ kind: 'missing', what: 'signalLcc' }, [])).toMatch(/Signal LCC/);
-    expect(attentionText({ kind: 'missing', what: 'pin', lamp: 'stop' }, [])).toMatch(/red lamp/);
-    expect(attentionText({ kind: 'missing', what: 'pin', lamp: 'clear' }, [])).toMatch(/green lamp/);
+    expect(attentionText({ kind: 'missing', what: 'pins', lamps: ['stop'] }, [])).toBe('Head 1: choose a pin for the red lamp.');
+    expect(attentionText({ kind: 'missing', what: 'pins', lamps: ['stop', 'clear'] }, [])).toBe('Head 1: choose pins for the red and green lamps.');
+    expect(attentionText({ kind: 'missing', what: 'pins', lamps: ['stop', 'approach', 'clear'] }, [])).toBe(
+      'Head 1: choose pins for the red, yellow and green lamps.',
+    );
     const issue = conflict(10, 'Mast 1');
     expect(attentionText({ kind: 'issue', issue }, OUTPUTS)).toBe(issueText(issue, OUTPUTS));
   });
@@ -129,7 +132,7 @@ describe('wording for any number of lamps', () => {
     ({ code, signalId: 'sig-1', nodeKey: 'N', detail: 'backend detail', ...extra });
 
   it('asks for the yellow lamp\'s pin', () => {
-    expect(attentionText({ kind: 'missing', what: 'pin', lamp: 'approach' }, [])).toBe('Choose a pin for the yellow lamp.');
+    expect(attentionText({ kind: 'missing', what: 'pins', lamps: ['approach'] }, [])).toBe('Head 1: choose a pin for the yellow lamp.');
   });
 
   it('does not say which colors a signal has when none is picked or the board cannot drive it', () => {
