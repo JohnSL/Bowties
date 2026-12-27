@@ -154,3 +154,7 @@
   * `classify_sync_row` (`bowties-core/src/sync/classifier.rs`) compares the bus, baseline and planned values as text. A float field stores the nearest value it can hold, so 0.1 typed into a 4-byte float reads back as 0.10000000149011612. A change the board already has would then show as a conflict instead of already applied. After a successful write the baseline is the typed text, so the next edit of that field would also show as a conflict. Re-read uses the same comparison (`classify_pending` in `bowties-core/src/reread/mod.rs`). 2-byte floats are affected too, and more visibly; 8-byte floats are not.
   * Approach: compare values as the field would store them, with `field_codec::compare_stored`, which the hidden Write Layout to Boards command already uses. Both callers hold text, so they need the field's type and size. Start with a failing test for 0.1 in a 4-byte float.
   * Prerequisite: none.
+* Nothing marks a board as not responding
+  * `verify_node_status` (`app/src-tauri/src/commands/discovery.rs`) is the only caller of `mark_not_responding`, and its frontend wrapper in `app/src/lib/api/tauri.ts` has no callers. So the "Board offline" reason (Spec 025 S4) cannot appear in the running app: a silent board is noticed only when a refresh removes it, which reads "Board not found".
+  * Approach: decide what should mark a board (a failed request is the obvious trigger; Spec 025 adds no presence polling), or remove the unused status path.
+  * Prerequisite: none.

@@ -14,7 +14,7 @@ use crate::node_tree::{parse_event_id_hex, NodeConfigTree};
 
 mod ledger;
 
-pub use ledger::{ProducerState, ReadingLedger};
+pub use ledger::{BoardLoss, ProducerState, ReadingLedger};
 
 /// The state a channel can be read as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -26,14 +26,24 @@ pub enum ReadingState {
     Unlit,
 }
 
-/// Why a channel cannot be asked, and so has no state.
+/// Why a channel has no state. Listed in precedence order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ReadingReason {
+    /// The board has not been found on the bus.
+    BoardNotFound,
+    /// The board stopped answering.
+    BoardOffline,
     /// No tree is held for the board, or its events have not been read.
     ConfigNotRead,
     /// The held tree gives the channel neither of its events.
     EventsNotConfigured,
+    /// Pending changes or drafts alter the channel's events.
+    ChangesNotWritten,
+    /// Asked, and nothing has answered.
+    NoAnswer,
+    /// Answered, but with no event current.
+    BoardDoesNotKnow,
 }
 
 /// A reading is a state or the reason there is none.
@@ -57,6 +67,7 @@ pub struct ReadingTarget {
     pub channel_id: String,
     /// The board the channel is bound to.
     pub owner: NodeKey,
+    /// Never holds the all-zero event.
     pub events: Vec<TargetEvent>,
     /// Set for lamps, which other nodes drive: a Valid answer from any node
     /// counts, not only one from `owner`.
@@ -77,10 +88,21 @@ pub struct ChannelReading {
     pub appearance_current: bool,
 }
 
+/// The board a channel is bound to.
+pub fn owner_of(channel: &InformationChannel) -> Option<NodeKey> {
+    let (ChannelBinding::ConnectorInput { node_key, .. }
+    | ChannelBinding::LampRow { node_key, .. }
+    | ChannelBinding::SignalLccOutputs { node_key }) = &channel.binding;
+    NodeKey::parse(node_key).ok()
+}
+
 /// The block and lamp channels, with the events held configuration gives them.
+/// `effective_of` adds unwritten changes to the held trees; it only says whether
+/// a channel's events are about to differ.
 pub fn derive_targets<'a>(
     channels: &[InformationChannel],
-    tree_of: impl Fn(&NodeKey) -> Option<&'a NodeConfigTree>,
+    held_of: impl Fn(&NodeKey) -> Option<&'a NodeConfigTree>,
+    effective_of: impl Fn(&NodeKey) -> Option<&'a NodeConfigTree>,
 ) -> Vec<ReadingTarget> {
     channels
         .iter()
@@ -95,21 +117,25 @@ pub fn derive_targets<'a>(
                 }
                 ChannelRole::SignalIndication => return None,
             };
-            let (ChannelBinding::ConnectorInput { node_key, .. }
-            | ChannelBinding::LampRow { node_key, .. }
-            | ChannelBinding::SignalLccOutputs { node_key }) = &channel.binding;
-            let owner = NodeKey::parse(node_key).ok()?;
-            let tree = tree_of(&owner);
-            let resolved = channel_state_events(channel, |_| tree);
-            let events: Vec<_> = states
-                .into_iter()
-                .filter_map(|(name, state)| {
-                    let event_id = parse_event_id_hex(resolved.get(name)?)?;
-                    Some(TargetEvent { state, event_id })
-                })
-                .collect();
+            let owner = owner_of(channel)?;
+            // The all-zero event is what an unset field holds.
+            let events_in = |tree: Option<&NodeConfigTree>| -> Vec<TargetEvent> {
+                let resolved = channel_state_events(channel, |_| tree);
+                states
+                    .into_iter()
+                    .filter_map(|(name, state)| {
+                        let event_id = parse_event_id_hex(resolved.get(name)?)?;
+                        (event_id != [0; 8]).then_some(TargetEvent { state, event_id })
+                    })
+                    .collect()
+            };
+            let tree = held_of(&owner);
+            let events = events_in(tree);
             let blocked = match tree {
-                _ if !events.is_empty() => None,
+                _ if !events.is_empty() => {
+                    (events != events_in(effective_of(&owner)))
+                        .then_some(ReadingReason::ChangesNotWritten)
+                }
                 Some(tree) if !has_unread_state_events(channel, tree) => {
                     Some(ReadingReason::EventsNotConfigured)
                 }
@@ -126,17 +152,18 @@ pub fn derive_targets<'a>(
         .collect()
 }
 
-/// The readings of the targets: the reason for a blocked one, else the state of
-/// its most recently current event. A usable channel with no current event has no
-/// entry.
+/// The readings of the targets: why the board is missing, else the reason for a
+/// blocked one, else the state of its most recently current event, else why it
+/// has none. A usable channel neither asked nor answered has no entry.
 pub fn channel_readings(targets: &[ReadingTarget], ledger: &ReadingLedger) -> Vec<ChannelReading> {
     targets
         .iter()
         .filter_map(|target| {
-            let value = match target.blocked {
+            let missing = ledger.board_missing(&target.owner);
+            let value = match missing.or(target.blocked) {
                 Some(reason) => ReadingValue::Reason(reason),
                 None => {
-                    let (_, state) = target
+                    let current = target
                         .events
                         .iter()
                         .filter_map(|e| {
@@ -147,8 +174,11 @@ pub fn channel_readings(targets: &[ReadingTarget], ledger: &ReadingLedger) -> Ve
                             )?;
                             Some((since, e.state))
                         })
-                        .max_by_key(|(sequence, _)| *sequence)?;
-                    ReadingValue::State(state)
+                        .max_by_key(|(sequence, _)| *sequence);
+                    match current {
+                        Some((_, state)) => ReadingValue::State(state),
+                        None => ReadingValue::Reason(ledger.why_nothing_current(target)?),
+                    }
                 }
             };
             Some(ChannelReading {
@@ -310,9 +340,10 @@ mod tests {
         let other = Some(NodeID::new([2, 1, 0x57, 0, 0, 1]));
         let mut ledger = ReadingLedger::default();
 
+        ledger.board_found(NodeKey::parse(NODE).unwrap());
         // Heard before any configuration names the event.
         ledger.record_event_report(OCCUPIED, board);
-        let targets = derive_targets(&channels, |_| Some(&tree));
+        let targets = derive_targets(&channels, |_| Some(&tree), |_| Some(&tree));
         let ids: Vec<_> = targets.iter().map(|t| t.channel_id.as_str()).collect();
         assert_eq!(ids, ["block", "lamp"]);
         // The unheard lamp has no entry.
@@ -330,18 +361,19 @@ mod tests {
         assert_eq!(states(&targets, &ledger), heard);
 
         // Changing the targets only changes what is published.
-        assert!(states(&derive_targets(&[], |_| Some(&tree)), &ledger).is_empty());
-        assert_eq!(states(&derive_targets(&channels, |_| Some(&tree)), &ledger), heard);
+        assert!(states(&derive_targets(&[], |_| Some(&tree), |_| Some(&tree)), &ledger).is_empty());
+        assert_eq!(states(&derive_targets(&channels, |_| Some(&tree), |_| Some(&tree)), &ledger), heard);
 
         // One event for both states reads as clear.
         let shared = self::tree([Some(CLEAR), Some(CLEAR)], [None, None]);
         let block = [channel("block", ChannelRole::BlockOccupancy)];
         assert_eq!(
-            states(&derive_targets(&block, |_| Some(&shared)), &ledger),
+            states(&derive_targets(&block, |_| Some(&shared), |_| Some(&shared)), &ledger),
             [entry("block", ReadingState::Clear)],
         );
 
         ledger.clear();
+        ledger.board_found(NodeKey::parse(NODE).unwrap());
         assert!(states(&targets, &ledger).is_empty());
     }
 
@@ -351,9 +383,10 @@ mod tests {
 
         let channels = all_channels();
         let mut ledger = ReadingLedger::default();
+        ledger.board_found(NodeKey::parse(NODE).unwrap());
         ledger.record_event_report(OCCUPIED, None);
         let publish = |tree: Option<&NodeConfigTree>, ledger: &ReadingLedger| {
-            let targets = derive_targets(&channels, |_| tree);
+            let targets = derive_targets(&channels, |_| tree, |_| tree);
             serde_json::to_value(channel_readings(&targets, ledger)).unwrap()
         };
         let both = |reason: &str| {
@@ -376,7 +409,7 @@ mod tests {
 
         // One event is enough: usable, so listed as a target and omitted until heard.
         let partial = tree([Some(OCCUPIED), None], [None, Some(UNLIT)]);
-        let targets = derive_targets(&channels, |_| Some(&partial));
+        let targets = derive_targets(&channels, |_| Some(&partial), |_| Some(&partial));
         assert!(targets.iter().all(|t| t.blocked.is_none() && t.events.len() == 1));
         assert_eq!(targets.len(), 2);
         assert_eq!(
@@ -399,11 +432,12 @@ mod tests {
         use ReadingState::{Clear, Lit, Occupied, Unlit};
 
         let tree = configured_tree();
-        let targets = derive_targets(&all_channels(), |_| Some(&tree));
+        let targets = derive_targets(&all_channels(), |_| Some(&tree), |_| Some(&tree));
         let board = Some(NodeID::new([5, 1, 1, 1, 1, 0]));
         let other = Some(NodeID::new([2, 1, 0x57, 0, 0, 1]));
         let mut ledger = ReadingLedger::default();
         let block = |state| [entry("block", state)];
+        ledger.board_found(NodeKey::parse(NODE).unwrap());
 
         ledger.record_producer_identified(OCCUPIED, board, Valid);
         assert_eq!(states(&targets, &ledger), block(Occupied));
@@ -422,13 +456,17 @@ mod tests {
         assert_eq!(states(&targets, &ledger), block(Occupied));
         // Nor do they imply the opposite state.
         ledger.record_producer_identified(OCCUPIED, board, Invalid);
-        assert!(states(&targets, &ledger).is_empty());
+        assert_eq!(
+            channel_readings(&targets, &ledger)[0].value,
+            ReadingValue::Reason(ReadingReason::BoardDoesNotKnow),
+        );
 
         // A lamp takes answers from any node, known or not.
+        let lamp: Vec<_> = targets.iter().filter(|t| t.any_answer).cloned().collect();
         ledger.record_producer_identified(LIT, None, Valid);
-        assert_eq!(states(&targets, &ledger), [entry("lamp", Lit)]);
+        assert_eq!(states(&lamp, &ledger), [entry("lamp", Lit)]);
         ledger.record_producer_identified(UNLIT, other, Valid);
-        assert_eq!(states(&targets, &ledger), [entry("lamp", Unlit)]);
+        assert_eq!(states(&lamp, &ledger), [entry("lamp", Unlit)]);
     }
 
     fn due_target(board: u8, events: &[[u8; 8]], blocked: Option<ReadingReason>) -> ReadingTarget {
@@ -457,7 +495,7 @@ mod tests {
 
     #[test]
     fn an_event_is_due_once_each_time_a_board_that_uses_it_is_found() {
-        let first = due_target(0, &[[0; 8], OCCUPIED, CLEAR], None);
+        let first = due_target(0, &[OCCUPIED, CLEAR], None);
         let second = due_target(1, &[OCCUPIED], None);
         let blocked = due_target(0, &[LIT], Some(ReadingReason::ConfigNotRead));
         let targets = [first.clone(), second.clone(), blocked];
@@ -467,7 +505,7 @@ mod tests {
 
         // Nothing is asked before its board is found.
         assert_eq!(ask_all(&mut ledger, &targets), none);
-        // Never the all-zero event or a blocked target's.
+        // Never a blocked target's event.
         ledger.board_found(one);
         assert_eq!(ask_all(&mut ledger, &targets), [OCCUPIED, CLEAR]);
         // Seeing the board again does not find it anew.
@@ -511,20 +549,159 @@ mod tests {
         ledger.record_event_report(LIT, node(lost.owner));
         ledger.record_event_report(UNLIT, other);
 
-        ledger.forget_board(lost.owner, &targets);
+        ledger.forget_board(lost.owner, BoardLoss::Removed, &targets);
 
         let extra = |event| {
             let mut target = due_target(1, &[event], None);
             target.any_answer = true;
             [target]
         };
-        assert!(channel_readings(&targets, &ledger).is_empty());
+        let not_found = ReadingValue::Reason(ReadingReason::BoardNotFound);
+        let values: Vec<_> =
+            channel_readings(&targets, &ledger).into_iter().map(|r| r.value).collect();
+        // The other board's event was asked, and what answered it is gone.
+        assert_eq!(values, [not_found, ReadingValue::Reason(ReadingReason::NoAnswer)]);
         assert!(channel_readings(&extra(LIT), &ledger).is_empty());
         assert_eq!(channel_readings(&extra(UNLIT), &ledger).len(), 1);
         // It is no longer found, and its events are due when it is again.
         assert_eq!(ask_all(&mut ledger, &targets), [[0u8; 8]; 0]);
         ledger.board_found(lost.owner);
         assert_eq!(ask_all(&mut ledger, &targets), [OCCUPIED]);
+    }
+
+    #[test]
+    fn a_channel_whose_board_is_not_on_the_bus_says_so_instead_of_anything_else() {
+        use ReadingReason::{BoardNotFound, BoardOffline, ConfigNotRead};
+
+        let usable = due_target(0, &[OCCUPIED], None);
+        let blocked = due_target(0, &[CLEAR], Some(ConfigNotRead));
+        let targets = [usable.clone(), blocked];
+        let board = usable.owner;
+        let other = Some(NodeID::new([2, 1, 0x57, 0, 0, 1]));
+        let mut ledger = ReadingLedger::default();
+        let values = |ledger: &ReadingLedger| -> Vec<ReadingValue> {
+            channel_readings(&targets, ledger).into_iter().map(|r| r.value).collect()
+        };
+        let both = |reason| [ReadingValue::Reason(reason); 2];
+        let found = [
+            ReadingValue::State(ReadingState::Occupied),
+            ReadingValue::Reason(ConfigNotRead),
+        ];
+
+        // Another node's report does not stand in for the board.
+        ledger.record_event_report(OCCUPIED, other);
+        assert_eq!(values(&ledger), both(BoardNotFound));
+        ledger.board_found(board);
+        assert_eq!(values(&ledger), found);
+
+        for (loss, reason) in [
+            (BoardLoss::NotResponding, BoardOffline),
+            (BoardLoss::Removed, BoardNotFound),
+        ] {
+            ledger.forget_board(board, loss, &targets);
+            assert_eq!(values(&ledger), both(reason));
+            // Reloading who is on the bus after lag does not bring it back.
+            ledger.reset_after_lag([board]);
+            assert_eq!(values(&ledger), both(reason));
+            assert_eq!(ledger.next_due_event(&targets), None);
+            // A frame from it does.
+            ledger.board_found(board);
+            ledger.record_event_report(OCCUPIED, other);
+            assert_eq!(values(&ledger), found);
+        }
+
+        ledger.forget_board(board, BoardLoss::NotResponding, &targets);
+        ledger.board_restarted(board, &targets);
+        ledger.record_event_report(OCCUPIED, other);
+        assert_eq!(values(&ledger), found);
+    }
+
+    #[test]
+    fn a_channel_with_nothing_current_says_whether_its_events_were_answered() {
+        use ProducerState::{Invalid, Unknown, Valid};
+        use ReadingReason::{BoardDoesNotKnow, NoAnswer};
+
+        let block = due_target(0, &[OCCUPIED, CLEAR], None);
+        let mut lamp = block.clone();
+        lamp.any_answer = true;
+        let (block, lamp) = ([block], [lamp]);
+        let board = Some(block[0].owner.as_node_id().unwrap());
+        let other = Some(NodeID::new([2, 1, 0x57, 0, 0, 1]));
+        let mut ledger = ReadingLedger::default();
+        ledger.board_found(block[0].owner);
+        let value = |targets: &[ReadingTarget], ledger: &ReadingLedger| {
+            channel_readings(targets, ledger).first().map(|r| r.value)
+        };
+        let no_answer = Some(ReadingValue::Reason(NoAnswer));
+        let unsure = Some(ReadingValue::Reason(BoardDoesNotKnow));
+
+        // Neither asked nor answered: nothing to say yet.
+        assert_eq!(value(&block, &ledger), None);
+        // One asked event is enough, and it is not due again while unanswered.
+        ledger.mark_asked(OCCUPIED);
+        assert_eq!(value(&block, &ledger), no_answer);
+        assert_eq!(ledger.next_due_event(&block), Some(CLEAR));
+        ledger.mark_asked(CLEAR);
+        assert_eq!(ledger.next_due_event(&block), None);
+
+        // Another node's answer counts for a lamp only, even when it says Valid.
+        ledger.record_producer_identified(OCCUPIED, other, Invalid);
+        assert_eq!(value(&block, &ledger), no_answer);
+        assert_eq!(value(&lamp, &ledger), unsure);
+        ledger.record_producer_identified(CLEAR, other, Valid);
+        assert_eq!(value(&block, &ledger), no_answer);
+
+        for state in [Invalid, Unknown] {
+            ledger.record_producer_identified(OCCUPIED, board, state);
+            assert_eq!(value(&block, &ledger), unsure, "{state:?}");
+        }
+        // A current event still shows the state.
+        ledger.record_event_report(OCCUPIED, other);
+        assert_eq!(value(&block, &ledger), Some(ReadingValue::State(ReadingState::Occupied)));
+    }
+
+    #[test]
+    fn a_channel_whose_events_have_unwritten_changes_is_not_asked_and_zero_is_no_event() {
+        use ReadingReason::{ChangesNotWritten, ConfigNotRead, EventsNotConfigured};
+
+        let channels = all_channels();
+        let held = configured_tree();
+        let edited = tree([Some(OCCUPIED), Some(LIT)], [Some(LIT), Some(UNLIT)]);
+        let board = NodeKey::parse(NODE).unwrap();
+        let derive = |held: &NodeConfigTree, effective: &NodeConfigTree| {
+            derive_targets(&channels, |_| Some(held), |_| Some(effective))
+        };
+        let blocked = |targets: &[ReadingTarget]| -> Vec<_> {
+            targets.iter().map(|t| t.blocked).collect()
+        };
+
+        // Only the channel whose events differ is blocked; it keeps the held ones.
+        let targets = derive(&held, &edited);
+        assert_eq!(blocked(&targets), [Some(ChangesNotWritten), None]);
+        assert_eq!(targets[0].events, derive(&held, &held)[0].events);
+        let mut ledger = ReadingLedger::default();
+        ledger.board_found(board);
+        ledger.record_event_report(OCCUPIED, None);
+        assert_eq!(
+            channel_readings(&targets, &ledger)[0].value,
+            ReadingValue::Reason(ChangesNotWritten),
+        );
+        assert_eq!(ask_all(&mut ledger, &targets), [LIT, UNLIT]);
+        // Forgetting the board still drops what was said about the held events.
+        ledger.forget_board(board, BoardLoss::Removed, &targets);
+        ledger.board_found(board);
+        assert!(channel_readings(&derive(&held, &held)[..1], &ledger).is_empty());
+
+        // All zeros is no event: judged from the held tree, ahead of changes.
+        let zero = tree([Some([0; 8]), Some([0; 8])], [Some([0; 8]), Some(UNLIT)]);
+        let targets = derive(&zero, &held);
+        assert_eq!(blocked(&targets), [Some(EventsNotConfigured), Some(ChangesNotWritten)]);
+        assert!(targets[0].events.is_empty());
+        assert_eq!(targets[1].events.len(), 1);
+        // Zeroing configured events is itself an unwritten change.
+        assert_eq!(blocked(&derive(&held, &zero)), [Some(ChangesNotWritten); 2]);
+        let unread = tree([None, None], [None, None]);
+        assert_eq!(blocked(&derive(&unread, &held)), [Some(ConfigNotRead); 2]);
     }
 
     #[test]
@@ -541,8 +718,10 @@ mod tests {
 
         ledger.reset_after_lag([first.owner, third.owner]);
 
-        assert!(channel_readings(&targets, &ledger).is_empty());
         // The second board is no longer there; the third now is.
+        let values: Vec<_> =
+            channel_readings(&targets, &ledger).into_iter().map(|r| r.value).collect();
+        assert_eq!(values, [ReadingValue::Reason(ReadingReason::BoardNotFound)]);
         assert_eq!(ask_all(&mut ledger, &targets), [OCCUPIED, LIT]);
     }
 }

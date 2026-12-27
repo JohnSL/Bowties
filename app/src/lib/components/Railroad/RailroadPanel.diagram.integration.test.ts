@@ -10,11 +10,13 @@ import { facilitiesStore } from '$lib/stores/facilities.svelte';
 import { behaviorTemplatesStore } from '$lib/stores/behaviorTemplates.svelte';
 import { configChangesStore } from '$lib/stores/configChanges.svelte';
 import { readingsStore } from '$lib/stores/readings.svelte';
+import { layoutStore } from '$lib/stores/layout.svelte';
 import { facilityDiagramsStore } from '$lib/stores/facilityDiagrams.svelte';
 import { cancelBlockSignalsEditor } from '$lib/orchestration/blockSignalsEditorOrchestrator';
 import {
   mockIpc,
   publishReadings,
+  publishReasons,
   renderRailroadPanel,
   seedSavedBlockSignals,
   signalIpc,
@@ -32,6 +34,7 @@ describe('Saved facility track diagram on the Railroad panel', () => {
     configChangesStore.clearAllDrafts();
     facilityDiagramsStore.reset();
     readingsStore.reset();
+    layoutStore.setConnected(true);
     cancelBlockSignalsEditor();
     invoke.mockReset();
     seedSavedBlockSignals();
@@ -51,6 +54,18 @@ describe('Saved facility track diagram on the Railroad panel', () => {
 
     publishReadings({ 'block:cedar': 'occupied' });
     await waitFor(() => expect(diagram.querySelector('circle.occupancy.occupied')).not.toBeNull());
+  });
+
+  it('names why a block has no occupancy on its dot, and Not connected without a connection', async () => {
+    const card = screen.getByTestId('facility-card');
+    const diagram = await within(card).findByLabelText('Track and signals for eastward travel');
+    const title = () => diagram.querySelector('circle.occupancy.unavailable title')?.textContent;
+
+    publishReasons({ 'block:cedar': 'changesNotWritten' });
+    await waitFor(() => expect(title()).toBe('Cedar Hill: Changes not yet written'));
+
+    layoutStore.setConnected(false);
+    await waitFor(() => expect(title()).toBe('Cedar Hill: Not connected'));
   });
 
   it('redraws after the saved record is edited', async () => {

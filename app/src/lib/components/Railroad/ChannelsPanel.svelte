@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { channelsRenameChannel, channelsView, effectiveLayoutStore } from '$lib/layout';
+  import { channelsRenameChannel, channelsView, effectiveLayoutStore, layoutSession } from '$lib/layout';
 
 
 import { readingsStore } from '$lib/stores/readings.svelte';
@@ -102,7 +102,7 @@ import { readingsStore } from '$lib/stores/readings.svelte';
             {#each channels as channel (channel.id)}
               <ChannelRow
                 {channel}
-                channelState={channelStateOfReading(readingsStore.readings.get(channel.id))}
+                channelState={channelStateOfReading(readingsStore.readings.get(channel.id), layoutSession.isConnected)}
                 usedBy={usedBy?.(channel.id)}
                 mismatches={effectiveLayoutStore.mismatchesForChannel(channel.id)}
                 boardPins={effectiveLayoutStore.signalBoardPins(channel.id)}

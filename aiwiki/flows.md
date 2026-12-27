@@ -211,7 +211,7 @@ Which modules participate in each major workflow. For full ownership rules, see 
 - **Core:** `bowties-core/readings` (`derive_targets`, `ReadingLedger`, `channel_readings`); event choice from `channel_events::channel_state_events`.
 - **Publish:** `readings-changed` (whole snapshot, app-wide `sequence`) and `commands/readings.rs` `get_readings`.
 - **Frontend:** `api/readings.ts` → `orchestration/readingsOrchestrator.ts` (listen; fetch on start and after a layout reset) → `stores/readings.svelte.ts` (highest sequence wins).
-- **Screens:** `ChannelsPanel`, `PanelCard` and `FacilitiesSection` (through `BlockSignals/occupancy.ts`) render readings; `utils/channelState.ts` only turns a reading into a label and class. A missing reading is "Unknown"; `configNotRead` and `eventsNotConfigured` are "No config".
+- **Screens:** `ChannelsPanel`, `PanelCard` and `FacilitiesSection` (through `BlockSignals/occupancy.ts`) render readings; `utils/channelState.ts` owns the label and class, including every reason's wording (Spec 025 S4). A missing reading is "Unknown"; without a connection every channel reads "Not connected", the one reason the frontend adds.
 
 ## Automatic Block Signals (Spec 020)
 - **Entry:** `FacilitiesSection.svelte` lists Automatic Block Signals beside Panel and a disabled Interlocking Plant. Selecting it opens the guided editor, named with the accepted Add facility name.

@@ -7,8 +7,15 @@ import { invoke } from '@tauri-apps/api/core';
 
 export type ReadingState = 'occupied' | 'clear' | 'lit' | 'unlit';
 
-/** Why a channel can't be asked. */
-export type ReadingReason = 'configNotRead' | 'eventsNotConfigured';
+/** Why a channel has no state. */
+export type ReadingReason =
+  | 'boardNotFound'
+  | 'boardOffline'
+  | 'configNotRead'
+  | 'eventsNotConfigured'
+  | 'changesNotWritten'
+  | 'noAnswer'
+  | 'boardDoesNotKnow';
 
 export type Reading = { channelId: string; appearanceCurrent: boolean } & (
   | { state: ReadingState; reason?: never }

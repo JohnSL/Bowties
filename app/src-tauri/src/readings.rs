@@ -7,7 +7,7 @@
 //! It asks the boards it finds about their events, sending only Identify
 //! Producer.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -15,7 +15,8 @@ use std::time::Duration;
 
 use bowties_core::layout::state::LayoutState;
 use bowties_core::readings::{
-    channel_readings, derive_targets, ChannelReading, ProducerState, ReadingLedger, ReadingTarget,
+    channel_readings, derive_targets, owner_of, BoardLoss, ChannelReading, ProducerState,
+    ReadingLedger, ReadingTarget,
 };
 use bowties_core::node_key::NodeKey;
 use lcc_rs::{GridConnectFrame, NodeID, ReceivedMessage, TransportHandle, MTI};
@@ -63,7 +64,7 @@ struct Board {
     snapshot: ReadingsSnapshot,
     emitter: Option<Arc<dyn ReadingsEmitter>>,
     /// Where the running service hears of boards lost without a bus frame.
-    losses: Option<mpsc::UnboundedSender<NodeKey>>,
+    losses: Option<mpsc::UnboundedSender<(NodeKey, BoardLoss)>>,
 }
 
 impl Board {
@@ -94,15 +95,15 @@ impl ReadingsBoard {
 
     /// Tell the running service that a board is gone. For losses Bowties finds
     /// itself; those announced on the bus are heard there.
-    pub(crate) fn board_lost(&self, board: NodeKey) {
+    pub(crate) fn board_lost(&self, board: NodeKey, loss: BoardLoss) {
         if let Some(losses) = &self.0.lock().unwrap().losses {
             // Fails only once the service has ended, when nothing is held.
-            let _ = losses.send(board);
+            let _ = losses.send((board, loss));
         }
     }
 
     /// The losses announced from now on. One service listens at a time.
-    fn subscribe_losses(&self) -> mpsc::UnboundedReceiver<NodeKey> {
+    fn subscribe_losses(&self) -> mpsc::UnboundedReceiver<(NodeKey, BoardLoss)> {
         let (tx, rx) = mpsc::unbounded_channel();
         self.0.lock().unwrap().losses = Some(tx);
         rx
@@ -131,6 +132,9 @@ struct BusListener {
     targets: Vec<ReadingTarget>,
     /// Set when a board was forgotten, until the service has acted on it.
     forgot: bool,
+    /// Set when a frame showed a board to be on the bus, until the service has
+    /// acted on it.
+    saw_board: bool,
 }
 
 impl BusListener {
@@ -141,6 +145,7 @@ impl BusListener {
             ledger: ReadingLedger::default(),
             targets: Vec::new(),
             forgot: false,
+            saw_board: false,
         }
     }
 
@@ -173,6 +178,7 @@ impl BusListener {
                     self.forgot = true;
                 } else {
                     self.ledger.board_found(board);
+                    self.saw_board = true;
                 }
                 None
             }
@@ -180,7 +186,7 @@ impl BusListener {
                 let mapped = self.aliases.remove(&alias);
                 let named = frame.data.get(..6).and_then(|id| id.try_into().ok()).map(NodeID::new);
                 if let Some(node_id) = named.or(mapped) {
-                    self.forget(NodeKey::from_node_id(node_id));
+                    self.forget(NodeKey::from_node_id(node_id), BoardLoss::Removed);
                 }
                 None
             }
@@ -202,8 +208,8 @@ impl BusListener {
     }
 
     /// Forget a board that is gone; it is found again when next heard of.
-    fn forget(&mut self, board: NodeKey) {
-        self.ledger.forget_board(board, &self.targets);
+    fn forget(&mut self, board: NodeKey, loss: BoardLoss) {
+        self.ledger.forget_board(board, loss, &self.targets);
         self.forgot = true;
     }
 
@@ -278,12 +284,24 @@ impl Asker {
 }
 
 async fn targets_of(layout: &RwLock<Option<LayoutState>>) -> Vec<ReadingTarget> {
-    match layout.read().await.as_ref() {
-        Some(layout) => derive_targets(&layout.effective_channels().channels, |key| {
-            layout.config_tree(key)
-        }),
-        None => Vec::new(),
-    }
+    let guard = layout.read().await;
+    let Some(layout) = guard.as_ref() else {
+        return Vec::new();
+    };
+    let channels = &layout.effective_channels().channels;
+    // Built once per board: each is the held tree with its unwritten changes.
+    let effective: HashMap<NodeKey, _> = channels
+        .iter()
+        .filter_map(owner_of)
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .filter_map(|key| Some((key, layout.effective_config_tree(&key)?)))
+        .collect();
+    derive_targets(
+        channels,
+        |key| layout.config_tree(key),
+        |key| effective.get(key).map(|tree| tree.as_ref()),
+    )
 }
 
 async fn run(
@@ -292,7 +310,7 @@ async fn run(
     mut listener: BusListener,
     layout: Arc<RwLock<Option<LayoutState>>>,
     mut layout_changes: watch::Receiver<u64>,
-    mut losses: mpsc::UnboundedReceiver<NodeKey>,
+    mut losses: mpsc::UnboundedReceiver<(NodeKey, BoardLoss)>,
     board: ReadingsBoard,
 ) {
     let mut targets_stale = true;
@@ -321,7 +339,9 @@ async fn run(
                         targets_stale = false;
                         listener.targets = targets_of(&layout).await;
                     }
-                    if listener.hear(&msg.frame).is_some() {
+                    let heard = listener.hear(&msg.frame).is_some();
+                    // Finding a board changes why its channels have no state.
+                    if std::mem::take(&mut listener.saw_board) || heard {
                         publish_at.get_or_insert_with(|| Instant::now() + PUBLISH_WINDOW);
                     }
                 }
@@ -335,7 +355,7 @@ async fn run(
                 }
                 Err(broadcast::error::RecvError::Closed) => break,
             },
-            Some(lost) = losses.recv() => {
+            Some((lost, loss)) = losses.recv() => {
                 if targets_stale || layout_changes.has_changed().unwrap_or(false) {
                     targets_stale = false;
                     listener.targets = targets_of(&layout).await;
@@ -356,12 +376,14 @@ async fn run(
                     }
                 }
                 // Publishes at the top of the loop, with what was just heard.
-                listener.forget(lost);
+                listener.forget(lost, loss);
             }
             // Waited for here, so that a full send queue never stops listening.
             queued = asker.left() => {
                 if let Some(event_id) = queued {
                     listener.ledger.mark_asked(event_id);
+                    // An asked event with no answer is now a reason of its own.
+                    publish_at.get_or_insert_with(|| Instant::now() + PUBLISH_WINDOW);
                 }
             }
             changed = layout_changes.changed() => {
@@ -438,7 +460,7 @@ pub(crate) mod tests {
     use bowties_core::node_tree::{
         build_node_config_tree, ConfigNode, ConfigValue, LeafType, NodeConfigTree,
     };
-    use bowties_core::readings::{ReadingState, ReadingValue};
+    use bowties_core::readings::{ReadingReason, ReadingState, ReadingValue};
     use lcc_rs::cdi::{parser::parse_cdi, EventRole};
     use lcc_rs::transport::mock::MockTransport;
     use std::collections::HashMap;
@@ -449,6 +471,8 @@ pub(crate) mod tests {
     const UNLIT: [u8; 8] = [5, 1, 1, 1, 1, 0, 2, 2];
     const OUR_ALIAS: u16 = 0xAAA;
     const ALIAS: u16 = 0x123;
+    const NOT_FOUND: ReadingValue = ReadingValue::Reason(ReadingReason::BoardNotFound);
+    const OFFLINE: ReadingValue = ReadingValue::Reason(ReadingReason::BoardOffline);
 
     #[derive(Default)]
     pub(crate) struct Recorder(Mutex<Vec<ReadingsSnapshot>>);
@@ -594,6 +618,7 @@ pub(crate) mod tests {
         let _service = ReadingsService::start(transport, OUR_ALIAS, &state);
 
         // Heard before any configuration names the event.
+        bus.send(frame(MTI::VerifiedNode, ALIAS, &BOARD_ID)).unwrap();
         bus.send(report(LIT)).unwrap();
         settle().await;
         assert!(recorder.seen().is_empty());
@@ -718,7 +743,10 @@ pub(crate) mod tests {
 
             bus.send(frame(lost, ALIAS, &BOARD_ID)).unwrap();
             settle().await;
-            assert_eq!(lamp_states(&state.readings.current()), vec![], "{lost:?}");
+            // A restarted board is still there and asked again; a reset one is not.
+            let unanswered = ReadingValue::Reason(ReadingReason::NoAnswer);
+            let left = vec![if returns.is_some() { NOT_FOUND } else { unanswered }];
+            assert_eq!(lamp_states(&state.readings.current()), left, "{lost:?}");
             if let Some(mti) = returns {
                 assert!(sent.try_recv().is_err(), "a board that left is not asked");
                 bus.send(frame(mti, ALIAS, &BOARD_ID)).unwrap();
@@ -758,7 +786,9 @@ pub(crate) mod tests {
                 assert!(!mark_not_responding(&proxy, &state.readings).await);
             }
             settle().await;
-            assert_eq!(lamp_states(&state.readings.current()), vec![], "removed: {removed}");
+            let left = lamp_states(&state.readings.current());
+            let reason = if removed { NOT_FOUND } else { OFFLINE };
+            assert_eq!(left, vec![reason], "removed: {removed}");
 
             // A board that is gone is not asked, even when the targets change.
             *state.layout_write().await = Some(layout());
@@ -777,12 +807,25 @@ pub(crate) mod tests {
         let _service = ReadingsService::start(transport, OUR_ALIAS, &state);
         settle().await;
 
+        let find = || bus.send(frame(MTI::VerifiedNode, ALIAS, &BOARD_ID)).unwrap();
+        find();
+
         // Both are waiting when the service next runs, in either order of notice.
         for attempt in 0..32 {
             bus.send(report(LIT)).unwrap();
-            state.readings.board_lost(NodeKey::parse(BOARD).unwrap());
+            state.readings.board_lost(NodeKey::parse(BOARD).unwrap(), BoardLoss::Removed);
             settle().await;
-            assert_eq!(lamp_states(&state.readings.current()), vec![], "attempt {attempt}");
+            let lost = lamp_states(&state.readings.current());
+            assert_eq!(lost, vec![NOT_FOUND], "attempt {attempt}");
+            // Found again and republished, it holds no state from before.
+            find();
+            *state.layout_write().await = Some(layout());
+            settle().await;
+            let found = lamp_states(&state.readings.current());
+            assert!(
+                found.iter().all(|v| matches!(v, ReadingValue::Reason(r) if *r != ReadingReason::BoardNotFound)),
+                "attempt {attempt}: {found:?}",
+            );
         }
     }
 
@@ -818,8 +861,10 @@ pub(crate) mod tests {
             .unwrap()
             .set_config_tree(board, tree_with(2, changed.into_iter().chain(lamp_events(1))));
         assert_eq!([asked(&mut sent).await, asked(&mut sent).await], changed);
-        // The changed lamp is unheard until answered; the other keeps its state.
-        assert_eq!(lamp_states(&state.readings.current()), vec![lit]);
+        // The changed lamp has no answer yet; the other keeps its state.
+        settle().await;
+        let unanswered = ReadingValue::Reason(ReadingReason::NoAnswer);
+        assert_eq!(lamp_states(&state.readings.current()), vec![unanswered, lit]);
         answer(&bus, changed[0]);
         settle().await;
         assert_eq!(lamp_states(&state.readings.current()), vec![lit, lit]);
@@ -832,15 +877,49 @@ pub(crate) mod tests {
         let (bus, mut sent, transport) = fake_bus(64);
         let _service = ReadingsService::start(transport, OUR_ALIAS, &state);
         settle().await;
-        assert!(state.readings.current().readings.is_empty());
+        assert_eq!(lamp_states(&state.readings.current()), vec![NOT_FOUND]);
         assert!(sent.try_recv().is_err());
         bus.send(frame(MTI::VerifiedNode, ALIAS, &BOARD_ID)).unwrap();
         assert_eq!([asked(&mut sent).await, asked(&mut sent).await], [LIT, UNLIT]);
         settle().await;
-        assert!(state.readings.current().readings.is_empty());
+        let unanswered = lamp_states(&state.readings.current());
+        assert!(!unanswered.contains(&lit), "{unanswered:?}");
         answer(&bus, LIT);
         settle().await;
         assert_eq!(lamp_states(&state.readings.current()), vec![lit]);
+    }
+
+    #[tokio::test]
+    async fn every_gap_between_connecting_and_a_state_publishes_its_reason() {
+        let reason = |reason| vec![ReadingValue::Reason(reason)];
+        let state = AppState::new();
+        let mut unread = layout();
+        unread.set_config_tree(NodeKey::parse(BOARD).unwrap(), tree_with(2, std::iter::empty()));
+        *state.layout_write().await = Some(unread);
+        let (bus, mut sent, transport) = fake_bus(64);
+        let _service = ReadingsService::start(transport, OUR_ALIAS, &state);
+        let now = || lamp_states(&state.readings.current());
+        settle().await;
+        assert_eq!(now(), vec![NOT_FOUND]);
+
+        // Finding the board publishes, even when there is nothing to ask.
+        bus.send(frame(MTI::VerifiedNode, ALIAS, &BOARD_ID)).unwrap();
+        settle().await;
+        assert_eq!(now(), reason(ReadingReason::ConfigNotRead));
+        assert!(sent.try_recv().is_err());
+
+        *state.layout_write().await = Some(layout());
+        assert_eq!([asked(&mut sent).await, asked(&mut sent).await], [LIT, UNLIT]);
+        settle().await;
+        assert_eq!(now(), reason(ReadingReason::NoAnswer));
+
+        bus.send(frame(MTI::ProducerIdentifiedUnknown, ALIAS, &LIT)).unwrap();
+        settle().await;
+        assert_eq!(now(), reason(ReadingReason::BoardDoesNotKnow));
+
+        bus.send(frame(MTI::ProducerIdentifiedValid, ALIAS, &LIT)).unwrap();
+        settle().await;
+        assert_eq!(now(), vec![ReadingValue::State(ReadingState::Lit)]);
     }
 
     #[tokio::test]
@@ -902,7 +981,6 @@ pub(crate) mod tests {
         state.readings.set_emitter(recorder.clone());
         let _service = ReadingsService::start(handle.clone(), OUR_ALIAS, &state);
         settle().await;
-        let unheard = state.readings.current().readings;
 
         // The board's only identity frame is lost in the gap.
         let identity = frame(MTI::AliasMapDefinition, ALIAS, &BOARD_ID).frame.to_string();
@@ -911,13 +989,13 @@ pub(crate) mod tests {
 
         transport.add_receive_frame(report(LIT).frame.to_string());
         settle().await;
-        let heard = state.readings.current().readings;
-        assert_ne!(heard, unheard);
+        let lit = ReadingValue::State(ReadingState::Lit);
+        assert_eq!(lamp_states(&state.readings.current()), vec![lit]);
 
         // Losing frames drops what was heard and asks once more.
         let published = recorder.seen().len();
         lose_frames(&state, &handle, || {}).await;
-        assert_eq!(recorder.seen()[published].readings, unheard);
+        assert!(recorder.seen()[published].readings.is_empty());
         assert_eq!(queried(&transport, 2), vec![LIT, UNLIT]);
 
         actor.shutdown().await;

@@ -22,15 +22,6 @@
     'Live state is derived from observed Lamp On / Lamp Off commands on the bus. ' +
     'Panel wiring sets the pin; converted layouts keep the saved Lamp Selection.';
 
-  const STATE_TOOLTIPS: Record<string, string> = {
-    'no-config': 'No configuration data — channel cannot resolve event IDs yet.',
-    unknown: 'Unknown — no events received',
-    clear: 'Clear',
-    occupied: 'Occupied',
-    lit: 'Lit',
-    unlit: 'Unlit',
-  };
-
   const DEFAULT_STATE: ChannelState = { kind: 'unknown' };
 
   let {
@@ -98,7 +89,7 @@
   let roleLabel = $derived(ROLE_LABELS[channel.role] ?? channel.role);
   let stateClass = $derived(channelStateClass(channelState));
   let stateLabel = $derived(channelStateLabel(channelState));
-  let stateTooltip = $derived(STATE_TOOLTIPS[stateClass] ?? stateLabel);
+  let stateTooltip = $derived(stateClass === 'unknown' ? 'Unknown — no events received' : stateLabel);
   let isLampIndicator = $derived(channel.role === 'lamp-indicator');
   let ownershipLabel = $derived(channel.ownership === 'hardware-owned' ? 'HW' : 'USER');
   let ownershipTitle = $derived(

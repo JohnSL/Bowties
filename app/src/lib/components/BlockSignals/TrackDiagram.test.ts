@@ -25,7 +25,10 @@ describe('TrackDiagram summary mode', () => {
   it('draws the line read-only: names and occupancy, nothing to click or focus', () => {
     const { container } = render(TrackDiagram, {
       input,
-      occupancy: new Map([['a', 'occupied'], ['b', 'clear']]) as BlockOccupancyMap,
+      occupancy: new Map([
+        ['a', { role: 'block-occupancy', state: 'occupied' }],
+        ['b', { role: 'block-occupancy', state: 'clear' }],
+      ]) as BlockOccupancyMap,
     });
 
     expect(screen.getByLabelText('Track and signals for eastward travel')).toBeTruthy();

@@ -6,6 +6,7 @@ import type { InformationChannel } from '$lib/api/channels';
 import { facilitiesStore } from '$lib/stores/facilities.svelte';
 import { channelsStore } from '$lib/stores/channels.svelte';
 import { readingsStore } from '$lib/stores/readings.svelte';
+import { layoutStore } from '$lib/stores/layout.svelte';
 import { pendingChangesStore } from '$lib/stores/pendingChanges.svelte';
 import { nodeRoster, type NodeRosterEntry } from '$lib/stores/nodeRoster.svelte';
 import { mismatchesStore } from '$lib/stores/mismatches.svelte';
@@ -73,6 +74,7 @@ beforeEach(() => {
   readingsStore.reset();
   pendingChangesStore.clear();
   mismatchesStore.reset();
+  layoutStore.setConnected(true);
   rosterSpy().mockReturnValue([boardEntry()]);
 });
 
@@ -107,7 +109,7 @@ describe('PanelCard', () => {
     expect(screen.getByText('2 blocks · lamps on Tower Signals')).toBeTruthy();
     const tiles = screen.getAllByTestId('panel-tile');
     expect(within(tiles[1]).getByText(/^needs a lamp/)).toBeTruthy();
-    expect(within(tiles[1]).getByLabelText('No reading')).toBeTruthy();
+    expect(within(tiles[1]).getByLabelText('Unknown')).toBeTruthy();
   });
 
   it('lists tiles in panel order with the pin label from Lamp Selection and the block reading, then Edit and Remove', () => {
@@ -121,9 +123,9 @@ describe('PanelCard', () => {
     const tiles = screen.getAllByTestId('panel-tile');
     expect(tiles).toHaveLength(2);
     expect(tiles[0]).toHaveTextContent('Mill curve');
-    expect(tiles[0]).toHaveTextContent('#3 H1-R · no reading');
+    expect(tiles[0]).toHaveTextContent('#3 H1-R · Unknown');
     expect(tiles[1]).toHaveTextContent('Cedar Hill');
-    expect(tiles[1]).toHaveTextContent('#9 H3-G · no reading');
+    expect(tiles[1]).toHaveTextContent('#9 H3-G · Unknown');
     expect(screen.getAllByRole('button').map((b) => b.textContent?.trim())).toEqual(['Edit', 'Remove']);
   });
 
@@ -145,7 +147,22 @@ describe('PanelCard', () => {
   it('shows the block reading as unknown until it has a reading', () => {
     seedWired();
     show(panel([{ entryId: 'e1', blockId: 'b1', lampChannelId: 'l1' }]));
-    expect(within(screen.getByTestId('panel-tile')).getByLabelText('No reading')).toBeTruthy();
+    expect(within(screen.getByTestId('panel-tile')).getByLabelText('Unknown')).toHaveClass('unknown');
+  });
+
+  it.each([
+    [true, 'Board offline'],
+    [false, 'Not connected'],
+  ])('names why the block has no reading on the tile text and its dot (connected: %s)', (connected, wording) => {
+    seedWired();
+    layoutStore.setConnected(connected);
+    readingsStore.apply({ sequence: 1, readings: [{ channelId: 'b1', reason: 'boardOffline', appearanceCurrent: true }] });
+    show(panel([{ entryId: 'e1', blockId: 'b1', lampChannelId: 'l1' }]));
+    const tile = screen.getByTestId('panel-tile');
+    expect(tile).toHaveTextContent(`#9 H3-G · ${wording}`);
+    const dot = within(tile).getByRole('img', { name: wording });
+    expect(dot).toHaveAttribute('title', wording);
+    expect(dot).toHaveClass('unavailable');
   });
 
   it('labels a block that is no longer detected and counts the panel Incomplete', () => {

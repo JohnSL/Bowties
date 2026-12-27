@@ -2,7 +2,7 @@
 
 Branch: 025-live-block-signal-state
 Generated: 2026-12-27
-Status: 3/6 slices complete
+Status: 4/6 slices complete
 
 ## Architecture
 
@@ -76,7 +76,7 @@ flowchart LR
 | S1 | The backend owns readings | HITL | None | done |
 | S2 | Occupancy shows on connect | HITL | S1 | done |
 | S3 | Readings follow the boards | AFK | S2 | done |
-| S4 | Every gap says why | AFK | S3 | sketched |
+| S4 | Every gap says why | AFK | S3 | done |
 | S5 | Signal aspects in text | AFK | S4 | sketched |
 | S6 | Aspects on the track diagram | HITL | S5 | sketched |
 
@@ -184,15 +184,27 @@ Triggers follow [research.md](research.md) R6. Covers design findings F1, F2, F3
 **Intent**: Each unavailable block or lamp shows its reason.
 **Boundary**: Backend domain → Component
 **Blocked by**: S3
-**Status**: sketched
+**Status**: done
+**Complexity**: medium
+**User stories**: US3 (occupancy and lamps)
 
 **From S3**: losses reach the service through `ReadingsBoard::board_lost`, which does not say offline or removed. `verifyNodeStatus` has no caller, so nothing in the app marks a board not responding today. A lag reloads boards from the transport alias map, which may still list a lost one, and a later report from another node on a lost board's events shows a state until this slice adds the board reasons.
 
 **Acceptance criteria**:
-- [ ] Each reason appears on screen for its cause: not connected, board not found, board offline, configuration not read, events not configured, changes not yet written, no answer, board doesn't know
-- [ ] When several apply, the first in the order in [data-model.md](data-model.md) is shown
-- [ ] The reason is visible on every screen that shows the unavailable state, without leaving that screen (SC-006)
-- [ ] A board that does not answer is not asked again
+- [x] Each reason appears on screen for its cause: not connected, board not found, board offline, configuration not read, events not configured, changes not yet written, no answer, board doesn't know
+- [x] When several apply, the first in the order in [data-model.md](data-model.md) is shown
+- [x] The reason is visible on every screen that shows the unavailable state, without leaving that screen (SC-006)
+- [x] A board that does not answer is not asked again
+
+**Tasks**:
+- [x] S4-T1: Integration tests: the service publishes each reason for its cause, and the screens show it
+- [x] S4-T2: `bowties-core` ledger and readings: board not found and board offline outrank everything; a lost board is found again only by a bus frame, not by a lag reload
+- [x] S4-T3: `bowties-core`: no answer and board doesn't know, counting only answers that could show a state
+- [x] S4-T4: `bowties-core`: changes not yet written (held tree against effective tree, held events kept for forgetting); an all-zero event is not configured
+- [x] S4-T5: Service: say whether a lost board is offline or removed; publish when a board is found and when events are asked
+- [x] S4-T6: Frontend: one owner of reason wording, plus Not connected; shown on the Channels panel, Panel card, Block Signals editor and card
+- [x] S4-T7: Records: ADR-0021 extension, `aiwiki/` owners and seams
+- [x] S4-T8: Validate: `cargo test`, Vitest and diagnostics pass
 
 ### S5: Signal aspects in text [AFK]
 
@@ -200,6 +212,8 @@ Triggers follow [research.md](research.md) R6. Covers design findings F1, F2, F3
 **Boundary**: Backend domain → Backend service → Component
 **Blocked by**: S4
 **Status**: sketched
+
+**From S4**: every reason, its order and its wording (`utils/channelState.ts`) already exist, so signals reuse them. `derive_targets` compares the held and effective trees; S5 adds signal targets and `appearanceCurrent` there. No reason has a visual style of its own: all use the `unavailable` dot.
 
 **Acceptance criteria**:
 - [ ] The Channels panel and Block Signals card name each signal's aspect, after connecting and after a train moves
@@ -233,3 +247,4 @@ Covers design finding F5.
 <!-- Session: 2026-12-27 — Completed S1 (automated tests pass; validated by the user in the app). Next: S2 (HITL). -->
 <!-- Session: 2026-12-27 — Completed S2 (4107 tests pass; validated by the user on the bench). Next: S3 (AFK). -->
 <!-- Session: 2026-12-27 — Completed S3 (Rust tests pass; validated by the user on the bench). Next: S4 (AFK). -->
+<!-- Session: 2026-12-27 — Completed S4 (Rust and Vitest tests pass; validated by the user). Next: S5 (AFK). -->

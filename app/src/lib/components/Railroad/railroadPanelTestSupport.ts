@@ -11,7 +11,7 @@ import type { InformationChannel } from '$lib/api/channels';
 import type { BlockSignalsPreview, BlockSignalsPreviewRequest, ListedBlock, SignalLamp, SignalType, TravelDirection } from '$lib/api/signaling';
 import { effectiveLayoutStore } from '$lib/layout';
 import { readingsStore } from '$lib/stores/readings.svelte';
-import type { ReadingState } from '$lib/api/readings';
+import type { ReadingReason, ReadingState } from '$lib/api/readings';
 import type { NodeRosterEntry } from '$lib/stores/nodeRoster.svelte';
 import { wiringFacts } from '../Panel/panelEditorTestSupport';
 import { LAMP_SETS } from '../BlockSignals/editorTestSupport';
@@ -206,6 +206,14 @@ export function publishReadings(states: Record<string, ReadingState>) {
   });
 }
 let publishedSequence = 0;
+
+/** Publish a whole snapshot of channels that have no state: channelId → why. */
+export function publishReasons(reasons: Record<string, ReadingReason>) {
+  readingsStore.apply({
+    sequence: ++publishedSequence,
+    readings: Object.entries(reasons).map(([channelId, reason]) => ({ channelId, reason, appearanceCurrent: true })),
+  });
+}
 
 export async function renderRailroadPanel() {
   await behaviorTemplatesStore.loadBehaviorTemplates();

@@ -12,6 +12,7 @@ import { effectiveNodeStore } from '$lib/layout';
 import SaveControls from '../ElementCardDeck/SaveControls.svelte';
 import { panelEditorStore } from '$lib/stores/panelEditor.svelte';
 import { readingsStore } from '$lib/stores/readings.svelte';
+import { layoutStore } from '$lib/stores/layout.svelte';
 import { nodeRoster } from '$lib/stores/nodeRoster.svelte';
 import { BOARD_NODE, wiringFacts } from '../Panel/panelEditorTestSupport';
 import {
@@ -142,6 +143,7 @@ describe('RailroadPanel Panel card and channel usage (Spec 021 / S2)', () => {
     panelEditorStore.reset();
     configChangesStore.clearAllDrafts();
     readingsStore.reset();
+    layoutStore.setConnected(true);
     invoke.mockReset();
     rosterSpy().mockReturnValue([lampBoardEntry(BOARD, { 1: 9, 2: 3 })]);
     channelsStore.hydrateBaseline(blocks);
@@ -165,9 +167,9 @@ describe('RailroadPanel Panel card and channel usage (Spec 021 / S2)', () => {
     expect(within(card).getByText('3 blocks · lamps on Board 01')).toBeInTheDocument();
     const tiles = within(card).getAllByTestId('panel-tile');
     expect(tiles.map((tile) => tile.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
-      'Mill curve #3 H1-R · no reading',
-      'Cedar Hill #9 H3-G · no reading',
-      'River bridge needs a lamp · no reading',
+      'Mill curve #3 H1-R · Unknown',
+      'Cedar Hill #9 H3-G · Unknown',
+      'River bridge needs a lamp · Unknown',
     ]);
   });
 
@@ -179,7 +181,7 @@ describe('RailroadPanel Panel card and channel usage (Spec 021 / S2)', () => {
 
     const tiles = await screen.findAllByTestId('panel-tile');
     expect(within(tiles[1]).getByLabelText('Block occupied')).toHaveClass('occupied');
-    expect(within(tiles[0]).getByLabelText('No reading')).toBeInTheDocument();
+    expect(within(tiles[0]).getByLabelText('Unknown')).toBeInTheDocument();
   });
 
   it('names both the panel and the Automatic Block Signals facility in Used by for a shared block', async () => {

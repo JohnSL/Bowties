@@ -67,3 +67,24 @@ transport's alias map (`TransportHandle::alias_map_snapshot`, updated before eac
 frame is broadcast) and asks again once caught up. Keeping only the service's own
 alias list was rejected: a gap could leave it incomplete or credit an answer to
 the wrong board.
+
+## 2026-12-27 extension: every gap has a reason
+
+A channel with no state says why, and a board reason outranks everything,
+including a state another node reported: a board that is not found, or not
+responding, gives nothing to trust. The ledger remembers how a board was lost
+(`BoardLoss`), because "offline" and "not found" read differently. Only an
+identity frame from the bus brings a lost board back. The alias map reload after
+a lag does not, since the map can still list a board that stopped responding.
+
+"No answer" is shown from the moment of asking and nothing is asked again because
+of it, so no timer exists. A slow board shows it briefly. "Board doesn't know"
+needs a reply that could have given a state: from the owner, or from any node for
+a lamp.
+
+A channel whose pending configuration changes its events is blocked as "changes
+not yet written" but keeps its held events, so that forgetting its board still
+removes their reports. The all-zero event counts as not configured.
+
+`notConnected` is the one reason the frontend adds, because it has no connection
+to ask the backend about.

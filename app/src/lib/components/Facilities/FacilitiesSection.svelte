@@ -4,6 +4,7 @@
     facilitiesRenameFacility,
     facilitiesView,
     channelsView,
+    layoutSession,
   } from '$lib/layout';
 
   import { untrack } from 'svelte';
@@ -99,7 +100,7 @@
 
   // Live occupancy of each detected block, from the same readings as the Channels panel.
   const blockOccupancy = $derived(
-    blockOccupancyMap(channelsView.channels, readingsStore.readings),
+    blockOccupancyMap(channelsView.channels, readingsStore.readings, layoutSession.isConnected),
   );
   // Saved Automatic Block Signals facilities draw their track diagram from a backend preview;
   // the orchestrator refetches only the facilities whose saved record changed.

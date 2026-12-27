@@ -5,6 +5,7 @@
 
 use bowties_core::layout::layout_values::{overlay_live_values, LiveValues};
 use bowties_core::node_tree::{count_leaves, NodeConfigTree};
+use bowties_core::readings::BoardLoss;
 use lcc_rs::{ConnectionStatus, NodeID};
 
 use crate::node_key::NodeKey;
@@ -45,7 +46,7 @@ pub async fn mark_not_responding(proxy: &NodeProxyHandle, readings: &ReadingsBoa
         .update_connection_status(ConnectionStatus::NotResponding, None)
         .await;
     if let Some(node_id) = proxy.node_id() {
-        readings.board_lost(NodeKey::from_node_id(node_id));
+        readings.board_lost(NodeKey::from_node_id(node_id), BoardLoss::NotResponding);
     }
     had_values
 }
@@ -70,7 +71,7 @@ pub async fn remove_board(
         None => false,
     };
     registry.remove(node_id).await;
-    readings.board_lost(NodeKey::from_node_id(*node_id));
+    readings.board_lost(NodeKey::from_node_id(*node_id), BoardLoss::Removed);
     had_values
 }
 

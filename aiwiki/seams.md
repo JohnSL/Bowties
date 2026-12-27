@@ -364,7 +364,7 @@ D2 chose the atomic `CreateUserOwnedChannel` delta over the legacy split-IPC pat
 - **Contributors** (sources of the per-binding path prefix):
   - [bowties-core/src/channel_events.rs](../bowties-core/src/channel_events.rs) — `resolve_connector_input_path_prefix` (connector slot lookup) and the private lamp-row lookup (`Direct Lamp Control/Lamp#N`).
 - **Consumers**:
-  - [bowties-core/src/readings/mod.rs](../bowties-core/src/readings/mod.rs) — `derive_targets`, with the held `config_tree` (the board acts on what it holds).
+  - [bowties-core/src/readings/mod.rs](../bowties-core/src/readings/mod.rs) — `derive_targets`, with the held `config_tree` (the board acts on what it holds) and the effective tree, only to report a difference.
   - [bowties-core/src/signaling/detection.rs](../bowties-core/src/signaling/detection.rs) — `resolved_detection_events` (block channels only), for signal compile and facility check.
 - **User-visible surfaces**: Railroad Channels table, Panel card, Block Signals editor and card (through readings).
 - **Per-slice plumbing rule**: A new `binding.kind` or state is added inside `channel_state_events`, with its own path-prefix lookup beside the others. No frontend module maps a state to a leaf.

@@ -8,6 +8,8 @@ import { channelsStore } from '$lib/stores/channels.svelte';
 import { facilitiesStore } from '$lib/stores/facilities.svelte';
 import { behaviorTemplatesStore } from '$lib/stores/behaviorTemplates.svelte';
 import { nodeRoster } from '$lib/stores/nodeRoster.svelte';
+import { layoutStore } from '$lib/stores/layout.svelte';
+import { readingsStore } from '$lib/stores/readings.svelte';
 import { layoutLifecycleOrchestrator } from '$lib/orchestration/layoutLifecycleOrchestrator';
 import { startReadingsListening } from '$lib/orchestration/readingsOrchestrator';
 import type { ReadingsSnapshot } from '$lib/api/readings';
@@ -47,7 +49,7 @@ const rowState = (name: string) =>
 function expectFilled() {
   expect(within(rowState('Cedar Hill')).getByText('Occupied')).toBeInTheDocument();
   expect(within(rowState('Lamp 1')).getByText('Lit')).toBeInTheDocument();
-  expect(within(rowState('River bridge')).getByText('No config')).toBeInTheDocument();
+  expect(within(rowState('River bridge')).getByText('Configuration not read')).toBeInTheDocument();
   expect(within(rowState('Mill curve')).getByText('Unknown')).toBeInTheDocument();
   const tile = within(screen.getByTestId('panel-card')).getByTestId('panel-tile');
   expect(within(tile).getByLabelText('Block occupied')).toHaveClass('occupied');
@@ -58,6 +60,8 @@ describe('Readings on the Railroad panel', () => {
     channelsStore.reset();
     facilitiesStore.reset();
     behaviorTemplatesStore.reset();
+    readingsStore.reset();
+    layoutStore.setConnected(true);
     rosterSpy().mockReturnValue([lampBoardEntry(BOARD, { 1: 9 })]);
   });
 
@@ -80,7 +84,36 @@ describe('Readings on the Railroad panel', () => {
 
     await layoutLifecycleOrchestrator.resetForNewLayout({ connected: false });
     loadLayout();
+    layoutStore.setConnected(true);
     await waitFor(expectFilled);
     teardown();
+  });
+
+  it.each([
+    ['boardNotFound', 'Board not found'],
+    ['boardOffline', 'Board offline'],
+    ['configNotRead', 'Configuration not read'],
+    ['eventsNotConfigured', 'Events not configured'],
+    ['changesNotWritten', 'Changes not yet written'],
+    ['noAnswer', 'No answer'],
+    ['boardDoesNotKnow', "Board doesn't know"],
+  ] as const)('shows %s on the Channels row as text and on its dot, and Not connected without a connection', async (reason, wording) => {
+    loadLayout();
+    mockIpc(invoke, panelIpc(wiringFacts()));
+    readingsStore.apply({ sequence: 1, readings: [{ channelId: 'block:cedar', reason, appearanceCurrent: true }] });
+    await renderRailroadPanel();
+
+    const expectShown = (text: string) => {
+      const row = within(rowState('Cedar Hill'));
+      expect(row.getByText(text)).toBeInTheDocument();
+      const dot = row.getByRole('img', { name: text });
+      expect(dot).toHaveAttribute('title', text);
+      expect(dot).toHaveClass('unavailable');
+    };
+    expectShown(wording);
+
+    layoutStore.setConnected(false);
+    await waitFor(() => expectShown('Not connected'));
+    expect(within(rowState('Mill curve')).getByText('Not connected')).toBeInTheDocument();
   });
 });

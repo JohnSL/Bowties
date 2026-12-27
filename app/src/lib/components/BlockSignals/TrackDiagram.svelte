@@ -17,7 +17,7 @@
     type TrackInput,
   } from './trackGeometry';
   import AttentionMarkSvg from '../Attention/AttentionMarkSvg.svelte';
-  import { OCCUPANCY_LABEL, occupancyOf, type BlockOccupancyMap } from './occupancy';
+  import { occupancyOf, occupancyText, type BlockOccupancyMap } from './occupancy';
 
   let {
     input,
@@ -145,16 +145,16 @@
     <!-- block names in a top row and occupancy on the track, both at the centre of each block -->
     {#each model.blocks as block (block.blockId)}
       <text x={mx(block.cx)} y="14" font-size="11" font-weight="700" text-anchor="middle" fill="#20242a">{block.name}</text>
-      {@const state = occupancyOf(occupancy, block.blockId)}
+      {@const observed = occupancyOf(occupancy, block.blockId)}
       <circle
-        class="occupancy {state}"
+        class="occupancy {observed.state}"
         cx={mx(block.cx)}
         cy={Y}
         r="6"
         stroke-width="2"
-        stroke-dasharray={state === 'unavailable' ? '3 2' : undefined}
+        stroke-dasharray={observed.state === 'unavailable' ? '3 2' : undefined}
       >
-        <title>{block.name}: {OCCUPANCY_LABEL[state].toLowerCase()}</title>
+        <title>{occupancyText(block.name, observed)}</title>
       </circle>
     {/each}
 

@@ -7,20 +7,25 @@ describe('channelStateOfReading', () => {
 
   it.each([
     [undefined, 'Unknown'],
-    [{ ...base, reason: 'configNotRead' }, 'No config'],
-    [{ ...base, reason: 'eventsNotConfigured' }, 'No config'],
+    [{ ...base, reason: 'configNotRead' }, 'Configuration not read'],
+    [{ ...base, reason: 'eventsNotConfigured' }, 'Events not configured'],
     [{ ...base, state: 'occupied' }, 'Occupied'],
     [{ ...base, state: 'clear' }, 'Clear'],
     [{ ...base, state: 'lit' }, 'Lit'],
     [{ ...base, state: 'unlit' }, 'Unlit'],
   ] as Array<[Reading | undefined, string]>)('shows %j as %s', (reading, label) => {
-    expect(channelStateLabel(channelStateOfReading(reading))).toBe(label);
+    expect(channelStateLabel(channelStateOfReading(reading, true))).toBe(label);
+  });
+
+  it('is Not connected without a connection, whatever was last read', () => {
+    expect(channelStateLabel(channelStateOfReading({ ...base, state: 'occupied' }, false))).toBe('Not connected');
+    expect(channelStateLabel(channelStateOfReading(undefined, false))).toBe('Not connected');
   });
 });
 
 describe('channelStateLabel', () => {
   it('formats each arm of the discriminated union', () => {
-    expect(channelStateLabel({ kind: 'no-config' })).toBe('No config');
+    expect(channelStateLabel({ kind: 'unavailable', reason: 'noAnswer' })).toBe('No answer');
     expect(channelStateLabel({ kind: 'unknown' })).toBe('Unknown');
     expect(channelStateLabel({ role: 'block-occupancy', state: 'occupied' })).toBe('Occupied');
     expect(channelStateLabel({ role: 'block-occupancy', state: 'clear' })).toBe('Clear');
@@ -31,7 +36,7 @@ describe('channelStateLabel', () => {
 
 describe('channelStateClass', () => {
   it('returns the discriminator-or-state string', () => {
-    expect(channelStateClass({ kind: 'no-config' })).toBe('no-config');
+    expect(channelStateClass({ kind: 'unavailable', reason: 'noAnswer' })).toBe('unavailable');
     expect(channelStateClass({ kind: 'unknown' })).toBe('unknown');
     expect(channelStateClass({ role: 'block-occupancy', state: 'occupied' })).toBe('occupied');
     expect(channelStateClass({ role: 'block-occupancy', state: 'clear' })).toBe('clear');
