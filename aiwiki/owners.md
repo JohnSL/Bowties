@@ -473,8 +473,8 @@ thin shim modules so existing `crate::` paths compile unchanged.
 | `signaling/apb.rs` | **Spec 026:** `apb_automaton(&Section)`: Absolute Permissive Block for one single-track section. Inputs mean "block clear" and outputs "direction permitted", so false is always restrictive. | `tests/tower_apb.rs`; `tests/apb_state_table.rs` (every reachable state of the automaton and its program against the spec's state table, restated independently) |
 | `automaton/tower/mod.rs` | **Spec 026:** Tower LCC+Q board limits (scan period, Logic groups, bytes per group, bit and timer counts, nesting). | — |
 | `automaton/tower/simulator.rs` | **Spec 026:** `TowerSim`, a strict interpreter for the STL subset. Written from the manual's rules; deliberately shares no evaluation code with `automaton/model.rs` or the generator, so agreement between them means something. | inline; `tests/tower_apb.rs` |
-| `automaton/tower/generator.rs` | **Spec 026:** `generate(&Automaton) -> TowerProgram`: STL text plus I/Q/M/T addresses, for any automaton. One Logic group today; anything that would not fit is `DoesNotFit`, never truncated. | `tests/tower_apb.rs` |
-| `examples/tower_apb.rs` | **Spec 026:** developer-only entry sheet for typing the APB program into a Tower with JMRI (`cargo run --example tower_apb [-- N]`). | inline (`[[example]] test = true`) |
+| `automaton/tower/generator.rs` | **Spec 026:** `generate(&Automaton) -> TowerProgram` (and `generate_within` for a smaller group budget): STL text plus I/Q/M/T addresses, for any automaton. Logic groups are filled in order with whole statements, one per step; anything that would not fit is `DoesNotFit`, never truncated. | `tests/tower_apb.rs` |
+| `examples/tower_apb.rs` | **Spec 026:** developer-only entry sheet for typing the APB program into a Tower with JMRI (`cargo run --example tower_apb [-- N [B]]`: N blocks, B bytes per group). | inline (`[[example]] test = true`) |
 | `sync/classifier.rs` | Layout match scoring (`compute_layout_match`), sync row classification (`classify_sync_row`), sync session/result types. | inline `#[cfg(test)]` (7 tests) |
 
 ### Tauri app shell (`app/src-tauri/src/`)

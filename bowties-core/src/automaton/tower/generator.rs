@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use super::{BITS_PER_AREA, GROUP_BYTES, MAX_NESTING, TIMERS};
+use super::{BITS_PER_AREA, GROUP_BYTES, LOGIC_GROUPS, MAX_NESTING, TIMERS};
 use crate::automaton::{Automaton, Expr, Step, StepKind};
 
 /// The text for the Tower's Logic groups, and where each name went.
@@ -22,7 +22,7 @@ pub struct TowerProgram {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum GenerateError {
-    #[error("the program does not fit the Tower: {excess} over the limit of {limit:?}")]
+    #[error("the program does not fit the Tower: {excess} over the limit of {limit}")]
     DoesNotFit { limit: Limit, excess: usize },
     #[error("a Tower timer needs whole seconds from 1 to 999, not {0:?}")]
     UnsupportedDelay(Duration),
@@ -34,17 +34,42 @@ pub enum Limit {
     Outputs,
     MemoryBits,
     Timers,
-    /// Bytes of text in the one Logic group a program may use.
+    /// Bytes of text in one statement, which cannot be split over Logic groups.
     GroupBytes,
+    LogicGroups,
     /// Parentheses open at once.
     Nesting,
 }
 
+impl std::fmt::Display for Limit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Limit::Inputs => "inputs",
+            Limit::Outputs => "outputs",
+            Limit::MemoryBits => "memory bits",
+            Limit::Timers => "timers",
+            Limit::GroupBytes => "bytes in one statement",
+            Limit::LogicGroups => "Logic groups",
+            Limit::Nesting => "open parentheses",
+        })
+    }
+}
+
 /// The same automaton always gives the same text, which holds no names.
 ///
-/// The whole program goes in one Logic group; one that would not fit is an
-/// error.
+/// Logic groups are filled in order with whole statements, one per automaton
+/// step.
 pub fn generate(automaton: &Automaton) -> Result<TowerProgram, GenerateError> {
+    generate_within(automaton, GROUP_BYTES)
+}
+
+/// [`generate`] with at most `group_bytes` of text in each Logic group, and
+/// never more than a group holds.
+pub fn generate_within(
+    automaton: &Automaton,
+    group_bytes: usize,
+) -> Result<TowerProgram, GenerateError> {
+    let group_bytes = group_bytes.min(GROUP_BYTES);
     let steps_where = |wanted: fn(&StepKind) -> bool| {
         automaton
             .steps()
@@ -83,21 +108,44 @@ pub fn generate(automaton: &Automaton) -> Result<TowerProgram, GenerateError> {
         addresses,
         lines: Vec::new(),
     };
-    for step in automaton.steps() {
-        writer.step(step);
-    }
+    let statements: Vec<Vec<String>> = automaton
+        .steps()
+        .iter()
+        .map(|step| writer.statement(step))
+        .collect();
 
-    check_limit(Limit::Nesting, nesting(&writer.lines), MAX_NESTING)?;
-    let text = writer.lines.join("\n");
-    check_limit(Limit::GroupBytes, text.len(), GROUP_BYTES)?;
+    // A statement closes what it opens, so each is measured on its own.
+    let deepest = statements.iter().map(|lines| nesting(lines)).max().unwrap_or(0);
+    check_limit(Limit::Nesting, deepest, MAX_NESTING)?;
+    let statements: Vec<String> = statements.iter().map(|lines| lines.join("\n")).collect();
+    let longest = statements.iter().map(String::len).max().unwrap_or(0);
+    check_limit(Limit::GroupBytes, longest, group_bytes)?;
+    let groups = fill_groups(statements, group_bytes);
+    check_limit(Limit::LogicGroups, groups.len(), LOGIC_GROUPS)?;
 
     Ok(TowerProgram {
-        groups: vec![text],
+        groups,
         inputs,
         outputs,
         memory,
         timers,
     })
+}
+
+/// Joins statements into groups of at most `group_bytes`, none split. No
+/// statement may be longer than that.
+fn fill_groups(statements: Vec<String>, group_bytes: usize) -> Vec<String> {
+    let mut groups: Vec<String> = Vec::new();
+    for statement in statements {
+        match groups.last_mut() {
+            Some(group) if group.len() + 1 + statement.len() <= group_bytes => {
+                group.push('\n');
+                group.push_str(&statement);
+            }
+            _ => groups.push(statement),
+        }
+    }
+    groups
 }
 
 fn check_limit(limit: Limit, used: usize, available: usize) -> Result<(), GenerateError> {
@@ -159,7 +207,8 @@ struct Writer<'a> {
 }
 
 impl Writer<'_> {
-    fn step(&mut self, step: &Step) {
+    /// The lines that evaluate one step and store its result.
+    fn statement(&mut self, step: &Step) -> Vec<String> {
         let target = self.addresses[step.name.as_str()].to_string();
         // A whole expression starts a new logic string, so its own operator
         // needs no parentheses.
@@ -175,6 +224,7 @@ impl Writer<'_> {
                 self.lines.push(format!("SD {target}"));
             }
         }
+        std::mem::take(&mut self.lines)
     }
 
     /// Combines `expr` into the current logic string. `target` is the step's

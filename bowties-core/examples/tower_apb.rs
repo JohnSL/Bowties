@@ -1,9 +1,11 @@
 //! Prints what to enter into a Tower LCC+Q to run Absolute Permissive Block.
 //!
-//! `cargo run --manifest-path bowties-core/Cargo.toml --example tower_apb [-- N]`
-//! where `N` is the number of blocks in the section (default 3).
+//! `cargo run --manifest-path bowties-core/Cargo.toml --example tower_apb [-- N [B]]`
+//! where `N` is the number of blocks in the section (default 3) and `B` is a
+//! smaller number of bytes of program text to put in each Logic group.
 
-use bowties_core::automaton::tower::generator::generate;
+use bowties_core::automaton::tower::generator::generate_within;
+use bowties_core::automaton::tower::GROUP_BYTES;
 use bowties_core::signaling::apb::{
     apb_automaton, clear_input, permitted_output, Section,
 };
@@ -11,18 +13,29 @@ use bowties_core::signaling::TravelDirection;
 
 const DEFAULT_BLOCKS: usize = 3;
 
-/// The entry sheet for the number of blocks given on the command line, or an
-/// error and no program text.
-fn entry_sheet(blocks: Option<&str>) -> Result<String, String> {
+/// The entry sheet for the number of blocks and the group budget given on the
+/// command line, or an error and no program text.
+fn entry_sheet(blocks: Option<&str>, group_bytes: Option<&str>) -> Result<String, String> {
     let count: usize = match blocks {
         None => DEFAULT_BLOCKS,
         Some(text) => text
             .parse()
             .map_err(|_| format!("the number of blocks must be a whole number, not '{text}'"))?,
     };
+    let group_bytes: usize = match group_bytes {
+        None => GROUP_BYTES,
+        Some(text) => text
+            .parse()
+            .ok()
+            .filter(|bytes| (1..=GROUP_BYTES).contains(bytes))
+            .ok_or_else(|| {
+                format!("the bytes per group must be from 1 to {GROUP_BYTES}, not '{text}'")
+            })?,
+    };
     let block_ids: Vec<String> = (1..=count).map(|n| n.to_string()).collect();
     let automaton = apb_automaton(&Section::new(block_ids.clone())).map_err(|e| e.to_string())?;
-    let program = generate(&automaton).map_err(|e| format!("{count} blocks: {e}"))?;
+    let program =
+        generate_within(&automaton, group_bytes).map_err(|e| format!("{count} blocks: {e}"))?;
     let address = |names: &[(String, String)], name: &str| {
         names
             .iter()
@@ -65,7 +78,8 @@ fn entry_sheet(blocks: Option<&str>) -> Result<String, String> {
 }
 
 fn main() {
-    match entry_sheet(std::env::args().nth(1).as_deref()) {
+    let mut args = std::env::args().skip(1);
+    match entry_sheet(args.next().as_deref(), args.next().as_deref()) {
         Ok(sheet) => print!("{sheet}"),
         Err(error) => {
             eprintln!("error: {error}");
@@ -80,7 +94,7 @@ mod tests {
 
     #[test]
     fn sheet_holds_everything_needed_to_enter_the_program() {
-        let sheet = entry_sheet(None).unwrap();
+        let sheet = entry_sheet(None, None).unwrap();
 
         // The program, as whole lines ready to paste.
         assert!(sheet.contains("\nA I0.0\nA I0.1\nA I0.2\nL W#2#5\nSD T0\n"));
@@ -97,17 +111,36 @@ mod tests {
         assert!(sheet.contains("unused Logic groups must be empty"));
         assert!(sheet.contains("Reboot"));
         assert!(sheet.contains("Syntax Messages"));
-        assert_eq!(entry_sheet(Some("3")).unwrap(), sheet);
+        assert_eq!(entry_sheet(Some("3"), None).unwrap(), sheet);
+    }
+
+    #[test]
+    fn a_group_budget_splits_the_program_and_is_checked() {
+        let whole = entry_sheet(Some("4"), None).unwrap();
+        assert!(!whole.contains("Logic group 2"), "{whole}");
+
+        let split = entry_sheet(Some("4"), Some("150")).unwrap();
+        assert!(split.contains("--- Logic group 1 ---\nA I0.0\n"), "{split}");
+        assert!(split.contains("--- Logic group 2 ---\n"), "{split}");
+        assert_eq!(entry_sheet(Some("4"), Some("255")).unwrap(), whole);
+        assert!(entry_sheet(Some("8"), None).unwrap().contains("Logic group 2"));
+
+        for budget in ["0", "256", "-1", "many"] {
+            let error = entry_sheet(Some("4"), Some(budget)).unwrap_err();
+            assert!(error.contains("from 1 to 255"), "{error}");
+            assert!(error.contains(budget), "{error}");
+            assert!(!error.contains("I0.0"), "{error}");
+        }
     }
 
     #[test]
     fn a_section_that_cannot_be_entered_gives_only_an_error() {
-        let too_big = entry_sheet(Some("40")).unwrap_err();
-        assert!(too_big.contains("GroupBytes"), "{too_big}");
+        let too_big = entry_sheet(Some("40"), None).unwrap_err();
+        assert!(too_big.contains("bytes in one statement"), "{too_big}");
         assert!(too_big.contains("over the limit"), "{too_big}");
         assert!(!too_big.contains("I0.0"), "{too_big}");
 
-        assert!(entry_sheet(Some("1")).unwrap_err().contains("at least two"));
-        assert!(entry_sheet(Some("four")).unwrap_err().contains("four"));
+        assert!(entry_sheet(Some("1"), None).unwrap_err().contains("at least two"));
+        assert!(entry_sheet(Some("four"), None).unwrap_err().contains("four"));
     }
 }

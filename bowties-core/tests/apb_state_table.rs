@@ -6,9 +6,9 @@
 use std::collections::{HashSet, VecDeque};
 use std::time::Duration;
 
-use bowties_core::automaton::tower::generator::generate;
+use bowties_core::automaton::tower::generator::generate_within;
 use bowties_core::automaton::tower::simulator::TowerSim;
-use bowties_core::automaton::tower::SCAN_PERIOD;
+use bowties_core::automaton::tower::{GROUP_BYTES, SCAN_PERIOD};
 use bowties_core::automaton::{Automaton, AutomatonRun};
 use bowties_core::signaling::apb::{apb_automaton, clear_input, permitted_output, Section};
 use bowties_core::signaling::TravelDirection::{Eastward, Westward};
@@ -102,11 +102,13 @@ struct Board<'a> {
     /// Per block: the automaton's input name and the program's address.
     inputs: Vec<(String, String)>,
     outputs: [String; 2],
+    /// Logic groups the program takes.
+    groups: usize,
 }
 
 impl<'a> Board<'a> {
-    fn start(automaton: &'a Automaton, blocks: usize) -> Self {
-        let program = generate(automaton).unwrap();
+    fn start(automaton: &'a Automaton, blocks: usize, group_bytes: usize) -> Self {
+        let program = generate_within(automaton, group_bytes).unwrap();
         let groups: Vec<&str> = program.groups.iter().map(String::as_str).collect();
         let address = |entries: &[(String, String)], name: &str| {
             let entry = entries.iter().find(|(entry, _)| entry == name);
@@ -122,6 +124,7 @@ impl<'a> Board<'a> {
                 .collect(),
             outputs: [Eastward, Westward]
                 .map(|d| address(&program.outputs, permitted_output(&d))),
+            groups: program.groups.len(),
         }
     }
 
@@ -161,14 +164,16 @@ impl<'a> Board<'a> {
 
 #[test]
 fn every_reachable_state_matches_the_state_table() {
-    for blocks in 2..=4 {
+    // The last case splits the program over two Logic groups.
+    for (blocks, budget) in [(2, GROUP_BYTES), (3, GROUP_BYTES), (4, GROUP_BYTES), (4, 150)] {
         let automaton = section(blocks);
         let every_occupancy = 0..(1 << blocks) as Occupied;
         let mut seen = HashSet::new();
         let mut queue = VecDeque::new();
 
         // A restart with any blocks occupied: the Tower remembers its inputs.
-        let restarted = Board::start(&automaton, blocks);
+        let restarted = Board::start(&automaton, blocks, budget);
+        assert_eq!(restarted.groups > 1, budget < GROUP_BYTES);
         let mut from = vec![(restarted, Table::START, String::from("restart"))];
 
         loop {
@@ -202,7 +207,7 @@ fn every_reachable_state_matches_the_state_table() {
 /// Start up clear, then pass through each occupancy in turn.
 fn assert_trace(blocks: usize, trace: &[(Occupied, Duration, Permitted)]) {
     let automaton = section(blocks);
-    let mut board = Board::start(&automaton, blocks);
+    let mut board = Board::start(&automaton, blocks, GROUP_BYTES);
     assert_eq!(board.pass(0, LONG), BOTH);
     for (step, &(occupied, duration, expected)) in trace.iter().enumerate() {
         assert_eq!(board.pass(occupied, duration), expected, "step {step}");
@@ -265,11 +270,32 @@ fn a_direction_that_cannot_be_known_holds_both() {
 }
 
 #[test]
+fn a_section_too_long_for_one_logic_group_matches_the_state_table() {
+    const BLOCKS: usize = 8;
+    let automaton = section(BLOCKS);
+    assert!(Board::start(&automaton, BLOCKS, GROUP_BYTES).groups > 1);
+
+    // A train each way, a block at a time, its length spanning two.
+    let eastbound: Vec<Occupied> = (0..BLOCKS)
+        .flat_map(|block| [1 << block, (0b11 << block) & 0xff])
+        .collect();
+    let westbound = eastbound.iter().map(|occupied| occupied.reverse_bits() >> 24);
+    for (train, expected) in [(eastbound.clone(), EAST_ONLY), (westbound.collect(), WEST_ONLY)] {
+        let mut trace: Vec<_> = train.iter().map(|&o| (o, BRIEF, expected)).collect();
+        trace.push((0, LONG, BOTH));
+        assert_trace(BLOCKS, &trace);
+    }
+    // Entries that give no direction: both ends together, and a middle block.
+    assert_trace(BLOCKS, &[(0b1000_0001, LONG, HELD), (1, BRIEF, HELD), (0, LONG, BOTH)]);
+    assert_trace(BLOCKS, &[(0b0001_0000, LONG, HELD), (0, BRIEF, HELD), (0, LONG, BOTH)]);
+}
+
+#[test]
 fn a_detector_that_never_reports_keeps_both_held() {
     for blocks in 2..=4 {
         let automaton = section(blocks);
         for silent in 0..blocks {
-            let mut board = Board::start(&automaton, blocks);
+            let mut board = Board::start(&automaton, blocks, GROUP_BYTES);
             for index in (0..blocks).filter(|index| *index != silent) {
                 board.report(index, true);
             }

@@ -15,7 +15,8 @@ AutomatonRun::output(name) -> bool
 apb_automaton(&Section) -> Result<Automaton, ApbError>   // TooFewBlocks, DuplicateBlock
 
 // automaton/tower/generator.rs
-generate(&Automaton) -> Result<TowerProgram, GenerateError>   // today only DoesNotFit
+generate(&Automaton) -> Result<TowerProgram, GenerateError>   // DoesNotFit, UnsupportedDelay
+generate_within(&Automaton, group_bytes) -> ...               // smaller budget per Logic group
 
 // automaton/tower/simulator.rs
 TowerSim::load(&[group_text]) -> Result<TowerSim, StlError>
@@ -31,6 +32,8 @@ TowerSim::output(address) -> bool
   nothing, so results do not depend on how often it is evaluated.
 - APB's permission outputs are named by `TravelDirection`. False means held.
 - `generate` is deterministic: the same automaton gives the same text.
+- Logic groups are filled in order with whole statements, one per automaton step. A
+  statement longer than a group, or more than 16 groups, is `DoesNotFit`.
 - Generated text assigns every `M` and `Q` it uses with `=` on every scan (FR-009).
 - Generated text holds no names or comments (FR-010).
 - `GenerateError` is an enum, so that "the Tower can't express this" can be added when an

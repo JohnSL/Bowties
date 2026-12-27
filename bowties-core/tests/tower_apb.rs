@@ -3,9 +3,11 @@
 
 use std::time::Duration;
 
-use bowties_core::automaton::tower::generator::{generate, GenerateError, Limit, TowerProgram};
+use bowties_core::automaton::tower::generator::{
+    generate, generate_within, GenerateError, Limit, TowerProgram,
+};
 use bowties_core::automaton::tower::simulator::TowerSim;
-use bowties_core::automaton::tower::SCAN_PERIOD;
+use bowties_core::automaton::tower::{GROUP_BYTES, SCAN_PERIOD};
 use bowties_core::automaton::{Automaton, AutomatonRun, Expr, Step, StepKind};
 use bowties_core::signaling::apb::{apb_automaton, clear_input, permitted_output, Section};
 use bowties_core::signaling::TravelDirection::{Eastward, Westward};
@@ -250,10 +252,44 @@ fn the_tower_program_behaves_as_the_automaton_does() {
 }
 
 #[test]
-fn a_program_too_big_for_the_tower_is_reported_and_not_truncated() {
-    let names = |prefix: &str, count: usize| -> Vec<String> {
-        (0..count).map(|n| format!("{prefix}{n}")).collect()
+fn a_long_program_is_split_between_statements() {
+    let apb = |blocks: usize| {
+        let ids = (1..=blocks).map(|n| n.to_string()).collect();
+        apb_automaton(&Section::new(ids)).unwrap()
     };
+    let check = |program: &TowerProgram, budget: usize| {
+        assert!(program.groups.len() >= 2, "{:?}", program.groups);
+        for group in &program.groups {
+            assert!(group.len() <= budget, "{} bytes", group.len());
+            let last = group.rsplit('\n').next().unwrap();
+            assert!(last.starts_with("= ") || last.starts_with("SD "), "{group:?}");
+        }
+        assert_well_formed(program);
+    };
+
+    let long = generate(&apb(8)).unwrap();
+    check(&long, GROUP_BYTES);
+    // A budget beyond what the board holds changes nothing.
+    assert_eq!(generate_within(&apb(8), usize::MAX).unwrap(), long);
+
+    for (blocks, budget) in [(3, 100), (4, 150)] {
+        let split = generate_within(&apb(blocks), budget).unwrap();
+        check(&split, budget);
+        let whole = generate(&apb(blocks)).unwrap();
+        assert_eq!(whole.groups, [split.groups.join("\n")]);
+    }
+}
+
+fn names(prefix: &str, count: usize) -> Vec<String> {
+    (0..count).map(|n| format!("{prefix}{n}")).collect()
+}
+
+fn too_big(limit: Limit, excess: usize) -> Option<GenerateError> {
+    Some(GenerateError::DoesNotFit { limit, excess })
+}
+
+#[test]
+fn a_program_too_big_for_the_tower_is_reported_and_not_truncated() {
     let signal = || Expr::Signal("i0".to_string());
     let step = |name: &str, kind, expr| Step { name: name.to_string(), kind, expr };
     let output = |expr| step("o0", StepKind::Output, expr);
@@ -261,7 +297,6 @@ fn a_program_too_big_for_the_tower_is_reported_and_not_truncated() {
         let automaton = Automaton::new(names("i", inputs), names("o", outputs), steps).unwrap();
         generate(&automaton).err()
     };
-    let too_big = |limit, excess| Some(GenerateError::DoesNotFit { limit, excess });
 
     // Each term is 7 bytes with its line break, and "= Q0.0" is 6.
     let terms = |count| vec![output(Expr::All(vec![signal(); count]))];
@@ -297,6 +332,40 @@ fn a_program_too_big_for_the_tower_is_reported_and_not_truncated() {
     assert_eq!(rejection(1, 1, many("s", 129, StepKind::State)), too_big(Limit::MemoryBits, 1));
     let timer = StepKind::OnDelay(RELEASE);
     assert_eq!(rejection(1, 1, many("t", 65, timer)), too_big(Limit::Timers, 1));
+}
+
+#[test]
+fn what_cannot_be_split_to_fit_is_refused_naming_the_limit() {
+    // One output step per entry, ANDing the input that many times.
+    let rejection = |terms: &[usize], budget: usize| {
+        let names = names("o", terms.len());
+        let steps = names
+            .iter()
+            .zip(terms)
+            .map(|(name, &count)| Step {
+                name: name.clone(),
+                kind: StepKind::Output,
+                expr: Expr::All(vec![Expr::Signal("i".to_string()); count]),
+            })
+            .collect();
+        let automaton = Automaton::new(vec!["i".to_string()], names, steps).unwrap();
+        generate_within(&automaton, budget).err()
+    };
+
+    // A statement of n terms is 7n + 6 bytes; the longest one gives the excess.
+    assert_eq!(rejection(&[1, 40, 50], GROUP_BYTES), too_big(Limit::GroupBytes, 101));
+    assert_eq!(rejection(&[2], 19), too_big(Limit::GroupBytes, 1));
+    assert_eq!(rejection(&[2], 20), None);
+    assert_eq!(rejection(&[36], 1000), too_big(Limit::GroupBytes, 3), "the board's limit");
+
+    // A budget of one statement puts each in its own group.
+    assert_eq!(rejection(&[1; 16], 13), None);
+    assert_eq!(rejection(&[1; 19], 13), too_big(Limit::LogicGroups, 3));
+
+    let message = |limit| too_big(limit, 3).unwrap().to_string();
+    let expected = "the program does not fit the Tower: 3 over the limit of ";
+    assert_eq!(message(Limit::GroupBytes), format!("{expected}bytes in one statement"));
+    assert_eq!(message(Limit::LogicGroups), format!("{expected}Logic groups"));
 }
 
 #[test]

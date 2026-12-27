@@ -2,7 +2,7 @@
 
 **Feature Branch**: `026-tower-apb-logic`  
 **Created**: 2026-12-27  
-**Status**: In progress, 2 of 5 slices done; see [slices.md](slices.md)  
+**Status**: In progress, 4 of 5 slices done; see [slices.md](slices.md)  
 **Input**: [Tower LCC+Q Logic, Starting with APB: Feature Proposal](tower-stl-logic-proposal.md),
 its stages 1 and 2. Part of [Layout Logic: One Model, Several Places to Run](layout-logic-direction.md).
 

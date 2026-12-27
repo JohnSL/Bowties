@@ -2,7 +2,7 @@
 
 Branch: 026-tower-apb-logic
 Generated: 2026-12-27
-Status: 3/5 slices complete
+Status: 4/5 slices complete
 
 ## Architecture
 
@@ -67,7 +67,7 @@ No app, IPC, layout file or protocol change. No seam in `aiwiki/seams.md` gains 
 | S1 | A through train, end to end | AFK | None | done |
 | S2 | First Tower check | HITL | S1 | done |
 | S3 | Unknown means held | AFK | S1 | done |
-| S4 | Any section length | AFK | S1 | sketched |
+| S4 | Any section length | AFK | S1 | done |
 | S5 | Full bench proof | HITL | S2, S3, S4 | sketched |
 
 S3 and S4 may run before S2 if the Tower is not available, at the risk of rework.
@@ -161,13 +161,21 @@ The bench is the four-block, two-direction ABS layout on real nodes. The Tower o
 **Intent**: A developer gets a program for any section length, or a clear reason why it won't fit.
 **Boundary**: `bowties-core` → developer example
 **Blocked by**: S1
-**Status**: sketched
+**Status**: done
+**Complexity**: small
+**User stories**: US3 (from spec.md)
 
 **Acceptance criteria**:
-- [ ] A long section (today 6 blocks or more does not fit) prints as several Logic groups, each within 255 bytes and ending on a complete statement
-- [ ] A split program behaves the same as the automaton
-- [ ] A program that does not fit names the limit and the excess, and prints no partial program
-- [ ] A smaller per-group budget can force a short section's program into two groups, as bench scenario 10 needs
+- [x] A long section (today 6 blocks or more does not fit) prints as several Logic groups, each within 255 bytes and ending on a complete statement
+- [x] A split program behaves the same as the automaton
+- [x] A program that does not fit names the limit and the excess, and prints no partial program
+- [x] A smaller per-group budget can force a short section's program into two groups, as bench scenario 10 needs
+
+**Tasks**:
+- [x] S4-T1: Integration test `bowties-core/tests/apb_state_table.rs`: the program for an 8-block section and a program split by a small budget agree with the automaton and the state table
+- [x] S4-T2: `automaton/tower/generator.rs`: fill Logic groups with whole statements in order; `generate_within` takes a smaller budget; refuse a statement longer than a group or more than 16 groups
+- [x] S4-T3: `examples/tower_apb.rs`: optional group budget argument; the limit named in words
+- [x] S4-T4: Validate: `bowties-core` tests pass, the example runs, `aiwiki/owners.md` and the engine contract updated
 
 ### S5: Full bench proof [HITL]
 
@@ -187,3 +195,4 @@ The bench is the four-block, two-direction ABS layout on real nodes. The Tower o
 <!-- Session: 2026-12-27 — Completed S1 (validated by the developer). Next: S2 (HITL, needs the Tower); S3 or S4 may go first. One Logic group holds up to 5 blocks, so the four-block bench program needs no split. -->
 <!-- Session: 2026-12-27 — Completed S2 on the Tower (bench-record.md). Accepted: start-up holding is best effort because the Tower remembers inputs, and the release delay is about 5 s (4 to 5 s). No code or generator change. Next: S3 or S4 (AFK). -->
 <!-- Session: 2026-12-27 — Completed S3: tests only (tests/apb_state_table.rs); the APB logic from S1 already met every criterion. Next: S4 (AFK). Its "split program behaves the same" check can reuse the Board harness in that file. -->
+<!-- Session: 2026-12-27 — Completed S4 (validated by the developer): programs split over Logic groups (6 blocks is the first to need two). Next: S5 (HITL, needs the Tower). For scenario 10, `-- 4 150` splits the four-block program into two groups. -->

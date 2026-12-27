@@ -15,6 +15,7 @@ cargo run --manifest-path bowties-core/Cargo.toml --example tower_apb
 ```
 
 For the four-block bench layout, add the block count: `--example tower_apb -- 4`.
+For scenario 10, add a byte budget per Logic group to split it: `--example tower_apb -- 4 150`.
 
 ## Enter it into a Tower
 
