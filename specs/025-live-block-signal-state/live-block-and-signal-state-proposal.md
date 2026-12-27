@@ -1,6 +1,6 @@
 # Live Block and Signal State: Feature Proposal
 
-Status: **proposed input for `speckit.specify`** (2026-12-26).
+Status: **input to [spec.md](spec.md)** (proposed 2026-12-26).
 Start after: Spec 024 (three-pin signal types and both directions) is merged.
 
 ## Purpose

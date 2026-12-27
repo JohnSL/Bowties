@@ -65,7 +65,7 @@ Many modelers already run signaling from a computer with JMRI, so depending on o
 acceptable. A design still has to cover:
 
 - **Starting and reconnecting**: ask for the state of every input, and treat it as unknown
-  until answered. The [live state proposal](live-block-and-signal-state-proposal.md) needs
+  until answered. The [live state proposal](../025-live-block-signal-state/live-block-and-signal-state-proposal.md) needs
   the same queries for blocks and could supply them.
 - **Being a good node**: send events when outputs change, and answer other nodes that ask for
   the current state.
