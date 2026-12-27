@@ -184,6 +184,24 @@ files ("1.0", "2.0") still deserialize; the reader checks only the manifest.
 Guarded by `bowties-core/tests/panel_layout_roundtrip.rs` and the manifest
 unit tests.
 
+## 2026-12-26 extension: manifest version 7
+
+Spec 024 S2 saves a facility's signal type (`settings.signalType`) and adds the
+channel style `three-lamp-signal`. An older Bowties would ignore the type, read a
+three-lamp signal as a two-LED one and could write that to a board. So
+`LAYOUT_SCHEMA_VERSION` becomes 7, the facilities document becomes "4.0" and the
+channels document becomes "3.0". Versions 4 to 7 open; 8 is refused.
+
+Each signal record also saves `run`, whether it follows the block list or runs
+against it (Spec 024 S7, under the same version 7). A missing `run` reads as with
+the list.
+
+A missing `signalType` reads as `searchlightTwoLed`, so an older layout opens
+unchanged and with nothing to save. An edit now stamps the current version on a
+channels document that already has an older one; before, only a document with no
+version was stamped. A no-op edit still stamps nothing. Guarded by the manifest
+and channels unit tests and `bowties-core/tests/block_signals_layout_roundtrip.rs`.
+
 ## 2026-12-26 extension: Save As is a folder copy
 
 Save As used to run an ordinary save into an empty folder. A save writes

@@ -44,7 +44,7 @@ describe('Panel wiring step with a pin clash', () => {
     panelWiringFactsMock.mockResolvedValue(facts);
     panelEditorActions.startPanelEditor('B4');
     panelEditorActions.addBlock({ blockId: 'block:a', name: 'Main 1' });
-    render(PanelEditor, { props: { view: panelEditorStore, actions: panelEditorActions, detectedBlocks: [{ blockId: 'block:a', name: 'Main 1' }] } });
+    render(PanelEditor, { props: { view: panelEditorStore, actions: panelEditorActions, detectedBlocks: [{ blockId: 'block:a', name: 'Main 1', facilities: [] }] } });
     await fireEvent.click(screen.getByRole('button', { name: 'Next: Wiring' }));
     await waitFor(() => expect(panelEditorStore.factsLoaded).toBe(true));
     await fireEvent.click(screen.getByRole('option', { name: /Main 1/ }));
@@ -60,11 +60,7 @@ describe('ABS wiring step with a pin clash', () => {
   const HOST: SignalOutputHost = {
     nodeKey: ABS_NODE,
     nodeName: 'Signal-LCC · 02.01.57.10.09.97',
-    style: {
-      styleId: 'two-driver-rg-signal',
-      bindingKind: 'signalLccRgOutputs',
-      appearances: { stop: ['red'], approach: ['red', 'green'], clear: ['green'] },
-    },
+    styles: ['two-driver-rg-signal'],
     evidence: 'complete',
     outputs: [
       { ordinal: 7, label: '#7 H2-G', owner: null },
@@ -84,7 +80,7 @@ describe('ABS wiring step with a pin clash', () => {
         view: fakeView({
           step: 'wiring',
           outputHosts: [HOST],
-          wiringFor: () => ({ nodeKey: ABS_NODE, redOutput: 7, greenOutput: null }),
+          wiringFor: () => ({ nodeKey: ABS_NODE, pins: { stop: 7, approach: null, clear: null } }),
           wiringAttentionFor: () => [{
             kind: 'issue',
             issue: {

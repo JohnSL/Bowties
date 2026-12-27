@@ -54,7 +54,7 @@ import type {
 } from '$lib/types/bowtie';
 import type { ChannelRole, InformationChannel } from '$lib/api/channels';
 import type { Facility } from '$lib/api/facilities';
-import type { PinClaimant } from '$lib/api/signaling';
+import type { PinClaimant, SignalType } from '$lib/api/signaling';
 import { editKeyForLeaf, offsetHexToAddress } from '$lib/utils/editKey';
 import { formatSnapshotValue } from '$lib/utils/formatters';
 import { toCanonicalNodeKey } from '$lib/utils/nodeKey';
@@ -91,6 +91,12 @@ function partNameOf(facility: Facility | undefined, partId: string): string | nu
   if (signal) return signal.name;
   const entry = facility?.panel?.entries.find((e) => e.entryId === partId);
   return entry ? (channelsStore.channels.find((ch) => ch.id === entry.blockId)?.name ?? null) : null;
+}
+
+/** The signal type of a signal facility, which names its lamps; `null` for any other facility or none. */
+function signalTypeOf(facilityId: string): SignalType | null {
+  const facility = facilitiesStore.facilities.find((f) => f.facilityId === facilityId);
+  return facility?.blockSignals?.settings?.signalType ?? null;
 }
 
 class EffectiveLayoutStore {
@@ -227,6 +233,26 @@ class EffectiveLayoutStore {
   }
 
   /**
+   * blockId → every facility that uses the block (an Automatic Block Signals
+   * facility listing it, a panel with an entry for it), once per facility, in
+   * facility record order.
+   */
+  private get blockUses(): Map<string, Array<{ facilityId: string; facilityName: string; kind: 'signals' | 'panel' }>> {
+    const map = new Map<string, Array<{ facilityId: string; facilityName: string; kind: 'signals' | 'panel' }>>();
+    for (const { facilityId, name, blockSignals, panel } of facilitiesStore.facilities) {
+      const add = (blockId: string, kind: 'signals' | 'panel') => {
+        const list = map.get(blockId) ?? [];
+        if (list.some((use) => use.facilityId === facilityId)) return;
+        list.push({ facilityId, facilityName: name, kind });
+        map.set(blockId, list);
+      };
+      for (const block of blockSignals?.blocks ?? []) add(block.blockId, 'signals');
+      for (const entry of panel?.entries ?? []) add(entry.blockId, 'panel');
+    }
+    return map;
+  }
+
+  /**
    * Map of channelId → everything that uses it: the slot usage of `channelUsageMap`
    * plus block uses (an Automatic Block Signals facility listing the block, a panel
    * with an entry for it), one entry per facility. The Channels panel's "Used by"
@@ -236,15 +262,13 @@ class EffectiveLayoutStore {
   get channelUsedByMap(): Map<string, ChannelUsageEntry[]> {
     const map = new Map<string, ChannelUsageEntry[]>();
     for (const [channelId, entries] of this.channelUsageMap) map.set(channelId, [...entries]);
-    const addBlockUse = (channelId: string, facility: { facilityId: string; name: string }) => {
-      const list = map.get(channelId) ?? [];
-      if (list.some((entry) => entry.facilityId === facility.facilityId)) return;
-      list.push({ facilityId: facility.facilityId, facilityName: facility.name, slotLabel: 'blocks' });
-      map.set(channelId, list);
-    };
-    for (const facility of facilitiesStore.facilities) {
-      for (const block of facility.blockSignals?.blocks ?? []) addBlockUse(block.blockId, facility);
-      for (const entry of facility.panel?.entries ?? []) addBlockUse(entry.blockId, facility);
+    for (const [blockId, uses] of this.blockUses) {
+      const list = map.get(blockId) ?? [];
+      for (const { facilityId, facilityName } of uses) {
+        if (list.some((entry) => entry.facilityId === facilityId)) continue;
+        list.push({ facilityId, facilityName, slotLabel: 'blocks' });
+      }
+      map.set(blockId, list);
     }
     return map;
   }
@@ -276,22 +300,19 @@ class EffectiveLayoutStore {
 
   /**
    * Named hardware-detected blocks available to the block-list editors, each with
-   * its detector board and the Automatic Block Signals facility that lists it.
+   * its detector board and every Automatic Block Signals facility that lists it.
    */
-  get detectedBlocks(): Array<{ blockId: string; name: string; board: string; facility?: string }> {
-    const facilityByBlock = new Map<string, string>();
-    for (const facility of facilitiesStore.facilities) {
-      for (const block of facility.blockSignals?.blocks ?? []) {
-        if (!facilityByBlock.has(block.blockId)) facilityByBlock.set(block.blockId, facility.name);
-      }
-    }
+  get detectedBlocks(): Array<{ blockId: string; name: string; board: string; facilities: string[] }> {
+    const blockUses = this.blockUses;
     return channelsStore.channels
       .filter((channel) => channel.role === 'block-occupancy')
       .map((channel) => ({
         blockId: channel.id,
         name: channel.name,
         board: resolveNodeNameForKey(channel.binding.nodeKey),
-        facility: facilityByBlock.get(channel.id),
+        facilities: (blockUses.get(channel.id) ?? [])
+          .filter((use) => use.kind === 'signals')
+          .map((use) => use.facilityName),
       }));
   }
 
@@ -561,12 +582,16 @@ class EffectiveLayoutStore {
       pinLabel: this.signalPinLabel(c.nodeKey, c.pin),
       claimant: c.claimant,
       claimantPartName: this.claimantPartName(c.claimant),
+      claimantSignalType: this.claimantSignalType(c.claimant),
     }));
+    const signalType = signalTypeOf(facilityId);
     const unchecked = this.uncheckedForFacility(facilityId).map((u): FacilityWarning => ({
       kind: 'unchecked',
       reason: u.reason,
       detail: u.detail,
-      ...(u.partId ? { partId: u.partId, partName: partNameOf(facility, u.partId), lamp: u.lamp } : {}),
+      ...(u.partId
+        ? { partId: u.partId, partName: partNameOf(facility, u.partId), lamp: u.lamp, ...(signalType ? { signalType } : {}) }
+        : {}),
     }));
     return [...mismatches, ...pinClashes, ...unchecked];
   }
@@ -581,9 +606,14 @@ class EffectiveLayoutStore {
     return partNameOf(facility, claimant.partId);
   }
 
+  /** The signal type of the facility a pin claimant belongs to, which names the claim's lamp; null outside Bowties. */
+  claimantSignalType(claimant: PinClaimant): SignalType | null {
+    return claimant.facility ? signalTypeOf(claimant.facility.facilityId) : null;
+  }
+
   /** A mismatch's field label: the facility's domain role, else the element label, else the managed field's label, else its path. */
   mismatchFieldLabel(m: MismatchDto, managedFields: ManagedFieldSummaryDto | undefined = this.managedFieldsForNode(m.nodeKey)): string {
-    if (m.owner.kind === 'facility' && m.owner.role) return fieldRoleText(m.owner.role);
+    if (m.owner.kind === 'facility' && m.owner.role) return fieldRoleText(m.owner.role, signalTypeOf(m.owner.facilityId));
     const described = m.elementPath ? describeChangedField(m.nodeKey, m.elementPath, m.effectiveValue, m.restoreValue) : null;
     const managed = managedFields
       ?.owners.flatMap((o) => o.fields)

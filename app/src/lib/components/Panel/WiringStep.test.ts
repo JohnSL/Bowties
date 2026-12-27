@@ -6,6 +6,7 @@ import { nodeInfoStore } from '$lib/stores/nodeInfo';
 import { mismatchesStore } from '$lib/stores/mismatches.svelte';
 import type { MismatchDto, PinClashDto } from '$lib/api/reread';
 import type { DiscoveredNode } from '$lib/api/tauri';
+import { facilitiesStore } from '$lib/stores/facilities.svelte';
 import { BOARD_NODE, OTHER_BOARD_NODE, wiringFacts } from './panelEditorTestSupport';
 
 const panelWiringFactsMock = vi.fn<(nodeKeys?: string[], release?: unknown[]) => Promise<PanelWiringFacts>>();
@@ -22,8 +23,8 @@ const { panelEditorStore } = await import('$lib/stores/panelEditor.svelte');
 const { panelEditorActions } = await import('$lib/orchestration/panelEditorOrchestrator');
 
 const DETECTED = [
-  { blockId: 'block:a', name: 'Main 1' },
-  { blockId: 'block:b', name: 'Main 2' },
+  { blockId: 'block:a', name: 'Main 1', facilities: [] },
+  { blockId: 'block:b', name: 'Main 2', facilities: [] },
 ];
 
 async function openOnWiring(owners: Record<number, PinClaimant> = {}, blocks = DETECTED) {
@@ -325,6 +326,24 @@ describe("Panel editor Wiring step: a block's facility warnings at the block (Sp
     expect(own).toHaveTextContent('Also used by Main ABS');
     expect(own).toHaveAccessibleName('#8 H2-L: This block, in conflict: also used by Main ABS');
     expect(within(row('Main 1')).getByText('warning')).toBeInTheDocument();
+  });
+
+  it("names another facility's lamp by that facility's signal type, in the warning and the pin map", async () => {
+    facilitiesStore.hydrateBaseline([{
+      facilityId: 'f-1', templateId: 'automatic-block-signals', name: 'East Signals', slotBindings: {},
+      blockSignals: { settings: { signalType: 'positionLight' }, signals: [{ signalId: 'sig-p', name: 'B1 East' }] },
+    } as never]);
+    const claimant: PinClaimant = { kind: 'mast', mast: 1, facility: { facilityId: 'f-1', name: 'East Signals' }, partId: 'sig-p', lamp: 'stop' };
+    mismatchesStore.replace({ mismatches: [], unchecked: [], pinClashes: [{ ...CLASH, claimant }] }, 1);
+    const facts = wiringFacts({ 8: { kind: 'directLamp', row: 8, facility: { facilityId: 'p-1', name: 'Fascia' } } });
+    facts.boards[0].pins[7].claimants.push(claimant);
+    await openSavedOnWiring(facts);
+    await fireEvent.click(row('Main 1'));
+    const lampPane = screen.getByRole('region', { name: 'Lamp' });
+    const named = 'B1 East · Horizontal row (East Signals)';
+    expect(within(lampPane).getByText(`Pin #8 is also used by ${named}`)).toBeInTheDocument();
+    expect(within(lampPane).getByRole('button', { name: /^#8 H2-L/ })).toHaveAccessibleName(`#8 H2-L: This block, in conflict: also used by ${named}`);
+    facilitiesStore.reset();
   });
 
   it('drops the pin-clash warning, in the lamp pane and on the row, when the block moves to a free pin', async () => {

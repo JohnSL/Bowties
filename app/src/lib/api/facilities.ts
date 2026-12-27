@@ -7,6 +7,7 @@ import type {
   ListedBlock,
   Movements,
   RemovalEdit,
+  SignalRun,
   TravelDirection,
 } from '$lib/api/signaling';
 
@@ -60,6 +61,7 @@ export interface BlockSignalsRecord {
 export interface SignalRecord {
   signalId: string;
   name: string;
+  run: SignalRun;
   protectedBlock: string;
   channelId: string;
   resources: SignalResources;

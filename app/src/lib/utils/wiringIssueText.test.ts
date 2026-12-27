@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { ComposeIssue, PinClaimant } from '$lib/api/signaling';
-import { outputInUseText, pinOwnedElsewhereText, savedPinNoteText, signalLampMixedText } from './wiringIssueText';
+import { outputInUseText, pinOwnedElsewhereText, signalLampMixedText } from './wiringIssueText';
 
 const TEST = { facilityId: 'f-1', name: 'Test' };
 const PANEL = { facilityId: 'p-1', name: 'Test Panel' };
-const naming = { partName: (c: PinClaimant) => (c.partId === 's1' ? 'B3 East' : c.partId === 'e1' ? 'B4' : null) };
+const naming = { partName: (c: PinClaimant) => (c.partId === 's1' ? 'B3 East' : c.partId === 'e1' ? 'B4' : null), signalType: () => 'searchlightTwoLed' as const };
 
-const mast: PinClaimant = { kind: 'mast', mast: 1, facility: TEST, partId: 's1', lamp: 'red' };
+const mast: PinClaimant = { kind: 'mast', mast: 1, facility: TEST, partId: 's1', lamp: 'stop' };
 const lamp: PinClaimant = { kind: 'directLamp', row: 4, facility: PANEL, partId: 'e1' };
 const outside: PinClaimant = { kind: 'mast', mast: 3 };
 
@@ -65,18 +65,30 @@ describe('a lamp that follows the board', () => {
   ];
 
   it('words a mixed lamp by pin, grouping each pin\'s aspects', () => {
-    expect(signalLampMixedText('red', [{ pin: 8, aspects: ['stop'] }, { pin: 10, aspects: ['approach', 'clear'] }], pins)).toBe(
+    expect(signalLampMixedText('searchlightThreeLed', 'stop', [{ pin: 8, aspects: ['stop'] }, { pin: 10, aspects: ['approach', 'clear'] }], pins)).toBe(
       'Red is set to two different pins on the board: #8 H2-L for Stop and #10 H3-Y for Approach and Clear. Choose one pin for Red.',
     );
   });
 
   it('words three pins as a list and falls back to the pin number for an unknown pin', () => {
     expect(
-      signalLampMixedText('green', [{ pin: 8, aspects: ['stop'] }, { pin: 10, aspects: ['approach'] }, { pin: 99, aspects: ['clear'] }], pins),
+      signalLampMixedText('searchlightThreeLed', 'clear', [{ pin: 8, aspects: ['stop'] }, { pin: 10, aspects: ['approach'] }, { pin: 99, aspects: ['clear'] }], pins),
     ).toBe('Green is set to several different pins on the board: #8 H2-L for Stop, #10 H3-Y for Approach and #99 for Clear. Choose one pin for Green.');
   });
+});
 
-  it('notes the saved pin of a lamp the board moved', () => {
-    expect(savedPinNoteText('red', 8, 10, pins)).toBe('Red is #8 H2-L on the board. Its saved setting was #10 H3-Y.');
+describe('a mixed Approach lamp', () => {
+  it('is called yellow', () => {
+    expect(signalLampMixedText('searchlightThreeLed', 'approach', [{ pin: 8, aspects: ['approach'] }, { pin: 10, aspects: ['approach'] }], [])).toBe(
+      'Yellow is set to two different pins on the board: #8 for Approach and #10 for Approach. Choose one pin for Yellow.',
+    );
+  });
+});
+
+describe('signalLampMixedText for a position light', () => {
+  it('names the row', () => {
+    expect(signalLampMixedText('positionLight', 'stop', [{ pin: 8, aspects: ['stop'] }, { pin: 10, aspects: ['approach'] }], [])).toBe(
+      'Horizontal row is set to two different pins on the board: #8 for Stop and #10 for Approach. Choose one pin for Horizontal row.',
+    );
   });
 });

@@ -19,6 +19,7 @@ import {
   type ComposeIssue,
   type ReleasedOwner,
   type RemovalEdit,
+  type SignalRun,
   type SignalWiring,
 } from '$lib/api/signaling';
 import { composeFacilityRemoval, type BlockSignalsRecord, type Facility, type FacilityRemovalClaim, type FacilityRemovalResponse, type NodeLogicPlacement, type PanelRecord } from '$lib/api/facilities';
@@ -129,7 +130,7 @@ export interface CreateBlockSignalsFacilityArgs {
   /** Untracked owners released for this facility; their reset edits are staged with the recipe's. */
   release?: ReleasedOwner[];
   /** The facility's signals in order; channel IDs are assigned here. */
-  signals: { signalId: string; name: string; protectedBlock: string }[];
+  signals: { signalId: string; name: string; run: SignalRun; protectedBlock: string }[];
 }
 
 export type CreateBlockSignalsFacilityResult =
@@ -150,7 +151,7 @@ export function createBlockSignalsFacility(
 /**
  * Workflow owner: update a saved Automatic Block Signals facility. Same
  * pipeline as create; the facility keeps its ID, signal channels and slot
- * attachments, and its record, names and channel wiring are replaced.
+ * attachments, and its record, names, channel wiring and channel style are replaced.
  */
 export function updateBlockSignalsFacility(
   args: UpdateBlockSignalsFacilityArgs,
@@ -197,16 +198,16 @@ async function stageBlockSignalsFacility(
         const resources = composed.signalResources.find((r) => r.signalId === signal.signalId)?.resources;
         if (!resources) throw new Error(`No board resources planned for signal '${signal.signalId}'`);
         // The pins are written to the board by the compiled edits; the binding names only the board.
-        const binding = { kind: 'signalLccRgOutputs' as const, nodeKey: wired.nodeKey };
+        const binding = { kind: 'signalLccOutputs' as const, nodeKey: wired.nodeKey };
         const savedChannelId = savedChannelIds.get(signal.signalId);
         if (savedChannelId) {
           tx.renameChannel(savedChannelId, signal.name);
-          tx.rebindChannel(savedChannelId, binding);
+          tx.rebindChannel(savedChannelId, binding, composed.style);
           return { ...signal, channelId: savedChannelId, resources };
         }
         const channel = tx.createUserOwnedChannel({
           role: 'signal-indication',
-          style: 'two-driver-rg-signal',
+          style: composed.style,
           binding,
           name: signal.name,
         });
@@ -513,7 +514,7 @@ export async function updatePanelFacility(
 interface StagingTransaction {
   createUserOwnedChannel(input: Parameters<typeof channelsStore.createUserOwnedChannel>[0]): InformationChannel;
   renameChannel(channelId: string, name: string): void;
-  rebindChannel(channelId: string, binding: InformationChannel['binding']): void;
+  rebindChannel(channelId: string, binding: InformationChannel['binding'], style?: string): void;
   addFacility(...args: Parameters<typeof facilitiesStore.addFacility>): Facility;
   setBlockSignalsRecord(facilityId: string, record: BlockSignalsRecord): void;
   setPanelRecord(facilityId: string, record: PanelRecord): void;
@@ -537,10 +538,10 @@ function beginStagingTransaction(): { tx: StagingTransaction; rollback: () => vo
       channelsStore.renameChannel(channelId, name);
       if (prior) inverses.push(() => channelsStore.renameChannel(channelId, prior.name));
     },
-    rebindChannel(channelId, binding) {
+    rebindChannel(channelId, binding, style) {
       const prior = channelsStore.channels.find((c) => c.id === channelId);
-      channelsStore.rebindChannel(channelId, binding);
-      if (prior) inverses.push(() => channelsStore.rebindChannel(channelId, prior.binding));
+      channelsStore.rebindChannel(channelId, binding, style);
+      if (prior) inverses.push(() => channelsStore.rebindChannel(channelId, prior.binding, prior.style));
     },
     addFacility(...args) {
       const facility = facilitiesStore.addFacility(...args);

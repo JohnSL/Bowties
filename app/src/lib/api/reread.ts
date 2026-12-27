@@ -7,7 +7,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { toCanonicalNodeKey, type NodeKeyInput } from '$lib/utils/nodeKey';
 import type { OfflineNodeSnapshot } from '$lib/api/layout';
-import type { PinClaimant } from '$lib/api/signaling';
+import type { PinClaimant, SignalLamp } from '$lib/api/signaling';
 
 export type RereadFailure =
   | 'offline'
@@ -20,7 +20,7 @@ export type RereadFailure =
 
 /** What a facility-written field is for, from the emit stage (contract `FieldRole`). */
 export type FieldRoleDto =
-  | { kind: 'signalLamp'; lamp: 'red' | 'green' | 'unused'; lampIndex: number; aspect: 'stop' | 'approach' | 'clear' }
+  | { kind: 'signalLamp'; lamp: SignalLamp | 'unused'; lampIndex: number; aspect: 'stop' | 'approach' | 'clear' }
   | { kind: 'panelLamp'; field: 'pin' | 'onEvent' | 'offEvent' | 'description' };
 
 /** Who requires a managed field's value. */
@@ -152,7 +152,7 @@ export interface UncheckedFacilityDto {
   /** The signal (facility part id) the reason is about, when known. */
   partId?: string;
   /** The lamp the reason is about, when known. */
-  lamp?: 'red' | 'green';
+  lamp?: SignalLamp;
 }
 
 /** A panel lamp whose pin another owner also selects (informational). */
@@ -170,15 +170,16 @@ export interface LayoutCheckDto {
   mismatches: MismatchDto[];
   unchecked: UncheckedFacilityDto[];
   pinClashes: PinClashDto[];
-  /** Each ABS signal channel's lamp pins on its board, keyed by channel id; a lamp not settled on one pin is absent. */
+  /** Each ABS signal channel's lamp pins on its board, keyed by channel id. */
   signalBoardPins?: Record<string, SignalBoardPins>;
 }
 
 /** The pins an ABS signal's lamps use on its board. */
-export interface SignalBoardPins {
-  red?: number;
-  green?: number;
-}
+export type SignalBoardPins = Array<{
+  lamp: SignalLamp;
+  /** `null` when the lamp is not settled on one pin. */
+  pin: number | null;
+}>;
 
 /** The layout check for the open layout; all lists empty when none is open. */
 export async function getLayoutMismatches(): Promise<LayoutCheckDto> {

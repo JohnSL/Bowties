@@ -434,7 +434,7 @@ pub fn run() {
             commands::create_new_layout_capture,  // Spec 010: new capture lifecycle scaffolding
             commands::save_layout_with_bus_writes,  // Spec 013: three-phase save with bus writes
             commands::build_offline_node_tree,  // Spec 010: CDI-structured offline tree
-            commands::set_pending_change,  // Spec 010: pending change scaffolding
+            commands::record_pending_changes,  // Spec 010: pending change scaffolding
             commands::revert_pending_change,  // Spec 010: pending change scaffolding
             commands::list_pending_changes,  // Spec 010: pending change scaffolding
             commands::get_connector_profile,

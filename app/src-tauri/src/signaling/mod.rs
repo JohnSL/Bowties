@@ -5,6 +5,7 @@ pub mod compose;
 use std::collections::HashMap;
 
 use bowties_core::{
+    facility_check::layout_signal_facts,
     layout::channels::{ChannelRole, InformationChannel},
     node_key::NodeKey,
     node_tree::NodeConfigTree,
@@ -17,7 +18,7 @@ use bowties_core::{
         preview_block_signals_with_hardware,
         slots::claimed_slots_from_facilities,
         ProposalIssue, ReleaseRequest, SignalHardwareFacts,
-        BlockSignalsPreview, BlockSignalsRequest,
+        BlockSignalsPreview, BlockSignalsRequest, LayoutSignalFacts,
     },
 };
 
@@ -33,6 +34,8 @@ pub struct ProposalFacts {
     pub(crate) channels: Vec<InformationChannel>,
     pub(crate) trees: HashMap<NodeKey, NodeConfigTree>,
     pub(crate) hardware: SignalHardwareFacts,
+    /// What the layout knows about the proposed facility's signals.
+    pub(crate) signals: LayoutSignalFacts,
     /// Edits that release the request's named untracked owners; their effect
     /// is already applied to `trees` and `hardware`.
     pub(crate) release_edits: Vec<NodeConfigEdit>,
@@ -57,6 +60,7 @@ impl ProposalFacts {
             channels,
             trees,
             hardware,
+            signals: LayoutSignalFacts::default(),
             release_edits: Vec::new(),
             release_issues: Vec::new(),
             outside_owners: Vec::new(),
@@ -101,13 +105,11 @@ pub fn propose(
         }
     }
 
-    let mut preview = preview_block_signals_with_hardware(request, facts.hardware.clone());
+    let mut preview = preview_block_signals_with_hardware(request, &facts.signals, facts.hardware.clone());
     preview.issues.extend(issues);
     preview.outside_owners = facts.outside_owners.clone();
     Ok(preview)
 }
-
-pub(crate) use bowties_core::facility_check::{saved_signal_boards_from_layout, saved_signals_from_layout};
 
 /// A block's occupied/clear events as resolved from the effective trees; each
 /// is `None` when the block has no occupancy channel or the event is unknown.
@@ -143,20 +145,20 @@ pub(crate) fn index_effective_trees<'a, 'k>(
 pub(crate) fn proposal_facts_from_layout(
     layout: &bowties_core::layout::state::LayoutState,
     profiles: &HashMap<String, Option<StructureProfile>>,
+    facility_id: Option<&str>,
     release: &[ReleaseRequest],
 ) -> ProposalFacts {
     let channels = layout.effective_channels().channels.clone();
     let claimed = claimed_slots_from_facilities(layout.effective_facilities(), layout.effective_channels(), None);
     let overlay = overlay_releases(effective_trees(layout), release, &claimed);
     let mut hardware = signal_hardware_facts(&overlay.trees, profiles);
-    attribute_output_facilities(&mut hardware.hosts, layout.effective_facilities(), layout.effective_channels(), |key| {
-        overlay.trees.get(key)
-    });
+    attribute_output_facilities(&mut hardware.hosts, layout, |key| overlay.trees.get(key));
     let outside_owners = outside_mast_owners(&overlay.trees, &hardware.hosts, &claimed);
     ProposalFacts {
         release_edits: overlay.edits,
         release_issues: overlay.issues,
         outside_owners,
+        signals: facility_id.map(|id| layout_signal_facts(layout, id)).unwrap_or_default(),
         ..ProposalFacts::with_hardware(channels, overlay.trees, hardware)
     }
 }
@@ -166,18 +168,15 @@ pub(crate) fn proposal_facts_from_layout(
 /// draft, claim, configuration, or bus-write effect.
 pub async fn preview(
     state: &AppState,
-    mut request: BlockSignalsRequest,
+    request: BlockSignalsRequest,
 ) -> Result<BlockSignalsPreview, String> {
     let facts = {
         let layout = state.layout_state.read().await;
         let Some(layout) = layout.as_ref() else {
-            request.saved_signals = Vec::new();
             return propose(&ProposalFacts::default(), request);
         };
-        request.saved_signals = saved_signals_from_layout(layout, &request.facility_id);
-        request.signal_boards = saved_signal_boards_from_layout(layout, &request.facility_id);
         let profiles = state.profiles.read().await;
-        proposal_facts_from_layout(layout, &profiles, &request.release)
+        proposal_facts_from_layout(layout, &profiles, Some(&request.facility_id), &request.release)
     };
     if let Some(issue) = facts.release_issues.first() {
         return Err(issue.detail.clone());
@@ -189,7 +188,7 @@ pub async fn preview(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use bowties_core::signaling::{SelectedBlock, SignalIndication};
+    use bowties_core::signaling::SelectedBlock;
     use bowties_core::layout::channels::{
         ChannelBinding, ChannelOwnership, ChannelsDocument, InformationChannel,
     };
@@ -578,7 +577,7 @@ pub(crate) mod tests {
         use bowties_core::layout::facilities::{
             BlockSignalsRecord, FacilitiesDocument, Facility, SignalRecord, SignalResources,
         };
-        use bowties_core::signaling::compiler::SignalLamp;
+        use bowties_core::signaling::lamp_set::SignalLamp;
 
         let signal_id = "signal:abs:westbound-main:block-west-yard:eastward".to_string();
         let facility = Facility {
@@ -596,6 +595,7 @@ pub(crate) mod tests {
                 signals: vec![SignalRecord {
                     signal_id: signal_id.clone(),
                     name: "West".to_string(),
+                    run: bowties_core::signaling::SignalRun::WithList,
                     protected_block: "block-west-yard".to_string(),
                     channel_id: "ch-west".to_string(),
                     resources: SignalResources {
@@ -626,13 +626,13 @@ pub(crate) mod tests {
         assert_eq!(previewed.signals[0].signal_id, signal_id);
         assert_eq!(
             lamps.iter().map(|l| l.lamp).collect::<Vec<_>>(),
-            vec![SignalLamp::Red, SignalLamp::Green],
-            "the preview carries the saved signal's red and green lamp records"
+            vec![SignalLamp::Stop, SignalLamp::Clear],
+            "the preview carries the saved signal's stop and clear lamp records"
         );
     }
 
     #[tokio::test]
-    async fn app_state_adapter_and_headless_proposal_share_profile_backed_rg_hosts_without_detector_channels() {
+    async fn app_state_adapter_and_headless_proposal_share_profile_backed_signal_hosts_without_detector_channels() {
         let channel = detected_block();
         let mut layout = layout_with_authoritative_detection(
             vec![channel.clone()],
@@ -657,12 +657,14 @@ pub(crate) mod tests {
         );
         let request = BlockSignalsRequest {
             bindings: vec![bowties_core::signaling::SignalBindingSelection {
-                signal_id: "signal:abs:westbound-main:block-west-yard:eastward".to_string(),
+                signal_id: "signal:abs:westbound-main:block-west-yard:withList".to_string(),
                 role: ChannelRole::SignalIndication,
-                style: "two-driver-rg-signal".to_string(),
-                binding: ChannelBinding::SignalLccRgOutputs { node_key: "05010101FF02".to_string() },
-                green_output: Some(1),
-                red_output: Some(3),
+                binding: ChannelBinding::SignalLccOutputs { node_key: "05010101FF02".to_string() },
+                pins: [
+                    (bowties_core::signaling::lamp_set::SignalLamp::Stop, 3),
+                    (bowties_core::signaling::lamp_set::SignalLamp::Clear, 1),
+                ]
+                .into(),
             }],
             ..test_request(vec![test_block("block-west-yard", "stale client name")])
         };
@@ -673,6 +675,7 @@ pub(crate) mod tests {
             proposal_facts_from_layout(
                 layout.as_ref().expect("test layout is loaded"),
                 &profiles,
+                Some(&request.facility_id),
                 &[],
             )
         };
@@ -701,10 +704,6 @@ pub(crate) mod tests {
         );
         let pin = bowties_core::signaling::PinFact::from(&guided.output_hosts[0].outputs[1]);
         assert_eq!(serde_json::to_value(&pin).unwrap()["claimants"][0]["kind"], "mast");
-        assert_eq!(
-            guided.signals[0].display.as_ref().unwrap().appearances[1].indication,
-            SignalIndication::Approach,
-        );
         let layout = state.layout_state.read().await;
         let layout = layout.as_ref().expect("test layout remains loaded");
         assert!(layout.pending_changes().is_empty());

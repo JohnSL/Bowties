@@ -282,9 +282,9 @@ pub struct UncheckedFacilityDto {
     /// The signal the reason is about, when known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub part_id: Option<String>,
-    /// The lamp (`red` / `green`) the reason is about, when known.
+    /// The lamp the reason is about, when known.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub lamp: Option<bowties_core::signaling::compiler::SignalLamp>,
+    pub lamp: Option<bowties_core::signaling::lamp_set::SignalLamp>,
 }
 
 /// A panel lamp whose pin another owner also selects (contract `PinClashDto`).
@@ -306,7 +306,7 @@ pub struct LayoutCheckDto {
     pub unchecked: Vec<UncheckedFacilityDto>,
     pub pin_clashes: Vec<PinClashDto>,
     /// Each ABS signal channel's lamp pins on its board, keyed by channel id.
-    pub signal_board_pins: std::collections::BTreeMap<String, bowties_core::facility_check::SignalBoardPins>,
+    pub signal_board_pins: std::collections::BTreeMap<String, Vec<bowties_core::facility_check::SignalBoardPin>>,
 }
 
 /// Map a derived layout check to its DTO; `ls` supplies each mismatch's tree path.
@@ -347,7 +347,7 @@ pub fn layout_check_dto_from(check: &LayoutCheck, ls: &LayoutState) -> LayoutChe
                 claimant: c.claimant.clone(),
             })
             .collect(),
-        signal_board_pins: check.signal_board_pins.iter().map(|(id, pins)| (id.clone(), *pins)).collect(),
+        signal_board_pins: check.signal_board_pins.iter().map(|(id, pins)| (id.clone(), pins.clone())).collect(),
     }
 }
 
@@ -663,7 +663,8 @@ pub(crate) mod tests {
     use std::path::{Path, PathBuf};
     use bowties_core::layout::capture::flatten_tree_leaves;
     use bowties_core::memory_image::MemoryImage;
-    use bowties_core::signaling::compiler::{SignalAspect, SignalLamp};
+    use bowties_core::signaling::compiler::SignalAspect;
+    use bowties_core::signaling::lamp_set::SignalLamp;
 
     use bowties_core::layout::io::LayoutDirectoryReadData;
     use bowties_core::layout::manifest::LayoutManifest;
@@ -1324,13 +1325,13 @@ pub(crate) mod tests {
         let mut mismatch = bad_mode_mismatch();
         mismatch.expectation.owner = ExpectationOwner::Facility { facility_id: "f1".into(), name: "Main".into() };
         mismatch.expectation.role =
-            Some(FieldRole::SignalLamp { lamp: SignalLamp::Red, lamp_index: 1, aspect: SignalAspect::Stop });
+            Some(FieldRole::SignalLamp { lamp: SignalLamp::Stop, lamp_index: 1, aspect: SignalAspect::Stop });
         let v = serde_json::to_value(mismatch_dto(&mismatch, &Default::default())).unwrap();
         assert_eq!(
             v["owner"],
             serde_json::json!({
                 "kind": "facility", "facilityId": "f1", "name": "Main",
-                "role": { "kind": "signalLamp", "lamp": "red", "lampIndex": 1, "aspect": "stop" }
+                "role": { "kind": "signalLamp", "lamp": "stop", "lampIndex": 1, "aspect": "stop" }
             })
         );
         mismatch.expectation.role = None;
@@ -1350,15 +1351,19 @@ pub(crate) mod tests {
 
     #[test]
     fn check_ships_each_signal_channels_board_pins_camel_case_with_only_settled_lamps() {
-        use bowties_core::facility_check::SignalBoardPins;
+        use bowties_core::facility_check::SignalBoardPin;
+        use bowties_core::signaling::lamp_set::SignalLamp;
         use bowties_core::managed_fields::LayoutCheck;
         let (dir, ls) = saved_layout("bowties_s8e_pins");
         let mut check = LayoutCheck::default();
-        check.signal_board_pins.insert("ch-sig-a".into(), SignalBoardPins { red: Some(8), green: None });
+        check.signal_board_pins.insert("ch-sig-a".into(), vec![
+            SignalBoardPin { lamp: SignalLamp::Stop, pin: Some(8) },
+            SignalBoardPin { lamp: SignalLamp::Clear, pin: None },
+        ]);
 
         let v = serde_json::to_value(layout_check_dto_from(&check, &ls)).unwrap();
 
-        assert_eq!(v["signalBoardPins"], serde_json::json!({ "ch-sig-a": { "red": 8 } }));
+        assert_eq!(v["signalBoardPins"], serde_json::json!({ "ch-sig-a": [{ "lamp": "stop", "pin": 8 }, { "lamp": "clear", "pin": null }] }));
         assert_eq!(serde_json::to_value(layout_check_dto(None)).unwrap()["signalBoardPins"], serde_json::json!({}));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1367,7 +1372,7 @@ pub(crate) mod tests {
     fn check_maps_facility_mismatches_unchecked_facilities_and_pin_clashes() {
         use bowties_core::facility_check::{CannotCheckReason, PinClash};
         use bowties_core::managed_fields::{LayoutCheck, UncheckedFacility};
-        use bowties_core::signaling::{compiler::SignalLamp, OutputFacility, PinClaimant};
+        use bowties_core::signaling::{lamp_set::SignalLamp, OutputFacility, PinClaimant};
         let (dir, ls) = saved_layout("bowties_s8b7a_check");
         let mut drifted = bad_mode_mismatch();
         drifted.expectation.owner = ExpectationOwner::Facility { facility_id: "f1".into(), name: "Main Line".into() };
@@ -1380,14 +1385,14 @@ pub(crate) mod tests {
                 node_keys: vec![NODE.into()],
                 reason: CannotCheckReason::SignalLampMixed,
                 detail: "mixed".into(),
-                part: Some(bowties_core::facility_check::UncheckedPart { part_id: "sig-1".into(), lamp: SignalLamp::Red }),
+                part: Some(bowties_core::facility_check::UncheckedPart { part_id: "sig-1".into(), lamp: SignalLamp::Stop }),
             }],
             pin_clashes: vec![
                 clash(PinClaimant::Mast {
                     mast: 2,
                     facility: Some(OutputFacility { facility_id: "f1".into(), name: "Main Line".into() }),
                     part_id: Some("sig-1".into()),
-                    lamp: Some(SignalLamp::Red),
+                    lamp: Some(SignalLamp::Stop),
                 }),
                 clash(PinClaimant::Mast { mast: 3, facility: None, part_id: None, lamp: None }),
                 clash(PinClaimant::DirectLamp {
@@ -1407,7 +1412,7 @@ pub(crate) mod tests {
         assert_eq!(v["mismatches"][0]["owner"], serde_json::json!({ "kind": "facility", "facilityId": "f1", "name": "Main Line" }));
         assert_eq!(
             v["unchecked"],
-            serde_json::json!([{ "facilityId": "f2", "name": "Yard", "nodeKeys": [NODE], "reason": "signalLampMixed", "detail": "mixed", "partId": "sig-1", "lamp": "red" }])
+            serde_json::json!([{ "facilityId": "f2", "name": "Yard", "nodeKeys": [NODE], "reason": "signalLampMixed", "detail": "mixed", "partId": "sig-1", "lamp": "stop" }])
         );
         let claimants: Vec<_> = v["pinClashes"].as_array().unwrap().iter().map(|c| c["claimant"].clone()).collect();
         assert_eq!(
@@ -1415,7 +1420,7 @@ pub(crate) mod tests {
             vec![
                 serde_json::json!({
                     "kind": "mast", "mast": 2, "facility": { "facilityId": "f1", "name": "Main Line" },
-                    "partId": "sig-1", "lamp": "red"
+                    "partId": "sig-1", "lamp": "stop"
                 }),
                 serde_json::json!({ "kind": "mast", "mast": 3 }),
                 serde_json::json!({

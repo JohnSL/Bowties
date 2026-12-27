@@ -80,7 +80,7 @@ fn wiring_facts_from_layout(
     profiles: &HashMap<String, Option<StructureProfile>>,
     request: &PanelWiringFactsRequest,
 ) -> Result<PanelWiringFactsResponse, String> {
-    let facts = proposal_facts_from_layout(layout, profiles, &request.release);
+    let facts = proposal_facts_from_layout(layout, profiles, None, &request.release);
     let wanted: Option<Vec<NodeKey>> = request
         .node_keys
         .as_ref()
@@ -168,7 +168,7 @@ fn compose_from_layout(
     profiles: &HashMap<String, Option<StructureProfile>>,
     request: ComposePanelRequest,
 ) -> Result<ComposePanelResponse, String> {
-    let facts = proposal_facts_from_layout(layout, profiles, &request.release);
+    let facts = proposal_facts_from_layout(layout, profiles, None, &request.release);
     if !facts.release_issues.is_empty() {
         return Ok(ComposePanelResponse {
             edits: Vec::new(),
@@ -343,8 +343,8 @@ mod tests {
             claimants(7),
             vec![PinClaimant::DirectLamp { row: 4, facility: None, part_id: None, description: Some("Depot lamp".into()) }]
         );
-        // The board puts mast 2's red lamp on #12 (Rule[1]/Appearance[1]), so the claimant names Red.
-        assert_eq!(claimants(12), vec![PinClaimant::Mast { mast: 2, facility: None, part_id: None, lamp: Some(bowties_core::signaling::compiler::SignalLamp::Red) }]);
+        // Mast 2 is outside Bowties, so it has no signal type to name its lamps by.
+        assert_eq!(claimants(12), vec![PinClaimant::Mast { mast: 2, facility: None, part_id: None, lamp: None }]);
         let json = serde_json::to_value(&out).unwrap();
         assert_eq!(json["boards"][0]["pins"][2]["claimants"][0]["kind"], "directLamp");
         assert_eq!(json["boards"][0]["pins"][2]["claimants"][0]["facility"]["facilityId"], "pnl-1");

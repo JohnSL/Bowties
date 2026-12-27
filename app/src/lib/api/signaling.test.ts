@@ -22,7 +22,7 @@ describe('released owners', () => {
     blocks: [],
     entranceEnd: { kind: 'noPlant' },
     exitEnd: { kind: 'nothingBeyond' },
-    settings: { aspects: 3, turnoutNotLined: 'stop', approachLighting: 'alwaysLit' },
+    settings: { aspects: 3, turnoutNotLined: 'stop', approachLighting: 'alwaysLit', signalType: 'searchlightTwoLed' },
     signalOverrides: [],
     signalNames: {},
     release: [{ nodeKey: '050101010700', owner: 'Mast 3' }],

@@ -5,8 +5,8 @@
  * the layout's pending-changes file.
  */
 
-import type { PendingChangeRow, PendingChangeOrigin } from '$lib/api/sync';
-import { listPendingChanges, revertPendingChange, setPendingChange } from '$lib/api/sync';
+import type { PendingChangeInput, PendingChangeRow, PendingChangeOrigin } from '$lib/api/sync';
+import { listPendingChanges, recordPendingChanges, revertPendingChange } from '$lib/api/sync';
 import { effectiveValue, type LeafConfigNode, type TreeConfigValue } from '$lib/types/nodeTree';
 import { normalizeNodeId } from '$lib/utils/nodeId';
 import type { StagedRepair } from '$lib/types/connectorProfile';
@@ -393,16 +393,17 @@ class PendingChangesStore {
   async recordDraftsToBackend(): Promise<string[]> {
     this._busy = true;
     try {
-      const recordedIds: string[] = [];
+      const changes: PendingChangeInput[] = [];
+      const removeChangeIds: string[] = [];
       for (const draft of this._draftRows) {
         if (draft.plannedValue === draft.baselineValue) {
           const persisted = this._persistedRows.find(
             (r) => this.targetKeyForRow(r) === this.targetKeyForRow(draft),
           );
-          if (persisted) await revertPendingChange(persisted.changeId);
+          if (persisted) removeChangeIds.push(persisted.changeId);
           continue;
         }
-        const id = await setPendingChange({
+        changes.push({
           kind: draft.kind,
           nodeId: draft.nodeId,
           space: draft.space,
@@ -411,8 +412,12 @@ class PendingChangesStore {
           plannedValue: draft.plannedValue,
           ...(draft.origin ? { origin: draft.origin } : {}),
         });
-        if (draft.kind === 'config') recordedIds.push(id);
       }
+      const ids =
+        changes.length > 0 || removeChangeIds.length > 0
+          ? await recordPendingChanges(changes, removeChangeIds)
+          : [];
+      const recordedIds = ids.filter((_, i) => changes[i].kind === 'config');
       await this.reloadFromBackend();
       return recordedIds;
     } finally {

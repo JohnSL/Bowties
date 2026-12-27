@@ -115,8 +115,8 @@
       return `Row ${channel.binding.rowOrdinal}`;
     }
     const tree = nodeTree?.(channel.binding.nodeKey);
-    const lampLabel = (pin: number | undefined) => (pin === undefined ? '—' : signalOutputLabel(tree, pin));
-    return `${lampLabel(boardPins?.red)} / ${lampLabel(boardPins?.green)}`;
+    if (!boardPins) return '—'; // the lamp count is unknown without them
+    return boardPins.map(({ pin }) => (pin === null ? '—' : signalOutputLabel(tree, pin))).join(' / ');
   });
   let mismatchTooltip = $derived(mismatches.flatMap((m) => m.explanations).join('\n'));
   let usedByText = $derived.by(() => {

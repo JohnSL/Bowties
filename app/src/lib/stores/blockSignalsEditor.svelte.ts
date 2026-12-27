@@ -4,16 +4,20 @@ import type {
   EntranceEnd,
   ExitEnd,
   FacilitySignalSettings,
+  LampPins,
   ComposedEdit,
   ComposeIssue,
   ListedBlock,
   Movements,
+  PreviewLampSet,
   ProposalIssue,
   ReleasedOwner,
   SelectedDetectedBlock,
   SignalBindingSelection,
+  SignalLamp,
   SignalOutputHost,
   SignalSettings,
+  SignalType,
   SignalWiring,
   TravelDirection,
 } from '$lib/api/signaling';
@@ -41,30 +45,41 @@ export interface BlockSignalsStepState {
 /** The wiring chosen so far for one signal; `null` until chosen. */
 export interface SignalWiringChoice {
   nodeKey: string;
-  redOutput: number | null;
-  greenOutput: number | null;
+  pins: Record<SignalLamp, number | null>;
+}
+
+/** A choice's pins from the pins known so far; a lamp not listed has none. */
+export function choicePins(pins: LampPins): SignalWiringChoice['pins'] {
+  return { stop: pins.stop ?? null, approach: pins.approach ?? null, clear: pins.clear ?? null };
+}
+
+/** The chosen pins as a request sends them: a lamp with no pick is left out. */
+function pickedPins(pins: SignalWiringChoice['pins']): LampPins {
+  return Object.fromEntries(Object.entries(pins).filter(([, pin]) => pin !== null));
 }
 
 /** A signal in this edit that holds a pin, and the lamp it drives from it. */
 export interface PinHolder {
   signalId: string;
   name: string;
-  lamp: 'red' | 'green';
+  lamp: SignalLamp;
 }
 
 /** One thing on the Wiring page that needs the user: a missing choice or a check issue. */
 export type WiringAttentionItem =
-  | { kind: 'missing'; what: 'signalLcc' | 'redPin' | 'greenPin' }
+  | { kind: 'missing'; what: 'signalLcc' }
+  | { kind: 'missing'; what: 'pins'; lamps: SignalLamp[] }
   | { kind: 'mixed'; issue: Extract<ProposalIssue, { kind: 'signalLampMixed' }> }
   | { kind: 'issue'; issue: ComposeIssue };
 
 /** Settings this release cannot compile; Done is refused while any is set. */
-export type OutOfScopeSetting = 'aspects' | 'approachLighting' | 'movements';
+export type OutOfScopeSetting = 'aspects' | 'approachLighting';
 
 const DEFAULT_SETTINGS: FacilitySignalSettings = {
   aspects: 3,
   turnoutNotLined: 'stop',
   approachLighting: 'alwaysLit',
+  signalType: 'searchlightTwoLed',
 };
 
 export type BlockSignalsEditorMode = 'create' | 'edit';
@@ -96,6 +111,9 @@ export interface BlockSignalsEditorView {
   readonly error: string | null;
   readonly steps: ReadonlyArray<BlockSignalsStepState>;
   readonly outputHosts: SignalOutputHost[];
+  readonly lampSet: PreviewLampSet | null;
+  /** The lamps of each signal, in display order; empty until a preview arrives. */
+  readonly lamps: readonly SignalLamp[];
   readonly wiringComplete: boolean;
   readonly outOfScopeSettings: OutOfScopeSetting[];
   readonly issues: ComposeIssue[];
@@ -182,7 +200,6 @@ class BlockSignalsEditorStore implements BlockSignalsEditorView {
     const outOfScope = this.outOfScopeSettings;
     switch (id) {
       case 'blocks':
-        if (outOfScope.includes('movements')) return { status: 'needsWork' };
         return { status: this._blocks.length > 0 ? 'complete' : 'todo' };
       case 'aspects':
         return { status: outOfScope.includes('aspects') || outOfScope.includes('approachLighting') ? 'needsWork' : 'complete' };
@@ -198,12 +215,16 @@ class BlockSignalsEditorStore implements BlockSignalsEditorView {
   /** Signal LCC hosts and their outputs as the backend preview reports them. */
   get outputHosts(): SignalOutputHost[] { return this._preview?.outputHosts ?? []; }
 
-  /** Every signal in the preview has a node and two distinct outputs. */
+  /** The chosen type's lamp set; `null` until a preview has given the sets. */
+  get lampSet(): PreviewLampSet | null { return this._preview?.lampSets[this._settings.signalType] ?? null; }
+  get lamps(): readonly SignalLamp[] { return this.lampSet?.lamps ?? []; }
+
+  /** Every signal in the preview has a node and a pin for each of its lamps. */
   get wiringComplete(): boolean {
     const signals = this._preview?.signals ?? [];
     return signals.length > 0 && signals.every((signal) => {
       const choice = this._wiring[signal.signalId];
-      return !!choice && choice.redOutput !== null && choice.greenOutput !== null;
+      return !!choice && this.lamps.every((lamp) => choice.pins[lamp] !== null);
     });
   }
 
@@ -234,14 +255,15 @@ class BlockSignalsEditorStore implements BlockSignalsEditorView {
     if (!choice) items.push({ kind: 'missing', what: 'signalLcc' });
     else {
       // A lamp the board shows on several pins is a blocking issue in its own words, in place of "choose a pin".
-      const mixed = (lamp: 'red' | 'green') =>
-        this._preview?.issues.find((issue) => issue.kind === 'signalLampMixed' && issue.signalId === signalId && issue.lamp === lamp);
-      const redMixed = choice.redOutput === null ? mixed('red') : undefined;
-      const greenMixed = choice.greenOutput === null ? mixed('green') : undefined;
-      if (redMixed?.kind === 'signalLampMixed') items.push({ kind: 'mixed', issue: redMixed });
-      else if (choice.redOutput === null) items.push({ kind: 'missing', what: 'redPin' });
-      if (greenMixed?.kind === 'signalLampMixed') items.push({ kind: 'mixed', issue: greenMixed });
-      else if (choice.greenOutput === null) items.push({ kind: 'missing', what: 'greenPin' });
+      const missing: SignalLamp[] = [];
+      for (const lamp of this.lamps) {
+        if (choice.pins[lamp] !== null) continue;
+        const mixed = this._preview?.issues.find((issue) => issue.kind === 'signalLampMixed' && issue.signalId === signalId && issue.lamp === lamp);
+        if (mixed?.kind === 'signalLampMixed') items.push({ kind: 'mixed', issue: mixed });
+        else missing.push(lamp);
+      }
+      // One item per head, however many of its lamps have no pin.
+      if (missing.length > 0) items.push({ kind: 'missing', what: 'pins', lamps: missing });
     }
     const node = choice ? canonicalizeNodeId(choice.nodeKey) : null;
     for (const issue of this._issues) {
@@ -271,8 +293,7 @@ class BlockSignalsEditorStore implements BlockSignalsEditorView {
       return {
         signalId: signal.signalId,
         nodeKey: choice.nodeKey,
-        redOutput: choice.redOutput as number,
-        greenOutput: choice.greenOutput as number,
+        pins: pickedPins(this.heldPins(choice.pins)),
       };
     });
   }
@@ -285,7 +306,6 @@ class BlockSignalsEditorStore implements BlockSignalsEditorView {
     if (this._settings.approachLighting !== 'alwaysLit' || overrides.some((o) => o.approachLighting !== 'alwaysLit')) {
       found.push('approachLighting');
     }
-    if (this._movements !== 'oneDirection') found.push('movements');
     return found;
   }
 
@@ -325,13 +345,40 @@ class BlockSignalsEditorStore implements BlockSignalsEditorView {
 
   wiringFor(signalId: string): SignalWiringChoice | null { return this._wiring[signalId] ?? null; }
 
+  /**
+   * The picks that hold a pin: those of the chosen type's lamps. A pick kept
+   * for another type's lamp holds none. All are held until a preview gives the
+   * lamps.
+   */
+  private heldPins(pins: SignalWiringChoice['pins']): SignalWiringChoice['pins'] {
+    if (this.lamps.length === 0) return pins;
+    return choicePins(Object.fromEntries(this.lamps.map((lamp) => [lamp, pins[lamp] ?? undefined])));
+  }
+
+  /** A pin that is taken is no longer there to restore: forget the kept picks on it. */
+  private forgetKeptPicks(nodeKey: string, outputs: ReadonlyArray<number>): void {
+    const node = canonicalizeNodeId(nodeKey);
+    const derived = this._preview && new Set(this._preview.signals.map((signal) => signal.signalId));
+    this._wiring = Object.fromEntries(Object.entries(this._wiring).map(([signalId, choice]) => {
+      if (canonicalizeNodeId(choice.nodeKey) !== node) return [signalId, choice];
+      // A signal the edit no longer has (its direction or block was removed) holds no pin.
+      const held = derived && !derived.has(signalId) ? choicePins({}) : this.heldPins(choice.pins);
+      const pins = { ...choice.pins };
+      for (const lamp of Object.keys(pins) as SignalLamp[]) {
+        const pin = pins[lamp];
+        if (held[lamp] === null && pin !== null && outputs.includes(pin)) pins[lamp] = null;
+      }
+      return [signalId, { ...choice, pins }];
+    }));
+  }
+
   pinHolder(signalId: string, nodeKey: string, output: number): PinHolder | null {
     const node = canonicalizeNodeId(nodeKey);
     for (const other of this._preview?.signals ?? []) {
       const choice = this._wiring[other.signalId];
       if (other.signalId === signalId || !choice || canonicalizeNodeId(choice.nodeKey) !== node) continue;
-      if (choice.redOutput === output) return { signalId: other.signalId, name: other.name, lamp: 'red' };
-      if (choice.greenOutput === output) return { signalId: other.signalId, name: other.name, lamp: 'green' };
+      const lamp = this.lamps.find((candidate) => choice.pins[candidate] === output);
+      if (lamp) return { signalId: other.signalId, name: other.name, lamp };
     }
     return null;
   }
@@ -339,27 +386,36 @@ class BlockSignalsEditorStore implements BlockSignalsEditorView {
   /** Choosing a different node clears the pins chosen on the previous one. */
   chooseWiringNode(signalId: string, nodeKey: string): void {
     if (this._wiring[signalId]?.nodeKey === nodeKey) return;
-    this._wiring = { ...this._wiring, [signalId]: { nodeKey, redOutput: null, greenOutput: null } };
+    this._wiring = { ...this._wiring, [signalId]: { nodeKey, pins: choicePins({}) } };
   }
 
   /**
    * Seat a lamp on a pin: a free pin places it, the lamp's own pin clears it,
-   * and the other lamp's pin swaps the two (the other lamp takes this lamp's
-   * old pin, possibly none). A pin another signal in this edit holds is
-   * refused: no stealing.
+   * and a pin of another of the signal's lamps swaps the two (that lamp takes
+   * this lamp's old pin, possibly none). A pin another signal in this edit
+   * holds is refused: no stealing.
    */
-  seatLamp(signalId: string, lamp: 'red' | 'green', output: number): void {
+  seatLamp(signalId: string, lamp: SignalLamp, output: number): void {
     const choice = this._wiring[signalId];
     if (!choice || this.pinHolder(signalId, choice.nodeKey, output)) return;
-    const { assignments } = seatPin(
-      { red: choice.redOutput, green: choice.greenOutput },
-      lamp,
-      output,
-    );
-    this._wiring = {
-      ...this._wiring,
-      [signalId]: { ...choice, redOutput: assignments.red, greenOutput: assignments.green },
-    };
+    const { assignments } = seatPin(this.heldPins(choice.pins), lamp, output);
+    const seated = { ...choice.pins };
+    for (const candidate of Object.keys(assignments) as SignalLamp[]) {
+      if (this.lamps.length === 0 || this.lamps.includes(candidate)) seated[candidate] = assignments[candidate];
+    }
+    this._wiring = { ...this._wiring, [signalId]: { ...choice, pins: seated } };
+    this.forgetKeptPicks(choice.nodeKey, [output]);
+  }
+
+  /**
+   * Seat all of a head's lamps at once, replacing their previous pins. Nothing
+   * changes if another signal in this edit holds any of the pins.
+   */
+  placeHeader(signalId: string, pins: LampPins): void {
+    const choice = this._wiring[signalId];
+    if (!choice || Object.values(pins).some((pin) => this.pinHolder(signalId, choice.nodeKey, pin))) return;
+    this._wiring = { ...this._wiring, [signalId]: { ...choice, pins: { ...choice.pins, ...pins } } };
+    this.forgetKeptPicks(choice.nodeKey, Object.values(pins));
   }
 
   /** Release an untracked owner; the same owner is held once. */
@@ -368,9 +424,9 @@ class BlockSignalsEditorStore implements BlockSignalsEditorView {
   }
 
   /** Release an owner and place the lamp on its (now free) pin in one step. */
-  releaseAndPlace(signalId: string, lamp: 'red' | 'green', owner: ReleasedOwner, output: number): void {
+  releaseAndPlace(signalId: string, lamp: SignalLamp, owner: ReleasedOwner, output: number): void {
     this.releaseOwner(owner);
-    const own = this._wiring[signalId]?.[lamp === 'red' ? 'redOutput' : 'greenOutput'];
+    const own = this._wiring[signalId]?.pins[lamp];
     if (own !== output) this.seatLamp(signalId, lamp, output);
   }
 
@@ -396,7 +452,7 @@ class BlockSignalsEditorStore implements BlockSignalsEditorView {
     this._exitEnd = request.exitEnd;
     this._settings = { ...request.settings };
     this._signalNames = request.signalNames;
-    this._wiring = Object.fromEntries(Object.entries(seed.wiring).map(([id, w]) => [id, { ...w }]));
+    this._wiring = Object.fromEntries(Object.entries(seed.wiring).map(([id, w]) => [id, { ...w, pins: { ...w.pins } }]));
   }
 
   navigate(step: BlockSignalsStep): void {
@@ -411,8 +467,16 @@ class BlockSignalsEditorStore implements BlockSignalsEditorView {
   setEntranceEnd(end: EntranceEnd): void { this._entranceEnd = end; }
   setExitEnd(end: ExitEnd): void { this._exitEnd = end; }
 
-  setSettings(change: Partial<FacilitySignalSettings>): void {
+  setSettings(change: Partial<Omit<FacilitySignalSettings, 'signalType'>>): void {
     this._settings = { ...this._settings, ...change };
+  }
+
+  /**
+   * Every pick is kept, so returning to an earlier type within one edit
+   * restores its pins.
+   */
+  setSignalType(signalType: SignalType): void {
+    this._settings = { ...this._settings, signalType };
   }
 
   /** Give a signal its own settings, or `null` to use the facility's again. */
@@ -539,10 +603,8 @@ class BlockSignalsEditorStore implements BlockSignalsEditorView {
     return Object.entries(this._wiring).map(([signalId, choice]) => ({
       signalId,
       role: 'signal-indication',
-      style: 'two-driver-rg-signal',
-      binding: { kind: 'signalLccRgOutputs', nodeKey: choice.nodeKey },
-      ...(choice.greenOutput !== null ? { greenOutput: choice.greenOutput } : {}),
-      ...(choice.redOutput !== null ? { redOutput: choice.redOutput } : {}),
+      binding: { kind: 'signalLccOutputs', nodeKey: choice.nodeKey },
+      pins: pickedPins(this.heldPins(choice.pins)),
     }));
   }
 

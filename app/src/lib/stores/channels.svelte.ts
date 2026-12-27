@@ -6,7 +6,7 @@ import { deepEqual } from '$lib/utils/deepEqual';
  * Hardware-locality grouping key for the Spec 018 / S3 Channels panel.
  * `connectorInput` channels group per (node, connector); `lampRow` channels
  * group per (node, "direct-lamp-control") so S5's lamp-indicator channels
- * land in their own subsystem row without further changes; `signalLccRgOutputs`
+ * land in their own subsystem row without further changes; `signalLccOutputs`
  * channels group per (node, "signal-lcc") (Spec 020 / E1a).
  */
 export function hardwareGroupKey(channel: InformationChannel): string {
@@ -15,7 +15,7 @@ export function hardwareGroupKey(channel: InformationChannel): string {
       return `${channel.binding.nodeKey}|connector:${channel.binding.connector}`;
     case 'lampRow':
       return `${channel.binding.nodeKey}|direct-lamp-control`;
-    case 'signalLccRgOutputs':
+    case 'signalLccOutputs':
       return `${channel.binding.nodeKey}|signal-lcc`;
   }
 }
@@ -35,8 +35,11 @@ class ChannelsStore {
   private _pendingRenames = $state<Map<string, string>>(new Map());
   /** IDs of baseline channels pending deletion. */
   private _pendingDeletions = $state<Set<string>>(new Set());
-  /** Pending rebinds: channel ID → replacement binding (Spec 020 / E2a). */
-  private _pendingBindings = $state<Map<string, ChannelBinding>>(new Map());
+  /**
+   * Pending rebinds: channel ID → replacement binding (Spec 020 / E2a), with
+   * `style` only when it differs from the saved style (Spec 024 / S5).
+   */
+  private _pendingBindings = $state<Map<string, { binding: ChannelBinding; style?: string }>>(new Map());
   private _loading = $state(false);
 
   /** All channels: baseline (minus deletions) + pending creations, with pending renames applied. */
@@ -48,12 +51,12 @@ class ChannelsStore {
     if (this._pendingRenames.size === 0 && this._pendingBindings.size === 0) return raw;
     return raw.map((ch) => {
       const newName = this._pendingRenames.get(ch.id);
-      const binding = this._pendingBindings.get(ch.id);
-      if (newName === undefined && binding === undefined) return ch;
+      const rebind = this._pendingBindings.get(ch.id);
+      if (newName === undefined && rebind === undefined) return ch;
       return {
         ...ch,
         ...(newName !== undefined ? { name: newName } : {}),
-        ...(binding !== undefined ? { binding } : {}),
+        ...rebind,
       };
     });
   }
@@ -236,8 +239,8 @@ class ChannelsStore {
     for (const [channelId, newName] of this._pendingRenames) {
       deltas.push({ type: 'renameChannel', channelId, newName });
     }
-    for (const [channelId, binding] of this._pendingBindings) {
-      deltas.push({ type: 'setChannelBinding', channelId, binding });
+    for (const [channelId, rebind] of this._pendingBindings) {
+      deltas.push({ type: 'setChannelBinding', channelId, ...rebind });
     }
     for (const channelId of this._pendingDeletions) {
       deltas.push({ type: 'deleteChannel', channelId });
@@ -273,30 +276,33 @@ class ChannelsStore {
   }
 
   /**
-   * Replace a channel's whole binding in-memory (Spec 020 / E2a).
-   * No-op suppression (ADR-0012): equal to the effective binding → nothing
-   * recorded; equal to the saved binding → any pending rebind is dropped.
+   * Replace a channel's whole binding, and optionally its style, in-memory
+   * (Spec 020 / E2a, Spec 024 / S5). An omitted style keeps the current one.
+   * No-op suppression (ADR-0012): equal to the effective binding and style →
+   * nothing recorded; equal to the saved ones → any pending rebind is dropped.
    * A channel still in pending creations is updated in place (its
-   * `createChannel` delta carries the new binding). Returns true when the
-   * effective binding changed.
+   * `createChannel` delta carries the new values). Returns true when the
+   * effective binding or style changed.
    */
-  rebindChannel(id: string, binding: ChannelBinding): boolean {
+  rebindChannel(id: string, binding: ChannelBinding, style?: string): boolean {
     const effective = this.channels.find((ch) => ch.id === id);
     if (!effective) return false;
-    if (deepEqual(effective.binding, binding)) return false;
+    const nextStyle = style ?? effective.style;
+    if (deepEqual(effective.binding, binding) && effective.style === nextStyle) return false;
 
     const creationIdx = this._pendingCreations.findIndex((ch) => ch.id === id);
     if (creationIdx >= 0) {
       const next = this._pendingCreations.slice();
-      next[creationIdx] = { ...next[creationIdx], binding };
+      next[creationIdx] = { ...next[creationIdx], binding, style: nextStyle };
       this._pendingCreations = next;
       return true;
     }
 
     const baseline = this._baseline.find((ch) => ch.id === id);
     const next = new Map(this._pendingBindings);
-    if (baseline && deepEqual(baseline.binding, binding)) next.delete(id);
-    else next.set(id, binding);
+    const styleChanged = baseline?.style !== nextStyle;
+    if (baseline && deepEqual(baseline.binding, binding) && !styleChanged) next.delete(id);
+    else next.set(id, { binding, ...(styleChanged ? { style: nextStyle } : {}) });
     this._pendingBindings = next;
     return true;
   }

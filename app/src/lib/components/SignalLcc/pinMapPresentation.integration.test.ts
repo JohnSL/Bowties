@@ -34,6 +34,9 @@ const panelWiringFactsMock = vi.fn<() => Promise<PanelWiringFacts>>();
 const composePanelMock = vi.fn<() => Promise<ComposePanelResponse>>();
 vi.mock('$lib/api/panels', () => ({ panelWiringFacts: panelWiringFactsMock, composePanel: composePanelMock }));
 
+const { composeFacilityRemoval } = await import('$lib/api/facilities');
+const { syncLayoutDrafts } = await import('$lib/api/layout');
+const { removeFacility } = await import('$lib/orchestration/facilityOrchestrator');
 const { facilitiesStore } = await import('$lib/stores/facilities.svelte');
 const { channelsStore } = await import('$lib/stores/channels.svelte');
 const { mismatchesStore } = await import('$lib/stores/mismatches.svelte');
@@ -48,7 +51,7 @@ const { default: PanelEditor } = await import('$lib/components/Panel/PanelEditor
 
 const ABS = {
   facilityId: 'f-1', templateId: 'automatic-block-signals', name: 'Test', slotBindings: {},
-  blockSignals: { signals: [{ signalId: 'sig-a', name: 'B3 East' }] },
+  blockSignals: { settings: { signalType: 'searchlightTwoLed' }, signals: [{ signalId: 'sig-a', name: 'B3 East' }] },
 } as unknown as Facility;
 const PANEL = {
   facilityId: 'p-1', templateId: 'panel', name: 'Test Panel', slotBindings: {},
@@ -56,7 +59,7 @@ const PANEL = {
 } as unknown as Facility;
 
 /** The ABS signal's red lamp (mast 1) and the Panel's lamp for block B4, both on #8. */
-const MAST: PinClaimant = { kind: 'mast', mast: 1, lamp: 'red', facility: { facilityId: 'f-1', name: 'Test' }, partId: 'sig-a' };
+const MAST: PinClaimant = { kind: 'mast', mast: 1, lamp: 'stop', facility: { facilityId: 'f-1', name: 'Test' }, partId: 'sig-a' };
 const LAMP: PinClaimant = { kind: 'directLamp', row: 8, facility: { facilityId: 'p-1', name: 'Test Panel' }, partId: 'e1' };
 const CLASH: PinClashDto = { facilityId: 'p-1', entryId: 'e1', nodeKey: BOARD_NODE, pin: 8, claimant: MAST };
 
@@ -66,11 +69,7 @@ const OTHER_OF_ABS = 'B4 (Test Panel)';
 const HOST: SignalOutputHost = {
   nodeKey: BOARD_NODE,
   nodeName: 'Signal-LCC',
-  style: {
-    styleId: 'two-driver-rg-signal',
-    bindingKind: 'signalLccRgOutputs',
-    appearances: { stop: ['red'], approach: ['red', 'green'], clear: ['green'] },
-  },
+  styles: ['two-driver-rg-signal'],
   evidence: 'complete',
   outputs: [
     { ordinal: 7, label: '#7 H2-G', owner: null },
@@ -119,17 +118,17 @@ async function openAbsLampPane() {
       facilityId: 'f-1', facilityName: 'Test', direction: 'eastward', movements: 'oneDirection',
       blocks: [{ blockId: 'block:cedar', name: 'Cedar Hill', joinedToPrevious: false, turnouts: [] }],
       entranceEnd: { kind: 'noPlant' }, exitEnd: { kind: 'nothingBeyond' },
-      settings: { aspects: 3, turnoutNotLined: 'stop', approachLighting: 'alwaysLit' },
+      settings: { aspects: 3, turnoutNotLined: 'stop', approachLighting: 'alwaysLit', signalType: 'searchlightTwoLed' },
       signalOverrides: [], signalNames: {}, release: [],
     },
-    wiring: [{ signalId: 'sig-a', nodeKey: BOARD_NODE, redOutput: 8, greenOutput: 7 }],
+    wiring: [{ signalId: 'sig-a', nodeKey: BOARD_NODE, pins: { stop: 8, clear: 7 } }],
   });
   previewBlockSignalsMock.mockResolvedValue({
     ...previewWith([{ ...SIGNAL, signalId: 'sig-a', name: 'B3 East' }]),
     outputHosts: [HOST],
   });
   composeBlockSignalsMock.mockResolvedValue({
-    edits: [], signalResources: [], logicPlacement: [],
+    edits: [], style: 'two-driver-rg-signal', signalResources: [], logicPlacement: [],
     issues: [{
       code: 'outputInUse', signalId: 'sig-a', nodeKey: BOARD_NODE, detail: 'x',
       bindingIssue: { kind: 'signalOutputConflict', signalId: 'sig-a', nodeKey: BOARD_NODE, output: 8, owner: 'Mast 1' },
@@ -143,6 +142,102 @@ async function openAbsLampPane() {
   return screen.getByRole('region', { name: 'Lamps' });
 }
 
+describe("a three-LED facility's yellow pin (Spec 024 / S2)", () => {
+  const LADDER = {
+    facilityId: 'f-y', templateId: 'automatic-block-signals', name: 'Yard Ladder', slotBindings: {},
+    blockSignals: {
+      settings: { signalType: 'searchlightThreeLed' },
+      signals: [{ signalId: 'sig-y', name: 'Yard West', resources: { nodeKey: BOARD_NODE, mast: 2, trackCircuits: [] } }],
+    },
+  } as unknown as Facility;
+  const YELLOW: PinClaimant = {
+    kind: 'mast', mast: 2, lamp: 'approach', facility: { facilityId: 'f-y', name: 'Yard Ladder' }, partId: 'sig-y',
+  };
+  const IN_USE = '#10 H3-Y: Used by Yard West · Yellow (Yard Ladder)';
+
+  /** Stands in for the backend: it holds pin 10 until a draft sync has told it the facility is deleted. */
+  const claimantsOfPin10 = (): PinClaimant[] =>
+    vi.mocked(syncLayoutDrafts).mock.calls.some(([deltas]) =>
+      deltas.some((delta) => delta.type === 'deleteFacility' && delta.facilityId === 'f-y'))
+      ? []
+      : [YELLOW];
+
+  beforeEach(() => {
+    vi.mocked(syncLayoutDrafts).mockClear();
+    facilitiesStore.hydrateBaseline([ABS, PANEL, LADDER]);
+    mismatchesStore.reset();
+    vi.mocked(composeFacilityRemoval).mockResolvedValue({ edits: [], logicPlacement: [], issues: [], claims: [] });
+  });
+
+  async function absPin10() {
+    getFacilityEditSeedMock.mockResolvedValue({
+      kind: 'blockSignals',
+      line: {
+        facilityId: 'f-1', facilityName: 'Test', direction: 'eastward', movements: 'oneDirection',
+        blocks: [{ blockId: 'block:cedar', name: 'Cedar Hill', joinedToPrevious: false, turnouts: [] }],
+        entranceEnd: { kind: 'noPlant' }, exitEnd: { kind: 'nothingBeyond' },
+        settings: { aspects: 3, turnoutNotLined: 'stop', approachLighting: 'alwaysLit', signalType: 'searchlightTwoLed' },
+        signalOverrides: [], signalNames: {}, release: [],
+      },
+      wiring: [{ signalId: 'sig-a', nodeKey: BOARD_NODE, pins: { stop: null, clear: 7 } }],
+    });
+    previewBlockSignalsMock.mockImplementation(async () => ({
+      ...previewWith([{ ...SIGNAL, signalId: 'sig-a', name: 'B3 East' }]),
+      outputHosts: [{
+        ...HOST,
+        outputs: [
+          { ordinal: 7, label: '#7 H2-G', owner: null },
+          { ordinal: 10, label: '#10 H3-Y', owner: claimantsOfPin10().length ? 'Mast 2' : null, claimants: claimantsOfPin10() },
+        ],
+      }],
+    }));
+    await startEditBlockSignalsEditor('f-1');
+    const view = render(BlockSignalsEditor, {
+      props: { view: blockSignalsEditorStore, actions: blockSignalsEditorActions, detectedBlocks: [] },
+    });
+    await fireEvent.click(screen.getByRole('button', { name: /Wiring/ }));
+    return { pin: await screen.findByRole('button', { name: /^#10 H3-Y/ }), view };
+  }
+
+  async function panelPin10() {
+    panelWiringFactsMock.mockImplementation(async () => wiringFacts({ 10: claimantsOfPin10() }));
+    getFacilityEditSeedMock.mockResolvedValue({
+      kind: 'panel', entries: [{ entryId: 'e1', blockId: 'blk-1', blockName: 'B4' }],
+    });
+    composePanelMock.mockResolvedValue({ edits: [], assignments: [], issues: [] });
+    await panelEditorActions.startPanelEdit('p-1');
+    const view = render(PanelEditor, { props: { view: panelEditorStore, actions: panelEditorActions, detectedBlocks: [] } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Next: Wiring' }));
+    await waitFor(() => expect(panelEditorStore.factsLoaded).toBe(true));
+    await fireEvent.click(screen.getByRole('option', { name: /B4/ }));
+    return { pin: screen.getByRole('button', { name: /^#10 H3-Y/ }), view };
+  }
+
+  async function reopenedAfterRemoval(open: () => Promise<{ pin: HTMLElement; view: { unmount: () => void } }>) {
+    const before = await open();
+    expect(before.pin).toHaveAccessibleName(IN_USE);
+    expect(before.pin).toBeDisabled();
+    before.view.unmount();
+    blockSignalsEditorStore.reset();
+    panelEditorStore.reset();
+
+    expect(await removeFacility({ facilityId: 'f-y' })).toEqual({ ok: true });
+    return (await open()).pin;
+  }
+
+  it("is in use in another facility's signal pin map, and free once the facility is removed", async () => {
+    const pin = await reopenedAfterRemoval(absPin10);
+    expect(pin).toHaveAccessibleName('#10 H3-Y: Free');
+    expect(pin).toBeEnabled();
+  });
+
+  it("is in use in the Panel's pin map, and free once the facility is removed", async () => {
+    const pin = await reopenedAfterRemoval(panelPin10);
+    expect(pin).toHaveAccessibleName('#10 H3-Y: Free');
+    expect(pin).toBeEnabled();
+  });
+});
+
 describe('one pin clash, presented the same way in both editors', () => {
   it('the Panel pin map names the ABS lamp by signal, lamp and facility, and its legend has no other-lamp state', async () => {
     await openPanelLampPane();
@@ -151,7 +246,7 @@ describe('one pin clash, presented the same way in both editors', () => {
     );
     expect(screen.getByText('Selected · in conflict')).toBeInTheDocument();
     expect(screen.getByText('Used by another block in this facility')).toBeInTheDocument();
-    expect(screen.queryByText("This signal's other lamp")).toBeNull();
+    expect(screen.queryByText("Another lamp of this signal")).toBeNull();
   });
 
   it('the ABS pin map names the Panel block by block and facility, and its legend has the other-lamp state', async () => {
@@ -161,7 +256,7 @@ describe('one pin clash, presented the same way in both editors', () => {
     );
     expect(screen.getByText('Selected · in conflict')).toBeInTheDocument();
     expect(screen.getByText('Used by another signal in this facility')).toBeInTheDocument();
-    expect(screen.getByText("This signal's other lamp")).toBeInTheDocument();
+    expect(screen.getByText("Another lamp of this signal")).toBeInTheDocument();
   });
 
   it('the PanelCard warning names the other user like the Panel pin map', () => {

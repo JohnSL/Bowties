@@ -118,7 +118,7 @@ extension for the narrowed scope.
   `commands/bowties.rs` derives its projections (config_values, profile_roles,
   synthetic `DiscoveredNode` list for slot walking) directly from
   `LayoutState.saved` + `LayoutState.cdi_xml(key)`.
-- **`node_registry.saved_trees`** — retained as a **load-once seeding cache** for
+- **`node_registry.saved_trees`** — _(deleted 2026-07-04, see that extension)_ retained as a **load-once seeding cache** for
   freshly-spawned proxies. Populated by the same loop in `open_layout_directory`
   that feeds `LayoutState`, so the two cannot drift; consumed exactly once when
   `get_or_create` spawns a `LiveNodeProxy` for a rediscovered node. **Not** a
@@ -234,7 +234,7 @@ OK / Drift / Unknown with file:line evidence.
   duplicate cache of these for save-flow consumption. Audit: grep for
   `cdi_xml: HashMap` / `saved_trees:` / `config_values:` declarations across
   `bowties-core/` and `app/src-tauri/`; the only legitimate matches are
-  `LayoutState`, `node_registry.saved_trees` (proxy-seeding cache; see below), and
+  `LayoutState` and
   `SynthesizedNodeProxy` (placeholder-local CDI; see ADR-0009 amendment).
 - `commands/layout_capture.rs::proxy_snapshot_data` falls back to
   `LayoutState::cdi_xml` when the proxy lacks in-memory CDI bytes. The
@@ -252,13 +252,9 @@ OK / Drift / Unknown with file:line evidence.
   `LayoutState`. Audit: grep `bowties-core/src/node_proxy.rs` for any new `cdi:`
   populating arm on `LiveNodeProxy`; grep for `set_cdi_data` / `set_cdi_parsed` —
   must be zero call sites against `LiveNodeProxy`.
-- `node_registry.saved_trees` is a load-once seeding cache. Populated only by
-  `open_layout_directory` from the same loop that feeds `LayoutState`; read only
-  by `NodeRegistry::get_or_create` to seed a fresh `LiveNodeProxy::config_tree` at
-  spawn time. Not consulted by `save_layout_directory` or any other save-path
-  reader. Audit: grep for `saved_trees` outside `bowties-core/src/node_registry.rs`
-  and `app/src-tauri/src/commands/layout_capture.rs::open_layout_directory`; any
-  other reader is drift.
+- `node_registry` holds no config trees. Trees live only in `LayoutState`. Audit:
+  grep `bowties-core/src/node_registry.rs` for `saved_trees`; any field of that
+  name is drift.
 - `AppState::OfflineBowtieData` is gone. The offline branch of
   `commands/bowties.rs::build_bowtie_catalog_command` derives every projection
   (per-node config values, profile group roles, synthetic `DiscoveredNode` list)

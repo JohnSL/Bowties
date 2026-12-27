@@ -8,10 +8,11 @@ import type { Facility } from '$lib/api/facilities';
 import { nodeTreeStore } from '$lib/stores/nodeTree.svelte';
 import { behaviorTemplatesStore } from '$lib/stores/behaviorTemplates.svelte';
 import type { InformationChannel } from '$lib/api/channels';
-import type { BlockSignalsPreview, BlockSignalsPreviewRequest, ListedBlock, TravelDirection } from '$lib/api/signaling';
+import type { BlockSignalsPreview, BlockSignalsPreviewRequest, ListedBlock, SignalLamp, SignalType, TravelDirection } from '$lib/api/signaling';
 import { effectiveLayoutStore } from '$lib/layout';
 import type { NodeRosterEntry } from '$lib/stores/nodeRoster.svelte';
 import { wiringFacts } from '../Panel/panelEditorTestSupport';
+import { LAMP_SETS } from '../BlockSignals/editorTestSupport';
 
 export type Invoke = Mock<(command: string, args?: unknown) => unknown>;
 export type IpcStubs = Record<string, (args?: unknown) => unknown>;
@@ -65,7 +66,7 @@ export function fakePreview(request: BlockSignalsPreviewRequest): BlockSignalsPr
     });
   }
   const signals = chains.flatMap(({ run, governs, groups: chain }) => chain.map((group, index) => {
-    const signalId = `signal:${request.facilityId}:${group[0].blockId}:${governs}`;
+    const signalId = `signal:${request.facilityId}:${group[0].blockId}:${run}`;
     const last = index === chain.length - 1;
     const turnoutIds = group.flatMap((block) => block.turnouts.map((t) => t.turnoutId));
     const treatAsStop = last && run === 'withList' && request.exitEnd.kind === 'treatAsStop';
@@ -103,6 +104,7 @@ export function fakePreview(request: BlockSignalsPreviewRequest): BlockSignalsPr
     entranceEnd: request.entranceEnd,
     exitEnd: request.exitEnd,
     signals,
+    lampSets: LAMP_SETS,
     capability: { kind: 'incompletePreview', stage: 'unavailable', save: 'unavailable', apply: 'unavailable' },
     issues: request.blocks[0]?.blockId === 'block:river'
       ? [{ kind: 'missingDetectionFacts', blockId: 'block:river', missingStates: ['occupied', 'clear'] }]
@@ -165,8 +167,8 @@ export function fakeEditSeed(args: unknown) {
     },
     wiring: record.signals.flatMap((signal) => {
       const binding = channelsStore.channels.find((c) => c.id === signal.channelId)?.binding;
-      return binding?.kind === 'signalLccRgOutputs'
-        ? [{ signalId: signal.signalId, nodeKey: binding.nodeKey, ...SAVED_BOARD_PINS }]
+      return binding?.kind === 'signalLccOutputs'
+        ? [{ signalId: signal.signalId, nodeKey: binding.nodeKey, pins: signal.run === 'againstList' ? AGAINST_LIST_BOARD_PINS : SAVED_BOARD_PINS[record.settings.signalType] }]
         : [];
     }),
   };
@@ -220,11 +222,7 @@ export const SIGNAL_NODE = '020157000001';
 export const hosts = [{
   nodeKey: SIGNAL_NODE,
   nodeName: 'Signal LCC 1',
-  style: {
-    styleId: 'two-driver-rg-signal',
-    bindingKind: 'signalLccRgOutputs',
-    appearances: { stop: ['red'], approach: ['red', 'green'], clear: ['green'] },
-  },
+  styles: ['two-driver-rg-signal', 'three-lamp-signal'],
   evidence: 'complete',
   outputs: [
     { ordinal: 1, label: '#1 H1-G', owner: null },
@@ -234,9 +232,14 @@ export const hosts = [{
   ],
 }];
 
-/** What compose plans for each wired signal: mast 1 and the lowest Logic, in wiring order. */
-function plannedFor(request: { facilityId: string; wiring: Array<{ signalId: string }> }) {
+/** What compose plans for each wired signal: mast 1 and the lowest Logic, in wiring order, and the type's channel style. */
+function plannedFor(request: {
+  facilityId: string;
+  line: { settings: { signalType: SignalType } };
+  wiring: Array<{ signalId: string }>;
+}) {
   return {
+    style: LAMP_SETS[request.line.settings.signalType].style,
     signalResources: request.wiring.map((w) => ({
       signalId: w.signalId,
       resources: { nodeKey: SIGNAL_NODE, mast: 1, trackCircuits: [] },
@@ -259,7 +262,7 @@ export function signalIpc(
       outputHosts: hosts,
     }),
     compose_block_signals: (args: unknown) => issues().length > 0
-      ? { edits: [], signalResources: [], logicPlacement: [], issues: issues() }
+      ? { edits: [], style: 'two-driver-rg-signal', signalResources: [], logicPlacement: [], issues: issues() }
       : {
         edits: [{ nodeKey: SIGNAL_NODE, space: 253, address: 100, path: 'mast#1', value: { type: 'int', value: editValue() } }],
         ...plannedFor((args as { request: Parameters<typeof plannedFor>[0] }).request),
@@ -404,17 +407,32 @@ export async function wireFirstSignal(editor: HTMLElement) {
 export const SAVED_FACILITY_NAME = 'Cedar Hill — Eastward';
 export const SAVED_FACILITY_ID = 'b01e7a6a-51a3-41d3-a340-b83ca1aa7c34';
 /** The pins the fake board shows for the saved signal (the board owns pins; the binding no longer stores them). */
-const SAVED_BOARD_PINS = { redOutput: 3, greenOutput: 1 };
+const SAVED_BOARD_PINS: Partial<Record<SignalType, Partial<Record<SignalLamp, number>>>> = {
+  searchlightTwoLed: { stop: 3, clear: 1 },
+  searchlightThreeLed: { stop: 3, approach: 2, clear: 1 },
+};
+
+/** The pins of the saved signal that runs against the block list, when the facility has both directions. */
+const AGAINST_LIST_BOARD_PINS: Partial<Record<SignalLamp, number>> = { stop: 2, clear: 4 };
 
 export const SAVED_SIGNAL_CHANNEL_ID = 'f741d85e-a696-4741-b79a-21a857f9d867';
+export const SAVED_AGAINST_CHANNEL_ID = '0c1d5b1e-9a57-4c55-9d0b-6a1f9d3b2a11';
 
 /** The layout check as the backend derives it when the saved signal's board shows `pins` (red/green output numbers). */
-export function layoutCheckWithBoardPins(pins: { red: number; green: number }) {
-  return { mismatches: [], unchecked: [], pinClashes: [], signalBoardPins: { [SAVED_SIGNAL_CHANNEL_ID]: pins } };
+export function layoutCheckWithBoardPins(pins: { stop: number; clear: number }) {
+  const boardPins = [{ lamp: 'stop', pin: pins.stop }, { lamp: 'clear', pin: pins.clear }];
+  return { mismatches: [], unchecked: [], pinClashes: [], signalBoardPins: { [SAVED_SIGNAL_CHANNEL_ID]: boardPins } };
 }
 
-/** The layout as it loads from disk: one saved one-block Automatic Block Signals facility on the Signal LCC (red #3, green #1). */
-export function seedSavedBlockSignals() {
+/**
+ * The layout as it loads from disk: one saved one-block Automatic Block Signals
+ * facility on the Signal LCC (red #3, green #1; three LEDs add yellow #2).
+ * With both directions it has a second, westward signal (red #2, green #4).
+ */
+export function seedSavedBlockSignals(
+  signalType: 'searchlightTwoLed' | 'searchlightThreeLed' = 'searchlightTwoLed',
+  movements: 'oneDirection' | 'bothDirections' = 'oneDirection',
+) {
   const facility = {
     facilityId: SAVED_FACILITY_ID,
     templateId: 'automatic-block-signals',
@@ -426,11 +444,11 @@ export function seedSavedBlockSignals() {
       entranceEnd: { kind: 'noPlant' },
       exitEnd: { kind: 'nothingBeyond' },
       blocks: [{ blockId: 'block:cedar', name: 'Cedar Hill', joinedToPrevious: false, turnouts: [] }],
-      settings: { aspects: 3, turnoutNotLined: 'stop', approachLighting: 'alwaysLit' },
+      settings: { aspects: 3, turnoutNotLined: 'stop', approachLighting: 'alwaysLit', signalType },
       signals: [{
-        signalId: `signal:${SAVED_FACILITY_ID}:block:cedar:eastward`,
+        signalId: `signal:${SAVED_FACILITY_ID}:block:cedar:withList`,
         name: 'Cedar Hill East',
-        protectedBlock: 'block:cedar',
+        run: 'withList', protectedBlock: 'block:cedar',
         channelId: SAVED_SIGNAL_CHANNEL_ID,
         resources: { nodeKey: SIGNAL_NODE, mast: 1, trackCircuits: [] },
       }],
@@ -440,14 +458,29 @@ export function seedSavedBlockSignals() {
     id: SAVED_SIGNAL_CHANNEL_ID,
     name: 'Cedar Hill East',
     role: 'signal-indication',
-    style: 'two-driver-rg-signal',
+    style: LAMP_SETS[signalType].style,
     ownership: 'user-owned',
-    binding: { kind: 'signalLccRgOutputs', nodeKey: SIGNAL_NODE },
+    binding: { kind: 'signalLccOutputs', nodeKey: SIGNAL_NODE },
   } as InformationChannel;
-  channelsStore.hydrateBaseline([...blocks, signalChannel]);
+  const channels = [signalChannel];
+  if (movements === 'bothDirections') {
+    const record = facility.blockSignals!;
+    record.movements = movements;
+    record.signals.push({
+      signalId: `signal:${SAVED_FACILITY_ID}:block:cedar:againstList`,
+      name: 'Cedar Hill West',
+      run: 'againstList', protectedBlock: 'block:cedar',
+      channelId: SAVED_AGAINST_CHANNEL_ID,
+      resources: { nodeKey: SIGNAL_NODE, mast: 2, trackCircuits: [] },
+    });
+    facility.slotBindings.signals.push(SAVED_AGAINST_CHANNEL_ID);
+    channels.push({ ...signalChannel, id: SAVED_AGAINST_CHANNEL_ID, name: 'Cedar Hill West' });
+  }
+  channelsStore.hydrateBaseline([...blocks, ...channels]);
   facilitiesStore.hydrateBaseline([facility], [{
     nodeKey: SIGNAL_NODE,
-    groups: [{ facilityId: SAVED_FACILITY_ID, signalId: `signal:${SAVED_FACILITY_ID}:block:cedar:eastward`, first: 1, length: 1 }],
+    groups: facility.blockSignals!.signals.map((signal, i) => (
+      { facilityId: SAVED_FACILITY_ID, signalId: signal.signalId, first: 1 + i, length: 1 })),
   }]);
 }
 

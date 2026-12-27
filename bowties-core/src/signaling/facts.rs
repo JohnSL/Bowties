@@ -12,8 +12,8 @@ use super::compiler::{
 use super::outputs::output_claimants;
 use super::slots::{node_slot_facts, LeafPathIndex};
 use super::{
-    ReleaseRequest, SignalAppearanceSet, SignalDriver, SignalHardwareEvidence, SignalHardwareFacts,
-    SignalHardwareHost, SignalOutputOwner, SignalStyle,
+    ReleaseRequest, SignalHardwareEvidence, SignalHardwareFacts,
+    SignalHardwareHost, SignalOutputOwner,
 };
 use crate::layout::facilities::{ClaimedSlot, ClaimedSlotKind};
 use crate::layout::state::LayoutState;
@@ -222,13 +222,15 @@ fn signal_hardware_host(
     let profile = profiles
         .get(&make_profile_key(manufacturer, model))
         .and_then(|profile| profile.as_ref())?;
-    let style = profile
+    let styles: Vec<String> = profile
         .styles
         .iter()
-        .find(|style| {
-            style.binding_kind == "signalLccRgOutputs" && style.signal_appearances.is_some()
-        })?;
-    let style = signal_style_from_profile(style).ok()?;
+        .filter(|style| style.binding_kind == "signalLccOutputs")
+        .map(|style| style.style_id.clone())
+        .collect();
+    if styles.is_empty() {
+        return None;
+    }
     let node_name = format!("{} · {}", model, tree.node_id);
     let claimants = output_claimants(tree);
     // Only a structural problem leaves the board unreadable; a pin clash keeps
@@ -237,36 +239,7 @@ fn signal_hardware_host(
         None => (SignalHardwareEvidence::Complete, None, claimants.outputs()),
         Some(detail) => (SignalHardwareEvidence::Invalid, Some(detail.to_string()), Vec::new()),
     };
-    Some(SignalHardwareHost { node_key: node_key.to_string(), node_name, style, evidence, evidence_detail, outputs })
-}
-
-fn signal_style_from_profile(style: &crate::profile::Style) -> Result<SignalStyle, String> {
-    let appearances = style
-        .signal_appearances
-        .as_ref()
-        .ok_or_else(|| format!("Style '{}' has no signal appearance map.", style.style_id))?;
-    let drivers = |values: &[String]| {
-        values
-            .iter()
-            .map(|value| match value.as_str() {
-                "red" => Ok(SignalDriver::Red),
-                "green" => Ok(SignalDriver::Green),
-                _ => Err(format!(
-                    "Style '{}' declares unsupported signal driver '{}'.",
-                    style.style_id, value
-                )),
-            })
-            .collect::<Result<Vec<_>, _>>()
-    };
-    Ok(SignalStyle {
-        style_id: style.style_id.clone(),
-        binding_kind: style.binding_kind.clone(),
-        appearances: SignalAppearanceSet {
-            stop: drivers(&appearances.stop)?,
-            approach: drivers(&appearances.approach)?,
-            clear: drivers(&appearances.clear)?,
-        },
-    })
+    Some(SignalHardwareHost { node_key: node_key.to_string(), node_name, styles, evidence, evidence_detail, outputs })
 }
 
 #[cfg(test)]
@@ -275,6 +248,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
+    use crate::signaling::lamp_set::SignalLamp;
     use crate::layout::channels::ChannelsDocument;
     use crate::layout::facilities::FacilitiesDocument;
     use crate::layout::io::LayoutDirectoryReadData;
@@ -410,6 +384,15 @@ mod tests {
     }
 
     #[test]
+    fn a_host_lists_every_signal_style_its_profile_supports() {
+        let host = host_with_direct_lamp_selection(0);
+        assert_eq!(
+            serde_json::to_value(&host).unwrap()["styles"],
+            serde_json::json!(["two-driver-rg-signal", "three-lamp-signal"]),
+        );
+    }
+
+    #[test]
     fn a_structural_problem_still_makes_the_host_invalid() {
         let host = host_with_direct_lamp_selection(99);
         assert_eq!(host.evidence, SignalHardwareEvidence::Invalid);
@@ -520,8 +503,9 @@ mod tests {
         let signal_id = preview_block_signals(line.clone()).signals[0].signal_id.clone();
         let key = NodeKey::parse(NODE).unwrap();
         compile_block_signals(&CompileInput {
+            layout: Default::default(),
             line,
-            wiring: vec![SignalWiring { signal_id, node_key: NODE.into(), red_output: 3, green_output: 1 }],
+            wiring: vec![SignalWiring { signal_id, node_key: NODE.into(), pins: [(SignalLamp::Stop, 3), (SignalLamp::Clear, 1)].into() }],
             hardware: signal_hardware_facts(trees, &profiles()),
             nodes: vec![node_slot_facts(NODE, &trees[&key], &[])],
             occupancy: vec![BlockOccupancyEvents {

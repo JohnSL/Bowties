@@ -37,7 +37,17 @@ export interface FacilitySignalSettings {
   aspects: AspectCount;
   turnoutNotLined: TurnoutNotLined;
   approachLighting: ApproachLighting;
+  /** The facility's only; a signal cannot override it. */
+  signalType: SignalType;
 }
+
+/** The kind of signal a facility builds; core maps it to a lamp set. */
+export type SignalType =
+  | 'searchlightTwoLed'
+  | 'searchlightThreeLed'
+  | 'colorLight'
+  | 'positionLight'
+  | 'colorPositionLight';
 
 export interface SignalSettings {
   aspects: AspectCount;
@@ -74,10 +84,8 @@ export interface BlockSignalsPreviewRequest {
 export interface SignalBindingSelection {
   signalId: string;
   role: 'signal-indication';
-  style: 'two-driver-rg-signal';
-  binding: Extract<ChannelBinding, { kind: 'signalLccRgOutputs' }>;
-  greenOutput?: number;
-  redOutput?: number;
+  binding: Extract<ChannelBinding, { kind: 'signalLccOutputs' }>;
+  pins: LampPins;
 }
 
 /** An untracked owner named for release; the backend never releases one that is not listed. */
@@ -92,15 +100,8 @@ export type SignalIndication = 'stop' | 'restricting' | 'approach' | 'advanceApp
 export interface SignalOutputHost {
   nodeKey: string;
   nodeName: string;
-  style: {
-    styleId: 'two-driver-rg-signal';
-    bindingKind: 'signalLccRgOutputs';
-    appearances: {
-      stop: Array<'red' | 'green'>;
-      approach: Array<'red' | 'green'>;
-      clear: Array<'red' | 'green'>;
-    };
-  };
+  /** The signal styles the host's outputs can drive. */
+  styles: string[];
   evidence: 'complete' | 'unavailable' | 'invalid';
   evidenceDetail?: string;
   outputs: Array<{
@@ -124,7 +125,7 @@ export interface PinClaimantFacility {
  * `partId` is the facility part (ABS signalId, Panel entryId) the claim belongs to.
  */
 export type PinClaimant =
-  | { kind: 'mast'; mast: number; facility?: PinClaimantFacility; partId?: string; lamp?: 'red' | 'green' }
+  | { kind: 'mast'; mast: number; facility?: PinClaimantFacility; partId?: string; lamp?: SignalLamp }
   | { kind: 'directLamp'; row: number; facility?: PinClaimantFacility; partId?: string; description?: string };
 
 export type NextSignal =
@@ -143,12 +144,15 @@ export type RuleCondition =
   | { kind: 'clearNextAtApproach' }
   | { kind: 'clearNextPermissive' };
 
+/** Which way along the block list a signal governs. */
+export type SignalRun = 'withList' | 'againstList';
+
 export interface SignalPreview {
   signalId: string;
   name: string;
   /** The geographic direction of the movements this signal governs. */
   governs: TravelDirection;
-  run: 'withList' | 'againstList';
+  run: SignalRun;
   entranceBlockId: string;
   /** The blocks in this signal's signal block, in its direction of travel. */
   protectedBlockIds: string[];
@@ -170,7 +174,8 @@ export type ProposalIssue =
   | { kind: 'missingDetectionFacts'; blockId: string; missingStates: string[] }
   | { kind: 'missingHardwareBindings'; requiredBindings: string[] }
   | { kind: 'invalidSignalBinding'; signalId: string; reason: string }
-  | { kind: 'duplicateSignalOutputs'; signalId: string; nodeKey: string; output: number }
+  /** `lamps` are the two picked on the output, in lamp order. */
+  | { kind: 'duplicateSignalOutputs'; signalId: string; nodeKey: string; output: number; lamps: [SignalLamp, SignalLamp] }
   | { kind: 'signalOutputConflict'; signalId: string; nodeKey: string; output: number; owner: string }
   | {
     kind: 'signalOutputHeldBySignal';
@@ -189,9 +194,22 @@ export type ProposalIssue =
   }
   | { kind: 'unsupportedSignalStyle'; signalId: string; style: string; nodeKey: string }
   | { kind: 'unavailableSignalHardware'; signalId: string; reason: string }
-  | { kind: 'signalLampMixed'; signalId: string; lamp: LampColor; pins: LampPinReading[] };
+  | { kind: 'signalLampMixed'; signalId: string; lamp: SignalLamp; pins: LampPinReading[] };
 
-export type LampColor = 'red' | 'green';
+/** A lamp of a signal, named by the aspect it shows on its own. */
+export type SignalLamp = 'stop' | 'approach' | 'clear';
+
+/** The lamps of one signal type, as core's lamp table gives them. */
+export interface PreviewLampSet {
+  /** The channel style a signal of this type is saved as. */
+  style: string;
+  /** In display and wiring order. */
+  lamps: SignalLamp[];
+  appearances: Array<{ indication: SignalIndication; lit: SignalLamp[] }>;
+}
+
+/** The pin chosen for each lamp; a lamp with no pin is absent. */
+export type LampPins = Partial<Record<SignalLamp, number>>;
 
 /** One pin a lamp's rules select on the board, with the aspects that light it there. */
 export interface LampPinReading {
@@ -201,10 +219,8 @@ export interface LampPinReading {
 
 /** How the board shows one lamp: one pin settled, several mixed, none unset. */
 export interface SignalLampPreview {
-  lamp: LampColor;
+  lamp: SignalLamp;
   pins: LampPinReading[];
-  /** The lamp's pin as of the last Save; present only when that reading was settled. */
-  savedPin?: number;
 }
 
 export interface BlockSignalsPreview {
@@ -215,6 +231,7 @@ export interface BlockSignalsPreview {
   entranceEnd: EntranceEnd;
   exitEnd: ExitEnd;
   signals: SignalPreview[];
+  lampSets: Record<SignalType, PreviewLampSet>;
   outputHosts?: SignalOutputHost[];
   /**
    * Every mast outside Bowties that drives a pin on an output host, with the
@@ -246,12 +263,11 @@ export async function previewBlockSignals(
   return invoke<BlockSignalsPreview>('preview_block_signals', { request });
 }
 
-/** The red/green wiring chosen for one signal. */
+/** The wiring chosen for one signal. */
 export interface SignalWiring {
   signalId: string;
   nodeKey: string;
-  redOutput: number;
-  greenOutput: number;
+  pins: LampPins;
 }
 
 /** An unsaved configuration edit, keyed as the draft store keys it. */
@@ -313,7 +329,6 @@ export type ComposeIssueCode =
   | 'aspectEventsMissing'
   | 'noFreeTrackCircuit'
   | 'linkAddressMissing'
-  | 'unsupportedMovements'
   | 'unsupportedEnds'
   | 'unsupportedAspects'
   | 'unsupportedApproachLighting';
@@ -338,6 +353,8 @@ export interface ComposeBlockSignalsResponse {
   signalResources: SignalResourcesEntry[];
   logicPlacement: NodeLogicPlacement[];
   issues: ComposeIssue[];
+  /** The channel style of the facility's signal type, for the channels Done creates. */
+  style: string;
 }
 
 /** Read-only: generates the edits for the caller to stage; writes nothing. */

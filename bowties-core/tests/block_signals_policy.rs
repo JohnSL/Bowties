@@ -2,15 +2,16 @@ use bowties_core::layout::channels::{ChannelBinding, ChannelRole};
 use bowties_core::signaling::{
     preview_block_signals, preview_block_signals_with_hardware, ApproachLighting, BlockSignalsPreview,
     BlockSignalsRequest, EntranceEnd, ExitEnd, Movements, NextSignal, Observation,
-    PlaceholderTurnout, ProposalIssue, RuleCondition, SelectedBlock, SignalAppearance,
-    SignalAppearanceSet, SignalAspectRule, SignalBindingSelection, SignalDriver,
+    PlaceholderTurnout, ProposalIssue, RuleCondition, SelectedBlock,
+    SignalAspectRule, SignalBindingSelection,
     SignalHardwareEvidence, SignalHardwareFacts, SignalHardwareHost, SignalIndication,
-    SignalOutput, SignalOverride, SignalRun, SignalStyle, TravelDirection, TurnoutNotLined,
+    SignalOutput, SignalOverride, SignalRun, TravelDirection, TurnoutNotLined,
 };
+use bowties_core::signaling::lamp_set::SignalLamp;
 use serde_json::json;
 
 const FACILITY: &str = "abs:westbound-main";
-const WEST_YARD_EAST: &str = "signal:abs:westbound-main:block:west-yard:eastward";
+const WEST_YARD_EAST: &str = "signal:abs:westbound-main:block:west-yard:withList";
 
 fn block(block_id: &str, name: &str) -> SelectedBlock {
     SelectedBlock {
@@ -88,9 +89,9 @@ fn derives_one_entrance_signal_per_block_in_travel_order() {
     assert_eq!(
         signal_ids(&preview),
         [
-            "signal:abs:westbound-main:block:cedar:eastward",
-            "signal:abs:westbound-main:block:mill:eastward",
-            "signal:abs:westbound-main:block:river:eastward",
+            "signal:abs:westbound-main:block:cedar:withList",
+            "signal:abs:westbound-main:block:mill:withList",
+            "signal:abs:westbound-main:block:river:withList",
         ]
     );
     assert_eq!(
@@ -103,7 +104,7 @@ fn derives_one_entrance_signal_per_block_in_travel_order() {
         && signal.observation == Observation::Unavailable));
     assert_eq!(
         preview.signals[0].next,
-        NextSignal::Signal { signal_id: "signal:abs:westbound-main:block:mill:eastward".to_string() }
+        NextSignal::Signal { signal_id: "signal:abs:westbound-main:block:mill:withList".to_string() }
     );
     assert_eq!(rules(&preview, 0), next_at_stop_rules());
     assert_eq!(preview.signals[2].next, NextSignal::NothingBeyond);
@@ -121,7 +122,7 @@ fn keeps_signal_identity_across_renames_and_scopes_it_to_the_facility() {
     renamed.facility_name = "Arrival route".to_string();
     renamed
         .signal_names
-        .insert("signal:abs:westbound-main:block:mill:eastward".to_string(), "Mill home".to_string());
+        .insert("signal:abs:westbound-main:block:mill:withList".to_string(), "Mill home".to_string());
     let renamed = preview_block_signals(renamed);
     let mut other = request(three_blocks());
     other.facility_id = "abs:yard-arrival".to_string();
@@ -146,9 +147,9 @@ fn reversing_the_direction_keeps_the_list_and_governs_the_other_way() {
     assert_eq!(
         signal_ids(&preview),
         [
-            "signal:abs:westbound-main:block:cedar:westward",
-            "signal:abs:westbound-main:block:mill:westward",
-            "signal:abs:westbound-main:block:river:westward",
+            "signal:abs:westbound-main:block:cedar:withList",
+            "signal:abs:westbound-main:block:mill:withList",
+            "signal:abs:westbound-main:block:river:withList",
         ]
     );
     assert_eq!(preview.signals[0].name, "Cedar Hill West");
@@ -165,8 +166,8 @@ fn joined_blocks_share_one_signal_that_protects_every_block_and_turnout_in_them(
     assert_eq!(
         signal_ids(&preview),
         [
-            "signal:abs:westbound-main:block:cedar:eastward",
-            "signal:abs:westbound-main:block:river:eastward",
+            "signal:abs:westbound-main:block:cedar:withList",
+            "signal:abs:westbound-main:block:river:withList",
         ]
     );
     let first = &preview.signals[0];
@@ -208,10 +209,10 @@ fn both_directions_add_a_reverse_chain_entering_each_signal_block_from_its_far_e
     assert_eq!(
         signal_ids(&preview),
         [
-            "signal:abs:westbound-main:block:cedar:eastward",
-            "signal:abs:westbound-main:block:mill:eastward",
-            "signal:abs:westbound-main:block:river:westward",
-            "signal:abs:westbound-main:block:cedar:westward",
+            "signal:abs:westbound-main:block:cedar:withList",
+            "signal:abs:westbound-main:block:mill:withList",
+            "signal:abs:westbound-main:block:river:againstList",
+            "signal:abs:westbound-main:block:cedar:againstList",
         ]
     );
     let back_first = &preview.signals[2];
@@ -222,7 +223,7 @@ fn both_directions_add_a_reverse_chain_entering_each_signal_block_from_its_far_e
     assert_eq!(back_first.turnout_ids, ["turnout:mill-2", "turnout:mill-1"]);
     assert_eq!(
         back_first.next,
-        NextSignal::Signal { signal_id: "signal:abs:westbound-main:block:cedar:westward".to_string() }
+        NextSignal::Signal { signal_id: "signal:abs:westbound-main:block:cedar:againstList".to_string() }
     );
     assert_eq!(
         preview.signals[3].next,
@@ -339,12 +340,12 @@ fn restricting_policy_changes_the_turnout_rule_and_turnouts_report_no_position_s
 fn a_signal_override_replaces_the_facility_settings_for_that_signal_only() {
     let mut custom = request(three_blocks());
     custom.signal_overrides.push(SignalOverride {
-        signal_id: "signal:abs:westbound-main:block:mill:eastward".to_string(),
+        signal_id: "signal:abs:westbound-main:block:mill:withList".to_string(),
         aspects: 2,
         approach_lighting: ApproachLighting::WhenApproached,
     });
     custom.signal_overrides.push(SignalOverride {
-        signal_id: "signal:abs:westbound-main:block:gone:eastward".to_string(),
+        signal_id: "signal:abs:westbound-main:block:gone:withList".to_string(),
         aspects: 2,
         approach_lighting: ApproachLighting::AlwaysLit,
     });
@@ -436,29 +437,50 @@ fn marks_a_preview_incomplete_with_one_missing_binding_issue_until_hardware_is_b
     );
 }
 
-// ---- S2 hardware projection -------------------------------------------------
+#[test]
+fn every_preview_carries_the_lamp_set_of_every_signal_type() {
+    let preview = preview_block_signals(request(vec![]));
+    assert!(preview.signals.is_empty() && preview.output_hosts.is_empty());
 
-fn two_driver_rg_style() -> SignalStyle {
-    SignalStyle {
-        style_id: "two-driver-rg-signal".to_string(),
-        binding_kind: "signalLccRgOutputs".to_string(),
-        appearances: SignalAppearanceSet {
-            stop: vec![SignalDriver::Red],
-            approach: vec![SignalDriver::Red, SignalDriver::Green],
-            clear: vec![SignalDriver::Green],
-        },
-    }
+    let two_led = serde_json::json!({
+        "style": "two-driver-rg-signal",
+        "lamps": ["stop", "clear"],
+        "appearances": [
+            { "indication": "stop", "lit": ["stop"] },
+            { "indication": "approach", "lit": ["stop", "clear"] },
+            { "indication": "clear", "lit": ["clear"] },
+        ],
+    });
+    let three_lamp = serde_json::json!({
+        "style": "three-lamp-signal",
+        "lamps": ["stop", "approach", "clear"],
+        "appearances": [
+            { "indication": "stop", "lit": ["stop"] },
+            { "indication": "approach", "lit": ["approach"] },
+            { "indication": "clear", "lit": ["clear"] },
+        ],
+    });
+    assert_eq!(
+        serde_json::to_value(&preview).unwrap()["lampSets"],
+        serde_json::json!({
+            "searchlightTwoLed": two_led,
+            "searchlightThreeLed": three_lamp,
+            "colorLight": three_lamp,
+            "positionLight": three_lamp,
+            "colorPositionLight": three_lamp,
+        }),
+    );
 }
+
+// ---- S2 hardware projection -------------------------------------------------
 
 fn rg_request(green_output: u32, red_output: u32) -> BlockSignalsRequest {
     BlockSignalsRequest {
         bindings: vec![SignalBindingSelection {
             signal_id: WEST_YARD_EAST.to_string(),
             role: ChannelRole::SignalIndication,
-            style: "two-driver-rg-signal".to_string(),
-            binding: ChannelBinding::SignalLccRgOutputs { node_key: "05010101FF000101".to_string() },
-            green_output: Some(green_output),
-            red_output: Some(red_output),
+            binding: ChannelBinding::SignalLccOutputs { node_key: "05010101FF000101".to_string() },
+            pins: [(SignalLamp::Stop, red_output), (SignalLamp::Clear, green_output)].into(),
         }],
         ..request(vec![block("block:west-yard", "West Yard")])
     }
@@ -469,7 +491,7 @@ fn complete_rg_facts(outputs: Vec<SignalOutput>) -> SignalHardwareFacts {
         hosts: vec![SignalHardwareHost {
             node_key: "05010101FF000101".to_string(),
             node_name: "West Signal-LCC".to_string(),
-            style: two_driver_rg_style(),
+            styles: vec!["two-driver-rg-signal".to_string()],
             evidence: SignalHardwareEvidence::Complete,
             evidence_detail: None,
             outputs,
@@ -486,7 +508,7 @@ fn free_outputs() -> Vec<SignalOutput> {
 
 #[test]
 fn projects_a_typed_rg_signal_binding_through_the_shared_hardware_style() {
-    let preview = preview_block_signals_with_hardware(rg_request(1, 2), complete_rg_facts(free_outputs()));
+    let preview = preview_block_signals_with_hardware(rg_request(1, 2), &Default::default(), complete_rg_facts(free_outputs()));
 
     assert!(preview.issues.is_empty(), "a complete compatible host validates the typed choice");
     let display = preview.signals[0]
@@ -495,18 +517,6 @@ fn projects_a_typed_rg_signal_binding_through_the_shared_hardware_style() {
         .expect("the selected signal receives the profile-backed display projection");
     assert_eq!(display.role, ChannelRole::SignalIndication);
     assert_eq!(display.style, "two-driver-rg-signal");
-    assert_eq!(
-        display.appearances,
-        vec![
-            SignalAppearance { indication: SignalIndication::Stop, outputs: vec![SignalDriver::Red] },
-            SignalAppearance {
-                indication: SignalIndication::Approach,
-                outputs: vec![SignalDriver::Red, SignalDriver::Green],
-            },
-            SignalAppearance { indication: SignalIndication::Clear, outputs: vec![SignalDriver::Green] },
-        ],
-        "the shared style, not independent lamp semantics, defines Stop/Approach/Clear appearances",
-    );
     assert_eq!(preview.output_hosts.len(), 1);
     assert_eq!(preview.capability, bowties_core::signaling::ProposalCapability::IncompletePreview {
         stage: bowties_core::signaling::ProposalActionAvailability::Unavailable,
@@ -517,7 +527,7 @@ fn projects_a_typed_rg_signal_binding_through_the_shared_hardware_style() {
 
 #[test]
 fn rejects_duplicate_red_and_green_output_choices_before_any_claim_exists() {
-    let preview = preview_block_signals_with_hardware(rg_request(1, 1), complete_rg_facts(free_outputs()));
+    let preview = preview_block_signals_with_hardware(rg_request(1, 1), &Default::default(), complete_rg_facts(free_outputs()));
 
     assert_eq!(
         preview.issues,
@@ -525,6 +535,7 @@ fn rejects_duplicate_red_and_green_output_choices_before_any_claim_exists() {
             signal_id: WEST_YARD_EAST.to_string(),
             node_key: "05010101FF000101".to_string(),
             output: 1,
+            lamps: [SignalLamp::Stop, SignalLamp::Clear],
         }],
     );
 }
@@ -533,6 +544,7 @@ fn rejects_duplicate_red_and_green_output_choices_before_any_claim_exists() {
 fn rejects_an_output_that_is_not_in_the_authoritative_host_configuration() {
     let preview = preview_block_signals_with_hardware(
         rg_request(1, 99),
+        &Default::default(),
         complete_rg_facts(vec![
             SignalOutput { ordinal: 1, label: "#1 H1-G".to_string(), owner: None, facility: None, contested_by: Vec::new(), pin_claimants: Vec::new() },
             SignalOutput { ordinal: 2, label: "#2 H1-R".to_string(), owner: None, facility: None, contested_by: Vec::new(), pin_claimants: Vec::new() },
@@ -554,9 +566,9 @@ fn rejects_a_style_that_the_selected_host_does_not_declare() {
         SignalOutput { ordinal: 1, label: "#1 H1-G".to_string(), owner: None, facility: None, contested_by: Vec::new(), pin_claimants: Vec::new() },
         SignalOutput { ordinal: 2, label: "#2 H1-R".to_string(), owner: None, facility: None, contested_by: Vec::new(), pin_claimants: Vec::new() },
     ]);
-    facts.hosts[0].style.style_id = "single-led-direct-lamp".to_string();
+    facts.hosts[0].styles = vec!["three-lamp-signal".to_string()];
 
-    let preview = preview_block_signals_with_hardware(rg_request(1, 2), facts);
+    let preview = preview_block_signals_with_hardware(rg_request(1, 2), &Default::default(), facts);
 
     assert_eq!(
         preview.issues,
@@ -579,7 +591,7 @@ fn keeps_a_valid_editor_choice_but_reports_unavailable_hardware_evidence() {
         "West Signal-LCC configuration evidence is unavailable in this layout.".to_string(),
     );
 
-    let preview = preview_block_signals_with_hardware(rg_request(1, 2), facts);
+    let preview = preview_block_signals_with_hardware(rg_request(1, 2), &Default::default(), facts);
 
     assert_eq!(
         preview.issues,
@@ -596,6 +608,7 @@ fn keeps_a_valid_editor_choice_but_reports_unavailable_hardware_evidence() {
 fn reports_insufficient_current_output_capacity_from_complete_configuration() {
     let preview = preview_block_signals_with_hardware(
         rg_request(1, 2),
+        &Default::default(),
         complete_rg_facts(vec![
             SignalOutput { ordinal: 1, label: "#1 H1-G".to_string(), owner: None, facility: None, contested_by: Vec::new(), pin_claimants: Vec::new() },
             SignalOutput {
@@ -624,6 +637,7 @@ fn reports_insufficient_current_output_capacity_from_complete_configuration() {
 fn reports_the_current_owner_of_a_selected_conflicting_output() {
     let preview = preview_block_signals_with_hardware(
         rg_request(1, 2),
+        &Default::default(),
         complete_rg_facts(vec![
             SignalOutput { ordinal: 1, label: "#1 H1-G".to_string(), owner: None, facility: None, contested_by: Vec::new(), pin_claimants: Vec::new() },
             SignalOutput {
@@ -653,17 +667,16 @@ fn reports_the_current_owner_of_a_selected_conflicting_output() {
 
 mod lamps_follow_the_board {
     use super::*;
-    use bowties_core::signaling::compiler::{SignalAspect, SignalLamp};
+    use bowties_core::signaling::compiler::SignalAspect;
     use bowties_core::signaling::outputs::LampPin;
-    use bowties_core::signaling::{SavedSignalBoard, SignalLampRecord, SignalOutputOwner};
+    use bowties_core::signaling::{LayoutSignalFacts, SavedSignalBoard, SignalLampRecord, SignalOutputOwner};
 
     const BOARD: &str = "05010101FF000101";
 
-    fn lamp(lamp: SignalLamp, pins: Vec<(u32, Vec<SignalAspect>)>, saved_pin: Option<u32>) -> SignalLampRecord {
+    fn lamp(lamp: SignalLamp, pins: Vec<(u32, Vec<SignalAspect>)>) -> SignalLampRecord {
         SignalLampRecord {
             lamp,
             pins: pins.into_iter().map(|(pin, aspects)| LampPin { pin, aspects }).collect(),
-            saved_pin,
         }
     }
 
@@ -671,12 +684,17 @@ mod lamps_follow_the_board {
         SavedSignalBoard { signal_id: WEST_YARD_EAST.to_string(), node_key: BOARD.to_string(), mast, lamps }
     }
 
-    fn request_with(green: Option<u32>, red: Option<u32>, boards: Vec<SavedSignalBoard>) -> BlockSignalsRequest {
+    fn request_with(
+        green: Option<u32>,
+        red: Option<u32>,
+        boards: Vec<SavedSignalBoard>,
+    ) -> (BlockSignalsRequest, LayoutSignalFacts) {
         let mut request = rg_request(0, 0);
-        request.bindings[0].green_output = green;
-        request.bindings[0].red_output = red;
-        request.signal_boards = boards;
-        request
+        request.bindings[0].pins = [(SignalLamp::Stop, red), (SignalLamp::Clear, green)]
+            .into_iter()
+            .filter_map(|(lamp, pin)| Some((lamp, pin?)))
+            .collect();
+        (request, LayoutSignalFacts { signal_boards: boards, ..Default::default() })
     }
 
     fn held(ordinal: u32, owner: SignalOutputOwner) -> SignalOutput {
@@ -697,20 +715,19 @@ mod lamps_follow_the_board {
     #[test]
     fn a_lamp_with_no_pick_that_the_board_shows_on_several_pins_is_a_blocking_mixed_issue() {
         let mixed_red = lamp(
-            SignalLamp::Red,
+            SignalLamp::Stop,
             vec![(8, vec![SignalAspect::Stop]), (10, vec![SignalAspect::Approach])],
-            Some(10),
         );
-        let settled_green = lamp(SignalLamp::Green, vec![(1, vec![SignalAspect::Clear])], Some(1));
-        let request = request_with(Some(1), None, vec![board(1, vec![mixed_red.clone(), settled_green])]);
+        let settled_green = lamp(SignalLamp::Clear, vec![(1, vec![SignalAspect::Clear])]);
+        let (request, layout) = request_with(Some(1), None, vec![board(1, vec![mixed_red.clone(), settled_green])]);
 
-        let preview = preview_block_signals_with_hardware(request, complete_rg_facts(free_outputs()));
+        let preview = preview_block_signals_with_hardware(request, &layout, complete_rg_facts(free_outputs()));
 
         assert_eq!(
             preview.issues,
             vec![ProposalIssue::SignalLampMixed {
                 signal_id: WEST_YARD_EAST.to_string(),
-                lamp: SignalLamp::Red,
+                lamp: SignalLamp::Stop,
                 pins: mixed_red.pins.clone(),
             }],
             "the mixed lamp is reported with its pins and aspects, and no other missing-pin issue",
@@ -721,7 +738,7 @@ mod lamps_follow_the_board {
             json!({
                 "kind": "signalLampMixed",
                 "signalId": WEST_YARD_EAST,
-                "lamp": "red",
+                "lamp": "stop",
                 "pins": [
                     {"pin": 8, "aspects": ["stop"]},
                     {"pin": 10, "aspects": ["approach"]},
@@ -733,13 +750,12 @@ mod lamps_follow_the_board {
     #[test]
     fn picking_a_pin_for_the_mixed_lamp_clears_the_mixed_issue() {
         let mixed_red = lamp(
-            SignalLamp::Red,
+            SignalLamp::Stop,
             vec![(8, vec![SignalAspect::Stop]), (10, vec![SignalAspect::Approach])],
-            None,
         );
-        let request = request_with(Some(1), Some(2), vec![board(1, vec![mixed_red])]);
+        let (request, layout) = request_with(Some(1), Some(2), vec![board(1, vec![mixed_red])]);
 
-        let preview = preview_block_signals_with_hardware(request, complete_rg_facts(free_outputs()));
+        let preview = preview_block_signals_with_hardware(request, &layout, complete_rg_facts(free_outputs()));
 
         assert!(preview.issues.is_empty(), "{:?}", preview.issues);
     }
@@ -748,9 +764,9 @@ mod lamps_follow_the_board {
     fn a_pin_held_by_another_facilitys_part_or_an_outside_owner_is_a_conflict() {
         // Mast 2 (another mast) and Direct lamp 1 (outside Bowties) hold both pins.
         let outputs = vec![held(1, SignalOutputOwner::Mast(2)), held(2, SignalOutputOwner::DirectLamp(1)), free(3), free(4)];
-        let request = request_with(Some(1), Some(2), vec![board(1, vec![])]);
+        let (request, layout) = request_with(Some(1), Some(2), vec![board(1, vec![])]);
 
-        let preview = preview_block_signals_with_hardware(request, complete_rg_facts(outputs));
+        let preview = preview_block_signals_with_hardware(request, &layout, complete_rg_facts(outputs));
 
         assert_eq!(
             preview.issues,
@@ -774,24 +790,24 @@ mod lamps_follow_the_board {
     #[test]
     fn the_facilitys_own_mast_holding_its_own_pins_is_not_a_conflict_in_the_preview() {
         let outputs = vec![held(1, SignalOutputOwner::Mast(1)), held(2, SignalOutputOwner::Mast(1)), free(3)];
-        let request = request_with(Some(1), Some(2), vec![board(1, vec![])]);
+        let (request, layout) = request_with(Some(1), Some(2), vec![board(1, vec![])]);
 
-        let preview = preview_block_signals_with_hardware(request, complete_rg_facts(outputs));
+        let preview = preview_block_signals_with_hardware(request, &layout, complete_rg_facts(outputs));
 
         assert!(preview.issues.is_empty(), "{:?}", preview.issues);
     }
 
     #[test]
-    fn the_preview_ships_each_lamps_board_pins_and_saved_pin_per_signal() {
-        let red = lamp(SignalLamp::Red, vec![(8, vec![SignalAspect::Stop, SignalAspect::Approach])], Some(10));
-        let request = request_with(Some(1), Some(8), vec![board(1, vec![red.clone()])]);
+    fn the_preview_ships_each_lamps_board_pins_per_signal() {
+        let red = lamp(SignalLamp::Stop, vec![(8, vec![SignalAspect::Stop, SignalAspect::Approach])]);
+        let (request, layout) = request_with(Some(1), Some(8), vec![board(1, vec![red.clone()])]);
 
-        let preview = preview_block_signals_with_hardware(request, complete_rg_facts(free_outputs()));
+        let preview = preview_block_signals_with_hardware(request, &layout, complete_rg_facts(free_outputs()));
 
         assert_eq!(preview.signals[0].lamps, vec![red]);
         assert_eq!(
             serde_json::to_value(&preview.signals[0].lamps).unwrap(),
-            json!([{"lamp": "red", "pins": [{"pin": 8, "aspects": ["stop", "approach"]}], "savedPin": 10}])
+            json!([{"lamp": "stop", "pins": [{"pin": 8, "aspects": ["stop", "approach"]}]}])
         );
     }
 }

@@ -12,8 +12,8 @@ are kept for reference only.
 | `manifest.yaml` | Layout identity and the folder's schema version | `schemaVersion` (integer), checked on open |
 | `bowties.yaml` | Bowtie names, tags and role classifications | — |
 | `event-names.yaml` | User event names | — |
-| `channels.yaml` | Information Channels | `schemaVersion` `"2.0"`, not checked on open |
-| `facilities.yaml` | Facilities, slot bindings, and the Automatic Block Signals record (`blockSignals`) | `schemaVersion` `"2.0"`, not checked on open |
+| `channels.yaml` | Information Channels | `schemaVersion` `"3.0"`, not checked on open |
+| `facilities.yaml` | Facilities, slot bindings, and the Automatic Block Signals (`blockSignals`) and Panel (`panel`) records | `schemaVersion` `"4.0"`, not checked on open |
 | `offline-changes.yaml` | Offline Changes waiting for the Sync Panel | — |
 | `nodes/` | Per-node snapshots | — |
 | `cdi/` | Cached CDI files | — |
@@ -24,7 +24,7 @@ camelCase. Facilities without an Automatic Block Signals record omit the
 
 ## Version policy (ADR-0005, 2026-11-22 extension)
 
-- `manifest.yaml` `schemaVersion` is `LAYOUT_SCHEMA_VERSION` (currently **5**)
+- `manifest.yaml` `schemaVersion` is `LAYOUT_SCHEMA_VERSION` (currently **7**)
   in `bowties-core/src/layout/manifest.rs`. `OLDEST_SUPPORTED_LAYOUT_SCHEMA_VERSION`
   is **4**.
 - Opening a layout accepts any manifest version from the oldest supported one
@@ -38,11 +38,13 @@ camelCase. Facilities without an Automatic Block Signals record omit the
 - No migration code while Bowties is pre-1.0 unless a slice needs one. Older
   documents must still deserialize through serde defaults.
 - Tests: `bowties-core/src/layout/manifest.rs` (unit) and
-  `bowties-core/tests/block_signals_layout_roundtrip.rs` (version 4 opens,
-  version 6 refused through the real open path, version 5 roundtrip).
+  `bowties-core/tests/block_signals_layout_roundtrip.rs` (older
+  versions open, a newer one is refused through the real open path, roundtrips).
 
 | Manifest version | Change |
 |------------------|--------|
+| 7 | Automatic Block Signals settings carry `signalType`, and channels may use the `three-lamp-signal` style; the signal binding kind `signalLccRgOutputs` is written as `signalLccOutputs`, and the old name still opens; `facilities.yaml` `schemaVersion` "4.0" and `channels.yaml` "3.0" (Spec 024 S2); each signal record also saves `run` (with or against the block list), and a missing `run` reads as with the list (Spec 024 S7) |
+| 6 | Facilities may carry a Panel record; `facilities.yaml` `schemaVersion` "3.0" (Spec 021 S1) |
 | 5 | Facilities may carry an Automatic Block Signals record; `facilities.yaml` `schemaVersion` "2.0" (Spec 020 E1a) |
 | 4 | Oldest version this build opens |
 

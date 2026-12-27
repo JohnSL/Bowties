@@ -54,9 +54,9 @@ describe('effectiveLayoutStore mismatch reads (Spec 022 / S6)', () => {
   });
 
   it('exposes a signal channel\'s board pins by channel id', () => {
-    mismatchesStore.replace({ mismatches: [], unchecked: [], pinClashes: [], signalBoardPins: { 'ch-sig': { red: 8 } } }, 1);
+    mismatchesStore.replace({ mismatches: [], unchecked: [], pinClashes: [], signalBoardPins: { 'ch-sig': [{ lamp: 'stop', pin: 8 }, { lamp: 'clear', pin: null }] } }, 1);
 
-    expect(effectiveLayoutStore.signalBoardPins('ch-sig')).toEqual({ red: 8 });
+    expect(effectiveLayoutStore.signalBoardPins('ch-sig')).toEqual([{ lamp: 'stop', pin: 8 }, { lamp: 'clear', pin: null }]);
     expect(effectiveLayoutStore.signalBoardPins('ch-other')).toBeUndefined();
   });
 
@@ -165,7 +165,7 @@ describe('effectiveLayoutStore mismatch reads (Spec 022 / S6)', () => {
     const PIN_MAP = [{ value: 8, label: '#8 H2-L' }, { value: 10, label: '#10 H3-Y' }];
     const abs = (facilityId = 'f-1') => ({
       facilityId, templateId: 'automatic-block-signals', name: 'Main ABS', slotBindings: {},
-      blockSignals: { signals: [{ signalId: 'sig-a', name: 'B3 East' }] },
+      blockSignals: { settings: { signalType: 'searchlightTwoLed' }, signals: [{ signalId: 'sig-a', name: 'B3 East' }] },
     }) as any;
     const panel = () => ({
       facilityId: 'f-2', templateId: 'panel', name: 'Yard', slotBindings: {},
@@ -214,12 +214,12 @@ describe('effectiveLayoutStore mismatch reads (Spec 022 / S6)', () => {
 
     it('names the field by the domain role the emit stage set, not by its CDI label', () => {
       mismatchesStore.replace({ mismatches: [drift({
-        owner: { kind: 'facility', facilityId: 'f-1', name: 'Main ABS', partId: 'sig-a', role: { kind: 'signalLamp', lamp: 'red', lampIndex: 1, aspect: 'stop' } },
+        owner: { kind: 'facility', facilityId: 'f-1', name: 'Main ABS', partId: 'sig-a', role: { kind: 'signalLamp', lamp: 'stop', lampIndex: 1, aspect: 'stop' } },
       })], unchecked: [], pinClashes: [] }, 1);
 
-      expect(effectiveLayoutStore.facilityWarnings('f-1')[0]).toMatchObject({ kind: 'mismatch', label: 'Red lamp · Stop', role: { kind: 'signalLamp', lamp: 'red', lampIndex: 1, aspect: 'stop' }, partId: 'sig-a' });
+      expect(effectiveLayoutStore.facilityWarnings('f-1')[0]).toMatchObject({ kind: 'mismatch', label: 'Red lamp · Stop', role: { kind: 'signalLamp', lamp: 'stop', lampIndex: 1, aspect: 'stop' }, partId: 'sig-a' });
       expect(effectiveLayoutStore.mismatchFieldLabel(drift({
-        owner: { kind: 'facility', facilityId: 'f-1', name: 'Main ABS', role: { kind: 'signalLamp', lamp: 'red', lampIndex: 1, aspect: 'stop' } },
+        owner: { kind: 'facility', facilityId: 'f-1', name: 'Main ABS', role: { kind: 'signalLamp', lamp: 'stop', lampIndex: 1, aspect: 'stop' } },
       }))).toBe('Red lamp · Stop');
     });
 
@@ -241,7 +241,7 @@ describe('effectiveLayoutStore mismatch reads (Spec 022 / S6)', () => {
 
     it('describes pin clashes by structured claimant, its resolved part name and the board pin label', () => {
       const clash = (claimant: any) => ({ facilityId: 'f-2', entryId: 'e1', nodeKey: NODE, pin: 8, claimant });
-      const mast = { kind: 'mast', mast: 1, facility: { facilityId: 'f-1', name: 'Main ABS' }, partId: 'sig-a', lamp: 'red' };
+      const mast = { kind: 'mast', mast: 1, facility: { facilityId: 'f-1', name: 'Main ABS' }, partId: 'sig-a', lamp: 'stop' };
       const outside = { kind: 'directLamp', row: 4, description: 'Yard lamp' };
       mismatchesStore.replace({ mismatches: [], unchecked: [], pinClashes: [clash(mast), clash(outside)] }, 1);
 
@@ -255,6 +255,25 @@ describe('effectiveLayoutStore mismatch reads (Spec 022 / S6)', () => {
       expect(effectiveLayoutStore.claimantPartName({ kind: 'mast', mast: 1, facility: { facilityId: 'f-1', name: 'Main ABS' }, partId: 'nope' })).toBeNull();
       expect(effectiveLayoutStore.claimantPartName({ kind: 'mast', mast: 1, partId: 'sig-a' })).toBeNull();
       expect(effectiveLayoutStore.claimantPartName({ kind: 'directLamp', row: 1, facility: { facilityId: 'zz', name: 'X' }, partId: 'sig-a' })).toBeNull();
+    });
+
+    it("names a claimant's lamp and a warning's lamp from the owning facility's signal type, not the warned one's", () => {
+      const position = { ...abs('f-3'), name: 'East Signals' };
+      position.blockSignals = { settings: { signalType: 'positionLight' }, signals: [{ signalId: 'sig-p', name: 'B1 East' }] };
+      facilitiesStore.hydrateBaseline([abs(), panel(), position]);
+      const claimant = { kind: 'mast' as const, mast: 1, facility: { facilityId: 'f-3', name: 'East Signals' }, partId: 'sig-p', lamp: 'stop' as const };
+      mismatchesStore.replace({
+        mismatches: [drift({ owner: { kind: 'facility', facilityId: 'f-3', name: 'East Signals', partId: 'sig-p', role: { kind: 'signalLamp', lamp: 'stop', lampIndex: 1, aspect: 'stop' } } })],
+        pinClashes: [{ facilityId: 'f-2', entryId: 'e1', nodeKey: NODE, pin: 8, claimant }],
+        unchecked: [{ facilityId: 'f-3', name: 'East Signals', nodeKeys: [NODE], reason: 'signalLampMixed', detail: 'd', partId: 'sig-p', lamp: 'stop' }],
+      }, 1);
+
+      expect(effectiveLayoutStore.claimantSignalType(claimant)).toBe('positionLight');
+      expect(effectiveLayoutStore.claimantSignalType({ kind: 'mast', mast: 1 })).toBeNull();
+      expect(effectiveLayoutStore.facilityWarnings('f-2')[0]).toMatchObject({ kind: 'pinClash', claimantSignalType: 'positionLight' });
+      const [mismatched, uncheckedWarning] = effectiveLayoutStore.facilityWarnings('f-3');
+      expect(mismatched).toMatchObject({ kind: 'mismatch', label: 'Horizontal row · Stop' });
+      expect(uncheckedWarning).toMatchObject({ kind: 'unchecked', signalType: 'positionLight' });
     });
 
     it('describes a facility that could not be checked', () => {

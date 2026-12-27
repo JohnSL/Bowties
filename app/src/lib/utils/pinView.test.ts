@@ -6,16 +6,16 @@ const OWN = { facilityId: 'f-own', name: 'Mine' };
 const OTHER = { facilityId: 'f-other', name: 'Test' };
 const PANEL = { facilityId: 'p-1', name: 'Test Panel' };
 
-const otherMast: PinClaimant = { kind: 'mast', mast: 1, facility: OTHER, partId: 's1', lamp: 'red' };
+const otherMast: PinClaimant = { kind: 'mast', mast: 1, facility: OTHER, partId: 's1', lamp: 'stop' };
 const otherLamp: PinClaimant = { kind: 'directLamp', row: 4, facility: PANEL, partId: 'e1' };
 const outside: PinClaimant = { kind: 'directLamp', row: 5, description: 'Yard lamp' };
-const ownMast: PinClaimant = { kind: 'mast', mast: 2, facility: OWN, partId: 'own-sig', lamp: 'green' };
+const ownMast: PinClaimant = { kind: 'mast', mast: 2, facility: OWN, partId: 'own-sig', lamp: 'clear' };
 
 const partNames: Record<string, string> = { s1: 'B3 East', e1: 'B4', 'own-sig': 'Own signal' };
 const partName = (claimant: PinClaimant) => (claimant.partId ? (partNames[claimant.partId] ?? null) : null);
 
 const pin = (claimants: PinClaimant[]) => ({ output: 8, label: '#8 H2-L', claimants });
-const ctx = (over: Partial<PinViewContext> = {}): PinViewContext => ({ facilityId: 'f-own', partNoun: 'signal', partName, ...over });
+const ctx = (over: Partial<PinViewContext> = {}): PinViewContext => ({ facilityId: 'f-own', partNoun: 'signal', partName, signalType: () => 'searchlightTwoLed', ...over });
 const held = (hold: PinHold | null) => ({ held: () => hold });
 
 describe('pinView for an ABS signal', () => {
@@ -156,8 +156,8 @@ describe('legend', () => {
     expect(pinLegend('signal', true)).toEqual([
       { state: 'selected', text: 'Selected lamp' },
       { state: 'conflict', text: 'Selected · in conflict' },
-      { state: 'mine', text: 'This signal\'s other lamp' },
-      { state: 'mineConflict', text: 'This signal\'s other lamp · in conflict' },
+      { state: 'mine', text: 'Another lamp of this signal' },
+      { state: 'mineConflict', text: 'Another lamp of this signal · in conflict' },
       { state: 'onBoardSelected', text: 'On the board, selected lamp (choose one)' },
       { state: 'onBoard', text: 'On the board (lamp not chosen yet)' },
       { state: 'sibling', text: 'Used by another signal in this facility' },

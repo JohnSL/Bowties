@@ -1,6 +1,6 @@
 /** Test doubles for the Automatic Block Signals editor components: a plain view and spy intents. */
 import { vi } from 'vitest';
-import type { BlockSignalsPreview, SignalPreview } from '$lib/api/signaling';
+import type { BlockSignalsPreview, PreviewLampSet, SignalLamp, SignalPreview, SignalType } from '$lib/api/signaling';
 import type { BlockSignalsEditorView, BlockSignalsStep, BlockSignalsStepState, BlockSignalsStepStatus } from '$lib/stores/blockSignalsEditor.svelte';
 import type { BlockSignalsEditorActions } from '$lib/orchestration/blockSignalsEditorOrchestrator';
 
@@ -22,6 +22,23 @@ export const SIGNAL: SignalPreview = {
   observation: 'unavailable',
 };
 
+/** A lamp set as core sends it; `lit` is the lamps lit for Stop, Approach and Clear. */
+function lampSet(style: string, lamps: SignalLamp[], lit: SignalLamp[][]): PreviewLampSet {
+  const indications = ['stop', 'approach', 'clear'] as const;
+  return { style, lamps, appearances: indications.map((indication, i) => ({ indication, lit: lit[i] })) };
+}
+
+const THREE_LAMP = lampSet('three-lamp-signal', ['stop', 'approach', 'clear'], [['stop'], ['approach'], ['clear']]);
+
+/** The preview's lamp sets for every signal type. */
+export const LAMP_SETS: Record<SignalType, PreviewLampSet> = {
+  searchlightTwoLed: lampSet('two-driver-rg-signal', ['stop', 'clear'], [['stop'], ['stop', 'clear'], ['clear']]),
+  searchlightThreeLed: THREE_LAMP,
+  colorLight: THREE_LAMP,
+  positionLight: THREE_LAMP,
+  colorPositionLight: THREE_LAMP,
+};
+
 export function previewWith(signals: SignalPreview[] = [SIGNAL]): BlockSignalsPreview {
   return {
     facilityName: 'Cedar Hill',
@@ -31,6 +48,7 @@ export function previewWith(signals: SignalPreview[] = [SIGNAL]): BlockSignalsPr
     entranceEnd: { kind: 'noPlant' },
     exitEnd: { kind: 'nothingBeyond' },
     signals,
+    lampSets: LAMP_SETS,
     capability: { kind: 'incompletePreview', stage: 'unavailable', save: 'unavailable', apply: 'unavailable' },
     issues: [],
   };
@@ -53,7 +71,7 @@ export function fakeView(overrides: Partial<BlockSignalsEditorView> = {}): Block
     blocks: [{ blockId: 'block:cedar', name: 'Cedar Hill', joinedToPrevious: false, turnouts: [] }],
     entranceEnd: { kind: 'noPlant' },
     exitEnd: { kind: 'nothingBeyond' },
-    settings: { aspects: 3, turnoutNotLined: 'stop', approachLighting: 'alwaysLit' },
+    settings: { aspects: 3, turnoutNotLined: 'stop', approachLighting: 'alwaysLit', signalType: 'searchlightTwoLed' },
     signalOverrides: {},
     signalNames: {},
     turnoutShapes: {},
@@ -61,6 +79,8 @@ export function fakeView(overrides: Partial<BlockSignalsEditorView> = {}): Block
     error: null,
     steps: stepsWith(),
     outputHosts: [],
+    lampSet: LAMP_SETS.searchlightTwoLed,
+    lamps: LAMP_SETS.searchlightTwoLed.lamps,
     wiringComplete: false,
     outOfScopeSettings: [],
     issues: [],

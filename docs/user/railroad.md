@@ -16,7 +16,7 @@ For opening layouts, connecting, reading configuration, and Save/Sync, start wit
 
 Railroad displays **Facilities** above **Channels**. Channels show their board context and where they are used. Facilities and their channel bindings are saved with the layout.
 
-<!-- Screenshot needed: populated Railroad overview with a Panel, Automatic Block Signals, and Channels/Used by. -->
+The screenshots on this page show one example: four detected blocks, B1 to B4, with color light signals in both directions and a Panel.
 
 ![Railroad overview with Panels, Automatic Block Signals, and channel usage](../images/railroad-overview.png)
 
@@ -56,8 +56,6 @@ The detected-block list is grouped by board.
 
 A block already on this panel is marked **on panel** rather than added again.
 
-<!-- Screenshot needed: Panel Blocks page with detected blocks, Add all, and reordered panel rows. -->
-
 ![Panel Blocks page with detected blocks, Add all, and reorder controls](../images/panel-blocks.png)
 
 ### Wiring
@@ -75,9 +73,7 @@ The pin display distinguishes available pins from resources already in use. A pi
 
 You can finish a panel with unwired blocks. Bowties marks it **Incomplete** and identifies blocks still needing a lamp. Complete the wiring later with **Edit**.
 
-<!-- Screenshot needed: Panel Wiring page with a selected block, pin grid, Lit when, and an incomplete row. -->
-
-![Panel Wiring page with lamp pins, Lit when, and a block without a lamp](../images/panel-wiring.png)
+![Panel Wiring page with four wired blocks, the pin map, and Lit when](../images/panel-wiring.png)
 
 ### Done, Cancel, and Save
 
@@ -101,9 +97,9 @@ Automatic Block Signals configures signals for a sequence of detected blocks on 
 
 The currently supported ABS arrangement is:
 
-- One direction of travel.
+- One or [both directions](#signal-both-directions) of travel in each facility.
 - Three aspects: **Stop**, **Approach**, and **Clear**.
-- One always-lit red/green searchlight per signal.
+- One always-lit head per signal: a searchlight, color light, position light or color position light.
 
 Other arrangements may be visible but disabled. **Interlocking Plant** is not available yet.
 
@@ -119,6 +115,8 @@ You can move between pages using the step headings. **Cancel** abandons the edit
 
 List blocks in the order a train travels through them. Each block normally has a signal at its entrance.
 
+Choose **One direction** (the usual choice) or **Both directions**. See [Signal both directions](#signal-both-directions).
+
 - Use row controls to arrange the travel order.
 - Use the row menu to join a block to the one above when one signal should protect both detection sections.
 - Set what lies beyond the ends of the line using the track diagram's end controls.
@@ -128,9 +126,7 @@ List blocks in the order a train travels through them. Each block normally has a
 
 While connected, block dots show **Occupied** or **Clear** as detection events arrive. A dashed dot means no reading is available, including while offline or before a detector has reported.
 
-<!-- Screenshot needed: signal Blocks page with travel order, a joined section, end controls, and live occupancy. -->
-
-![Automatic Block Signals blocks in travel order with a joined section and occupancy indicators](../images/block-signals-blocks.png)
+![Automatic Block Signals Blocks page with Both directions chosen, signals on each side of blocks B1 to B4, and live occupancy](../images/block-signals-blocks.png)
 
 ### Aspects: review the rules
 
@@ -140,43 +136,61 @@ Review the signal rules shown for your selected blocks and boundary choices. The
 
 Do not treat the diagram as confirmation that the board is already programmed.
 
-### Appearance: review the signal
+### Appearance: choose the signal type
 
-Review the supported searchlight arrangement. Disabled choices indicate arrangements not currently supported, rather than settings you can apply.
+Choose the type that matches your signals. It applies to every signal in the facility, and the page draws what each signal shows for Stop, Approach and Clear.
 
-<!-- Screenshots needed: Aspects rules and Appearance with supported/disabled choices. -->
+| Signal type | Pins per signal | Stop | Approach | Clear |
+|---|---|---|---|---|
+| **Searchlight, two LEDs** | 2 | Red | Red and green together (looks yellow) | Green |
+| **Searchlight, three LEDs** | 3 | Red | Yellow | Green |
+| **Color light** | 3 | Red lamp | Yellow lamp | Green lamp |
+| **Position light** | 3 | Horizontal row | Diagonal row | Vertical row |
+| **Color position light** | 3 | Red pair | Yellow pair | Green pair |
 
-![Automatic Block Signals Appearance page with supported and disabled choices](../images/block-signals-appearance.png)
+A position light's center lamp is wired to stay lit and does not use a pin. The four three-pin types configure the Signal-LCC the same way; they differ in how Bowties draws the signal and names its lamps.
+
+A new facility starts with two LEDs. You can change the type later, as described below.
+
+#### Change the type of a saved facility
+
+Choose **Edit** on the facility card, pick the new type on Appearance, then finish with **Done** and **Save**. Signal names, blocks and boards stay the same, and each lamp keeps the pin of the lamp that showed the same aspect.
+
+- **From two LEDs to three pins:** Red and green keep their pins. Choose a pin for each new middle lamp on Wiring; **Done** stays unavailable until you do.
+- **From three pins to two LEDs:** Saving turns the middle lamp's pins off in the signal configuration, so a Panel or another signal can use them.
+- **Between three-pin types:** Only the names and drawings change. No board setting is written.
+
+If you switch the type and switch back before **Done**, the earlier pins return, unless you gave one of them to another lamp in the meantime.
+
+Disabled choices indicate arrangements not currently supported, rather than settings you can apply.
+
+![Automatic Block Signals Appearance page with five signal types, Color light selected, and its Stop, Approach and Clear previews](../images/block-signals-appearance.png)
 
 ### Wiring: assign signal outputs
 
 For each signal:
 
 1. Choose its Signal-LCC.
-2. Choose the pins wired to its red and green lamps.
+2. Choose the pins wired to its lamps. To place a whole head at once, pick its header, **H1** to **H4**, beside its row of the pin map: the first lamp in the table above takes the header's R pin, the second Y and the third G. A two-LED searchlight uses R and G. The lunar (L) pin stays free. To place or move one lamp, pick the lamp and then a pin. A header that holds a pin in use elsewhere is unavailable; point at it, or tab to it, to see what holds it. Bowties never picks a pin for you, and **Done** stays unavailable until every lamp has one.
 3. Check the resource information and any reported problems.
 
 Pins already assigned to another facility cannot simply be reused. If outside configuration holds a resource, inspect the release proposal before accepting it. Bowties needs readable board configuration to assess those resources.
 
-Resolve all blocking wiring or composition issues before Done. A facility can span several Signal-LCC boards. Bowties allocates the necessary logic and may rearrange another facility's logic on a shared board to make room.
+Resolve all blocking wiring or composition issues before Done. A facility can span several Signal-LCC boards. Bowties allocates the necessary Logic lines on each board and does not move another facility's.
 
-<!-- Screenshot needed: signal Wiring page with board selection, red/green pins, and validation/resource information. -->
-
-![Automatic Block Signals Wiring page with board selection, red and green pins, and resource information](../images/block-signals-wiring.png)
+![Automatic Block Signals Wiring page with a color light signal's red, yellow and green lamps on header H1](../images/block-signals-wiring.png)
 
 ## Save and check the result
 
 After **Done**, the facility appears on Railroad and contributes to your unsaved changes.
 
-**Save** records the layout first and, while connected, attempts its configuration writes. The signal facility card shows **Waiting** while settings remain unapplied, with information for each affected board. Offline work is applied through Sync after reconnecting.
+**Save** records the layout first and, while connected, attempts its configuration writes. A facility card, for signals or a Panel, shows **Waiting** while its settings remain unapplied, with the number of changes not yet written to each affected board. Offline work is applied through Sync after reconnecting.
 
 Check write failures and pending changes. Successful writes are not an independent read-back verification: Bowties does not yet reread all facility settings to confirm them.
 
 The card also shows the track diagram and available live occupancy. Occupancy reports are not proof that all signal configuration has been written successfully.
 
-<!-- Screenshot needed: saved signal facility card with per-board Waiting/write outcome. -->
-
-![Automatic Block Signals facility card showing Waiting and per-board write information](../images/block-signals-waiting.png)
+![Panel and Automatic Block Signals cards showing Waiting, with the changes not yet written to each board](../images/block-signals-waiting.png)
 
 ## Edit or remove Automatic Block Signals
 
@@ -185,6 +199,29 @@ The card also shows the track diagram and available live occupancy. Occupancy re
 **Delete** on the signal facility card previews what will be reset on each board. Confirm only after reviewing that list. Removal resets the settings owned by the facility while keeping the blocks and detectors; Save or Sync carries the configuration changes to the hardware.
 
 Because facilities can share a board, review resource and logic changes when modifying or removing one.
+
+## Signal both directions
+
+Choose **Both directions** on Blocks and list the blocks once. Each block, or each set of joined blocks, gets two signals, one entering from each end. Each signal follows the next signal in its own direction. Name and wire each signal; **Done** stays unavailable until every signal in both directions is wired.
+
+- **Eastward** or **Westward** then only says which way the list is written. Changing it changes the drawing, not the board settings of saved signals.
+- To add the second direction to a saved facility, choose **Edit**, pick **Both directions**, and wire the new signals. The existing signals keep their names, boards and pins.
+- To return to **One direction**, pick it and save. The signals running against the list are removed and their pins become free.
+- The facility has a signal entering its first block and another entering its last block. If your layout has no signal at an outer end, use two facilities instead.
+
+> **The two directions are not coordinated:** nothing stops signals from clearing opposing trains into the same section of track.
+
+### Use two facilities instead
+
+Two Automatic Block Signals facilities, and a Panel, can use the same detected blocks.
+
+1. Create the first facility with the blocks in one direction's travel order, such as B1 to B4, and choose the matching direction on Blocks.
+2. Create the second with the same blocks listed in the opposite order, B4 to B1, and the opposite direction.
+3. Wire each signal to its own pins. A pin used by one facility shows as in use in the other's pin map.
+
+A Signal-LCC has four headers, so it holds four three-pin heads, and each header leaves its lunar (L) pin free. If signal heads take every header on your boards, wire a Panel's LEDs to lunar pins.
+
+Each facility can be edited or removed on its own. The other facility, the Panel, the blocks and the detectors keep their settings. Like the two directions of one facility, two facilities are not coordinated: nothing stops signals from clearing opposing trains into the same section of track.
 
 ## Opening layouts with Block Indicators
 

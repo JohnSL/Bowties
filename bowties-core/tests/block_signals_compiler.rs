@@ -2,9 +2,10 @@ use bowties_core::layout::facilities::{
     ClaimedSlot, ClaimedSlotKind, NodeLogicPlacement, PlacedLogicGroup, SignalResources,
 };
 use bowties_core::signaling::compiler::*;
+use bowties_core::signaling::lamp_set::{SignalLamp, SignalType, THREE_LAMP_STYLE, TWO_DRIVER_RG_STYLE};
 use bowties_core::signaling::{
-    BlockSignalsRequest, SignalOutputOwner, SelectedBlock, SignalAppearanceSet, SignalDriver, SignalHardwareEvidence,
-    SignalHardwareFacts, SignalHardwareHost, SignalOutput, SignalStyle,
+    BlockSignalsRequest, LayoutSignalFacts, SignalOutputOwner, SelectedBlock, SignalHardwareEvidence,
+    SignalHardwareFacts, SignalHardwareHost, SignalOutput,
 };
 
 const NODE: &str = "050101010700";
@@ -33,15 +34,7 @@ fn host() -> SignalHardwareHost {
     SignalHardwareHost {
         node_key: NODE.into(),
         node_name: "Signal LCC".into(),
-        style: SignalStyle {
-            style_id: TWO_DRIVER_RG_STYLE.into(),
-            binding_kind: "signalLccRgOutputs".into(),
-            appearances: SignalAppearanceSet {
-                stop: vec![SignalDriver::Red],
-                approach: vec![SignalDriver::Red, SignalDriver::Green],
-                clear: vec![SignalDriver::Green],
-            },
-        },
+        styles: vec![TWO_DRIVER_RG_STYLE.into(), THREE_LAMP_STYLE.into()],
         evidence: SignalHardwareEvidence::Complete,
         evidence_detail: None,
         outputs: (1..=16)
@@ -85,11 +78,11 @@ fn input() -> CompileInput {
     let id = signal_id(&line);
     line.signal_names.insert(id, "Main signal".into());
     CompileInput {
+        layout: Default::default(),
         wiring: vec![SignalWiring {
             signal_id: signal_id(&line),
             node_key: NODE.into(),
-            red_output: 10,
-            green_output: 9,
+            pins: [(SignalLamp::Stop, 10), (SignalLamp::Clear, 9)].into(),
         }],
         line,
         hardware: SignalHardwareFacts { hosts: vec![host()] },
@@ -202,7 +195,7 @@ fn codes(c: &CompiledBlockSignals) -> Vec<CompileIssueCode> {
 
 #[test]
 fn blocking_issues_are_coded_scoped_and_suppress_all_edits() {
-    use bowties_core::signaling::{ApproachLighting, Movements};
+    use bowties_core::signaling::ApproachLighting;
     use CompileIssueCode::*;
 
     let sid = signal_id(&line());
@@ -213,7 +206,8 @@ fn blocking_issues_are_coded_scoped_and_suppress_all_edits() {
     cases.push(("output owned", c, OutputInUse, true));
 
     let mut c = input();
-    c.wiring[0].green_output = c.wiring[0].red_output;
+    let stop = c.wiring[0].pins[&SignalLamp::Stop];
+    c.wiring[0].pins.insert(SignalLamp::Clear, stop);
     cases.push(("duplicate pin", c, OutputDuplicate, true));
 
     let mut c = input();
@@ -258,10 +252,6 @@ fn blocking_issues_are_coded_scoped_and_suppress_all_edits() {
     let mut c = input();
     c.line.settings.approach_lighting = ApproachLighting::WhenApproached;
     cases.push(("approach lighting", c, UnsupportedApproachLighting, false));
-
-    let mut c = input();
-    c.line.movements = Movements::BothDirections;
-    cases.push(("both directions", c, UnsupportedMovements, false));
 
     for (name, case, expected, signal_scoped) in cases {
         let result = compile_block_signals(&case);
@@ -704,9 +694,10 @@ fn two_block_input() -> CompileInput {
         .map(|i| TrackCircuitFact { index: i, in_use: false, claimed: false, link_address: None })
         .collect();
     CompileInput {
+        layout: Default::default(),
         wiring: vec![
-            SignalWiring { signal_id: first, node_key: NODE.into(), red_output: 10, green_output: 9 },
-            SignalWiring { signal_id: second, node_key: NODE.into(), red_output: 12, green_output: 11 },
+            SignalWiring { signal_id: first, node_key: NODE.into(), pins: [(SignalLamp::Stop, 10), (SignalLamp::Clear, 9)].into() },
+            SignalWiring { signal_id: second, node_key: NODE.into(), pins: [(SignalLamp::Stop, 12), (SignalLamp::Clear, 11)].into() },
         ],
         line,
         hardware: SignalHardwareFacts { hosts: vec![host()] },
@@ -814,6 +805,18 @@ fn two_blocks_give_the_first_signal_a_two_rung_group_and_a_track_circuit() {
         result.placement,
         vec![NodeLogicPlacement { node_key: NODE.into(), groups: vec![group(&first, 1, 2), group(&second, 3, 1)] }]
     );
+}
+
+#[test]
+fn a_lamp_without_a_pin_counts_as_missing_wiring_and_suppresses_all_edits() {
+    let mut input = two_block_input();
+    let second = input.wiring[1].signal_id.clone();
+    input.wiring[1].pins.remove(&SignalLamp::Clear);
+
+    let result = compile_block_signals(&input);
+
+    assert_eq!(scoped(&result, CompileIssueCode::WiringMissing).signal_id.as_deref(), Some(second.as_str()));
+    assert_blocked(&result);
 }
 
 fn scoped<'a>(c: &'a CompiledBlockSignals, code: CompileIssueCode) -> &'a CompileIssue {
@@ -1129,6 +1132,10 @@ fn blocks_line(ids: &[&str]) -> BlockSignalsRequest {
     line
 }
 
+fn ids_with(line: &BlockSignalsRequest, layout: &LayoutSignalFacts) -> Vec<String> {
+    bowties_core::signaling::derive_line_signals(line, layout).into_iter().map(|s| s.signal_id).collect()
+}
+
 fn ids_of(line: &BlockSignalsRequest) -> Vec<String> {
     bowties_core::signaling::preview_block_signals(line.clone()).signals.into_iter().map(|s| s.signal_id).collect()
 }
@@ -1171,10 +1178,10 @@ fn dropped_middle_input() -> CompileInput {
     let wire = |id: &String, red, green| SignalWiring {
         signal_id: id.clone(),
         node_key: NODE.into(),
-        red_output: red,
-        green_output: green,
+        pins: [(SignalLamp::Stop, red), (SignalLamp::Clear, green)].into(),
     };
     let mut c = CompileInput {
+        layout: Default::default(),
         wiring: vec![wire(&new[0], 12, 11), wire(&new[1], 10, 9), wire(&new[2], 14, 13)],
         line,
         hardware: SignalHardwareFacts { hosts: vec![host()] },
@@ -1244,10 +1251,10 @@ fn surviving_signals_may_swap_pins_and_keep_their_masts() {
         vec![NodeLogicPlacement { node_key: NODE.into(), groups: vec![group(&first, 1, 2), group(&second, 3, 1)] }];
     own_pins(&mut c, NODE, [9, 10], 1);
     own_pins(&mut c, NODE, [11, 12], 2);
-    c.wiring[0].red_output = 12;
-    c.wiring[0].green_output = 11;
-    c.wiring[1].red_output = 10;
-    c.wiring[1].green_output = 9;
+    c.wiring[0].pins.insert(SignalLamp::Stop, 12);
+    c.wiring[0].pins.insert(SignalLamp::Clear, 11);
+    c.wiring[1].pins.insert(SignalLamp::Stop, 10);
+    c.wiring[1].pins.insert(SignalLamp::Clear, 9);
     let result = compile_block_signals(&c);
     assert_eq!(result.issues, vec![]);
     assert_eq!(result.resources, vec![held(&first, 1, vec![1]), held(&second, 2, vec![])]);
@@ -1441,17 +1448,21 @@ fn value_at(c: &CompiledBlockSignals, path: &str) -> Option<EditValue> {
 /// masts 1.., circuits 1.. for all but the last, consecutive Logic groups) edited
 /// to `line`, whose signals enter at `entrances`. A block new to the facility is
 /// wired to pins 15 and 16.
-fn saved_edit(saved: &[&str], mut line: BlockSignalsRequest, entrances: &[&str]) -> (CompileInput, Vec<String>) {
+fn saved_edit(saved: &[&str], line: BlockSignalsRequest, entrances: &[&str]) -> (CompileInput, Vec<String>) {
     let saved_ids = ids_of(&blocks_line(saved));
-    line.saved_signals = saved_ids
+    let saved_signals = saved_ids
         .iter()
         .zip(saved)
         .map(|(id, b)| bowties_core::signaling::SavedSignalIdentity {
             signal_id: id.clone(),
             protected_block: format!("block:{b}"),
+            run: Default::default(),
+            signal_block: vec![],
+            name: String::new(),
         })
         .collect();
-    let new_ids = ids_of(&line);
+    let layout = LayoutSignalFacts { saved_signals, ..Default::default() };
+    let new_ids = ids_with(&line, &layout);
     let n = saved.len() as u32;
     let mut node = free_node();
     for (i, m) in node.masts.iter_mut().enumerate() {
@@ -1476,7 +1487,7 @@ fn saved_edit(saved: &[&str], mut line: BlockSignalsRequest, entrances: &[&str])
         .zip(entrances)
         .map(|(id, b)| {
             let (red, green) = pins(b);
-            SignalWiring { signal_id: id.clone(), node_key: NODE.into(), red_output: red, green_output: green }
+            SignalWiring { signal_id: id.clone(), node_key: NODE.into(), pins: [(SignalLamp::Stop, red), (SignalLamp::Clear, green)].into() }
         })
         .collect();
     let occupancy = line
@@ -1494,6 +1505,7 @@ fn saved_edit(saved: &[&str], mut line: BlockSignalsRequest, entrances: &[&str])
     let mut c = CompileInput {
         wiring,
         line,
+        layout,
         hardware: SignalHardwareFacts { hosts: vec![host()] },
         nodes: vec![node],
         occupancy,
@@ -1519,7 +1531,7 @@ fn reordering_a_saved_facility_keeps_ids_masts_and_circuits_and_relinks_to_the_n
     // Passed on first run (bench-proven).
     let (c, saved) = saved_edit(&["a", "b", "c"], blocks_line(&["c", "a", "b"]), &["c", "a", "b"]);
     let (a, b, cc) = (&saved[0], &saved[1], &saved[2]);
-    assert_eq!(ids_of(&c.line), vec![cc.clone(), a.clone(), b.clone()]);
+    assert_eq!(ids_with(&c.line, &c.layout), vec![cc.clone(), a.clone(), b.clone()]);
     let result = compile_block_signals(&c);
     assert_eq!(result.issues, vec![]);
 
@@ -1543,7 +1555,7 @@ fn prepending_a_block_to_a_saved_facility_leaves_the_saved_signals_untouched() {
     let (a, b) = (&saved[0], &saved[1]);
     let result = compile_block_signals(&c);
     assert_eq!(result.issues, vec![]);
-    let x = &ids_of(&c.line)[0];
+    let x = &ids_with(&c.line, &c.layout)[0];
 
     assert_eq!(resources_of(&result, a), &SignalResources { node_key: NODE.into(), mast: 1, track_circuits: vec![1] });
     assert_eq!(resources_of(&result, b), &SignalResources { node_key: NODE.into(), mast: 2, track_circuits: vec![] });
@@ -1593,7 +1605,7 @@ fn a_saved_group_grows_from_two_rungs_to_three_when_the_next_block_is_joined() {
     line.blocks[1].joined_to_previous = true;
     let (c, saved) = saved_edit(&["a", "b", "c"], line, &["a", "c"]);
     let (a, b, cc) = (&saved[0], &saved[1], &saved[2]);
-    assert_eq!(ids_of(&c.line), vec![a.clone(), cc.clone()]);
+    assert_eq!(ids_with(&c.line, &c.layout), vec![a.clone(), cc.clone()]);
     let result = compile_block_signals(&c);
     assert_eq!(result.issues, vec![]);
 
@@ -1629,7 +1641,7 @@ fn a_saved_group_grows_from_two_rungs_to_three_when_the_next_block_is_joined() {
 fn two_signals_choosing_the_same_output_on_one_board_each_name_the_other_and_block() {
     let mut c = two_block_input();
     let (first, second) = two_block_ids(&c.line);
-    c.wiring[1].green_output = 9;
+    c.wiring[1].pins.insert(SignalLamp::Clear, 9);
     let result = compile_block_signals(&c);
     let in_use: Vec<(Option<&str>, &str)> = result
         .issues
@@ -1673,8 +1685,8 @@ fn two_signals_choosing_the_same_output_on_one_board_each_name_the_other_and_blo
 
     // The same output number on different boards is fine.
     let mut other_boards = two_board_input();
-    other_boards.wiring[1].red_output = 10;
-    other_boards.wiring[1].green_output = 9;
+    other_boards.wiring[1].pins.insert(SignalLamp::Stop, 10);
+    other_boards.wiring[1].pins.insert(SignalLamp::Clear, 9);
     assert_eq!(compile_block_signals(&other_boards).issues, vec![]);
 }
 
@@ -1692,13 +1704,13 @@ fn emit_stage_writes_the_edits_of_a_resolved_two_signal_line_without_any_board_f
     let (stop1, approach1, clear1) = aspects(1);
     let (stop2, _, clear2) = aspects(2);
     let emit = BlockSignalsEmitInput {
+        lamps: SignalType::SearchlightTwoLed.lamp_set(),
         signals: vec![
             SignalEmit {
                 signal_id: compiled.resources[0].signal_id.clone(),
                 name: "First signal".into(),
                 node_key: NODE.into(),
-                red_output: 10,
-                green_output: 9,
+                pins: [(SignalLamp::Stop, 10), (SignalLamp::Clear, 9)].into(),
                 mast: 1,
                 first_logic: 1,
                 occupancy: vec![(OCC, CLR)],
@@ -1715,8 +1727,7 @@ fn emit_stage_writes_the_edits_of_a_resolved_two_signal_line_without_any_board_f
                 signal_id: compiled.resources[1].signal_id.clone(),
                 name: "Second signal".into(),
                 node_key: NODE.into(),
-                red_output: 12,
-                green_output: 11,
+                pins: [(SignalLamp::Stop, 12), (SignalLamp::Clear, 11)].into(),
                 mast: 2,
                 first_logic: 3,
                 occupancy: vec![(OCC_B, CLR_B)],
@@ -1743,4 +1754,243 @@ fn a_picked_lamp_pin_is_written_to_every_rule_that_lights_the_lamp() {
     assert_eq!(value_at(rule(2, 1)), Some(int(10)), "Approach lights red");
     assert_eq!(value_at(rule(2, 2)), Some(int(9)), "Approach lights green");
     assert_eq!(value_at(rule(3, 1)), Some(int(9)), "Clear lights green");
+}
+
+/// `two_block_input` as a signal of `signal_type` with three lamps per signal:
+/// stop, approach and clear on pins 10, 8, 9 and 12, 13, 11.
+fn three_lamp_input(signal_type: SignalType) -> CompileInput {
+    let mut c = two_block_input();
+    c.line.settings.signal_type = signal_type;
+    c.wiring[0].pins.insert(SignalLamp::Approach, 8);
+    c.wiring[1].pins.insert(SignalLamp::Approach, 13);
+    c
+}
+
+/// The two-LED edits with each Approach rule lighting only its yellow pin.
+fn with_yellow_approach(two_led: &[(String, EditValue)]) -> Vec<(String, EditValue)> {
+    let approach = |mast: u32, slot: u32| format!("Rule to Aspect/Mast[{mast}]/Rule[2]/Appearance[{slot}]/Lamp Selection");
+    two_led
+        .iter()
+        .map(|(path, value)| {
+            let value = match path {
+                p if *p == approach(1, 1) => int(8),
+                p if *p == approach(2, 1) => int(13),
+                p if *p == approach(1, 2) || *p == approach(2, 2) => int(0),
+                _ => value.clone(),
+            };
+            (path.clone(), value)
+        })
+        .collect()
+}
+
+#[test]
+fn a_three_lamp_signal_lights_one_pin_per_aspect_and_needs_all_three_pins() {
+    let two_led = compile_block_signals(&two_block_input());
+    let result = compile_block_signals(&three_lamp_input(SignalType::SearchlightThreeLed));
+    assert_eq!(result.issues, vec![]);
+    assert_eq!(pairs(&result), with_yellow_approach(&pairs(&two_led)));
+
+    let mut missing = three_lamp_input(SignalType::SearchlightThreeLed);
+    let second = missing.wiring[1].signal_id.clone();
+    missing.wiring[1].pins.remove(&SignalLamp::Approach);
+    let blocked = compile_block_signals(&missing);
+    assert_eq!(scoped(&blocked, CompileIssueCode::WiringMissing).signal_id.as_deref(), Some(second.as_str()));
+    assert_blocked(&blocked);
+}
+
+#[test]
+fn every_three_lamp_type_writes_the_same_edits_and_two_led_ignores_an_approach_pin() {
+    let searchlight = compile_block_signals(&three_lamp_input(SignalType::SearchlightThreeLed));
+    assert_eq!(searchlight.issues, vec![]);
+    for signal_type in [SignalType::ColorLight, SignalType::PositionLight, SignalType::ColorPositionLight] {
+        let result = compile_block_signals(&three_lamp_input(signal_type));
+        assert_eq!(result.issues, vec![], "{signal_type:?}");
+        assert_eq!(result.edits, searchlight.edits, "{signal_type:?}");
+    }
+
+    let mut extra = two_block_input();
+    // Pin 10 is also the red pin; a two-LED signal has no Approach lamp to clash with it.
+    extra.wiring[0].pins.insert(SignalLamp::Approach, 10);
+    assert_eq!(compile_block_signals(&extra), compile_block_signals(&two_block_input()));
+}
+
+#[test]
+fn a_lamp_role_names_the_lamp_by_rule_and_slot_even_when_two_lamps_share_a_pin() {
+    use bowties_core::signaling::emit::{emit_block_signals, BlockSignalsEmitInput, SignalEmit};
+
+    let edits = emit_block_signals(&BlockSignalsEmitInput {
+        lamps: SignalType::SearchlightThreeLed.lamp_set(),
+        signals: vec![SignalEmit {
+            signal_id: "sig".into(),
+            name: "Signal".into(),
+            node_key: NODE.into(),
+            pins: [(SignalLamp::Stop, 10), (SignalLamp::Approach, 10), (SignalLamp::Clear, 9)].into(),
+            mast: 1,
+            first_logic: 1,
+            occupancy: vec![(OCC, CLR)],
+            stop: set_aspect(1, 1),
+            clear: set_aspect(1, 3),
+            next: None,
+        }],
+    });
+
+    let roles: Vec<_> = (1..=4)
+        .map(|slot| {
+            let path = format!("Rule to Aspect/Mast[1]/Rule[2]/Appearance[{slot}]/Lamp Selection");
+            match &edits.iter().find(|e| e.path == path).expect("slot written").role {
+                Some(FieldRole::SignalLamp { lamp, .. }) => *lamp,
+                other => panic!("no lamp role: {other:?}"),
+            }
+        })
+        .collect();
+    assert_eq!(roles, vec![SignalLamp::Approach, SignalLamp::Unused, SignalLamp::Unused, SignalLamp::Unused]);
+}
+
+#[test]
+fn a_duplicate_output_names_the_two_lamps_that_share_it() {
+    let shared = |a: SignalLamp, b: SignalLamp| {
+        let mut c = three_lamp_input(SignalType::SearchlightThreeLed);
+        let pin = c.wiring[0].pins[&a];
+        c.wiring[0].pins.insert(b, pin);
+        let result = compile_block_signals(&c);
+        let issue = scoped(&result, CompileIssueCode::OutputDuplicate);
+        let lamps = serde_json::to_value(&issue.binding_issue).unwrap()["lamps"].clone();
+        (issue.detail.clone(), lamps)
+    };
+    let expect = |detail: &str, lamps: [&str; 2]| (detail.to_string(), serde_json::json!(lamps));
+
+    assert_eq!(
+        shared(SignalLamp::Stop, SignalLamp::Approach),
+        expect("Red and yellow both use output 10.", ["stop", "approach"])
+    );
+    assert_eq!(
+        shared(SignalLamp::Approach, SignalLamp::Clear),
+        expect("Yellow and green both use output 8.", ["approach", "clear"])
+    );
+    assert_eq!(
+        shared(SignalLamp::Stop, SignalLamp::Clear),
+        expect("Red and green both use output 10.", ["stop", "clear"])
+    );
+}
+
+/// The aspect (1 Stop, 2 Approach, 3 Clear) the compiled Logic of `signal`
+/// sets, given the blocks that are occupied and each mast's current aspect.
+fn board_aspect(c: &CompiledBlockSignals, signal: usize, occupied: &[[u8; 8]], aspects: &[u8]) -> u8 {
+    let resources = &c.resources[signal].resources;
+    let group = c.placement[0].groups.iter().find(|g| g.signal_id == c.resources[signal].signal_id).unwrap();
+    let number = |v: Option<EditValue>| match v {
+        Some(EditValue::Int { value }) => value,
+        other => panic!("not a number: {other:?}"),
+    };
+    let event = |path: String| match value_at(c, &path) {
+        Some(EditValue::EventId { bytes }) => bytes,
+        other => panic!("{path}: {other:?}"),
+    };
+    for logic in group.first..group.first + group.length {
+        let l = format!("Conditionals/Logic[{logic}]");
+        let source = number(value_at(c, &format!("{l}/Variable #1/Source")));
+        let is_true = if source == 0 {
+            occupied.contains(&event(format!("{l}/Variable #1/set true")))
+        } else {
+            // A Track Circuit variable testing Stop (Track Speed 0) on the linked mast.
+            assert_eq!(number(value_at(c, &format!("{l}/Variable #1/Track Speed"))), 0);
+            let link = event(format!("Track Circuits/Circuit[{source}]/Link Address"));
+            let next = c.resources.iter().position(|r| mast_address(r.resources.mast) == link).unwrap();
+            aspects[next] == 1
+        };
+        let function = number(value_at(c, &format!("{l}/Function")));
+        // A Group rung that is false passes on to the next rung.
+        if !is_true && function == 1 {
+            continue;
+        }
+        let wanted = if is_true { 3 } else { 4 };
+        let action = (1..=4)
+            .find(|a| value_at(c, &format!("{l}/Action#2[{a}]/Condition")) == Some(int(wanted)))
+            .unwrap_or_else(|| panic!("{l} has no action for {wanted}"));
+        let sent = event(format!("{l}/Action#2[{action}]/Action Event"));
+        return (1..=3).find(|rule| set_aspect(resources.mast as u8, *rule) == sent).expect("its own mast's event");
+    }
+    panic!("no rung of signal {signal} decided an aspect");
+}
+
+fn mast_address(mast: u32) -> [u8; 8] {
+    [3, 3, 3, 3, 3, 3, 1, mast as u8]
+}
+
+/// B1 to B4 signaled both ways on one board, with `joined` blocks joined to
+/// the block before them.
+fn both_directions_input(joined: &[usize]) -> CompileInput {
+    let mut line = blocks_line(&["1", "2", "3", "4"]);
+    line.movements = bowties_core::signaling::Movements::BothDirections;
+    for &i in joined {
+        line.blocks[i].joined_to_previous = true;
+    }
+    let mut node = free_node();
+    for m in node.masts.iter_mut() {
+        m.link_address = Some(mast_address(m.index));
+    }
+    node.track_circuits = (1..=8)
+        .map(|index| TrackCircuitFact { index, in_use: false, claimed: false, link_address: None })
+        .collect();
+    let wiring = ids_of(&line)
+        .into_iter()
+        .zip(0u32..)
+        .map(|(signal_id, i)| SignalWiring {
+            signal_id,
+            node_key: NODE.into(),
+            pins: [(SignalLamp::Stop, 2 * i + 1), (SignalLamp::Clear, 2 * i + 2)].into(),
+        })
+        .collect();
+    CompileInput {
+        layout: Default::default(),
+        wiring,
+        line,
+        hardware: SignalHardwareFacts { hosts: vec![host()] },
+        nodes: vec![node],
+        occupancy: (1..=4).map(|n| occupancy_of(&n.to_string(), n)).collect(),
+        saved_resources: vec![],
+        logic_placement: vec![],
+    }
+}
+
+#[test]
+fn both_directions_compile_two_independent_chains_that_follow_occupancy() {
+    // Each case: the joined blocks, then the signal blocks in list order.
+    let cases: [(&[usize], Vec<Vec<usize>>); 2] = [
+        (&[], vec![vec![0], vec![1], vec![2], vec![3]]),
+        (&[2], vec![vec![0], vec![1, 2], vec![3]]),
+    ];
+    for (joined, signal_blocks) in cases {
+        let result = compile_block_signals(&both_directions_input(joined));
+        assert_eq!(result.issues, vec![], "joined {joined:?}");
+        let n = signal_blocks.len();
+        assert_eq!(result.resources.len(), 2 * n, "joined {joined:?}");
+
+        // Signals in travel order: along the list, then back along it.
+        let protected: Vec<&Vec<usize>> = signal_blocks.iter().chain(signal_blocks.iter().rev()).collect();
+        for occupancy in 0..16u8 {
+            let occupied: Vec<[u8; 8]> = (0..4u8)
+                .filter(|b| occupancy & (1 << b) != 0)
+                .map(|b| occupancy_of("", b + 1).occupied.unwrap())
+                .collect();
+            let stopped = |signal: usize| protected[signal].iter().any(|b| occupancy & (1 << b) != 0);
+            let expected: Vec<u8> = (0..2 * n)
+                .map(|i| {
+                    let last_of_its_direction = i % n == n - 1;
+                    match () {
+                        _ if stopped(i) => 1,
+                        _ if !last_of_its_direction && stopped(i + 1) => 2,
+                        _ => 3,
+                    }
+                })
+                .collect();
+
+            // Settle the board from all Clear.
+            let mut shown = vec![3u8; 2 * n];
+            for _ in 0..2 * n {
+                shown = (0..2 * n).map(|i| board_aspect(&result, i, &occupied, &shown)).collect();
+            }
+            assert_eq!(shown, expected, "joined {joined:?}, occupancy {occupancy:04b}");
+        }
+    }
 }

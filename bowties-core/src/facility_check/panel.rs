@@ -255,7 +255,7 @@ pub fn panel_pin_clashes(layout: &LayoutState) -> Vec<PinClash> {
                     entry_id: entry.entry_id.clone(),
                     node_key: lamp.node_key.clone(),
                     pin,
-                    claimant: pin_claimant(owner, attributed, pin, &board, facilities, channels, Some(&tree)),
+                    claimant: pin_claimant(owner, attributed, pin, &board, layout, Some(&tree)),
                 });
             }
         }

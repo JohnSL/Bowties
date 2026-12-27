@@ -132,21 +132,27 @@ dialog, which requires a name, and builds it in a guided editor with four
 steps: **Blocks**, **Aspects**, **Appearance** and **Wiring**. Nothing is
 created until **Done** on Wiring; Cancel or close discards the editor's work.
 
-- **Blocks.** Detected blocks in travel order, for one direction. A block can
+- **Blocks.** Detected blocks in travel order, for one direction (the default)
+  or both. With both, each block or joined set has one signal for each
+  direction, each following the next signal in its own direction, and the step
+  says the directions are not coordinated. A block can
   be joined to the one before it, so one signal protects both. The track
   diagram shows the blocks, joins, placeholder turnouts, the entrance and exit
   ends, each signal at its position, and live occupancy (unavailable when there
   is no reading).
 - **Aspects.** The three-indication policy (Stop, Approach, Clear) and the
   rules each signal follows, from the backend preview.
-- **Appearance.** One RG searchlight head, always lit.
-- **Wiring.** For each signal, the Signal LCC it runs on and its red and green
-  pins. Pins used by Bowties for something else cannot be chosen; pins used
+- **Appearance.** One always-lit head per signal. One signal type applies to the
+  whole facility: two- or three-LED searchlight, color light, position light or
+  color position light. The type can be changed on a saved facility.
+- **Wiring.** For each signal, the Signal LCC it runs on and a pin for each lamp,
+  picked one at a time or by header (H1 to H4).
+  Pins used by Bowties for something else cannot be chosen; pins used
   outside Bowties can be released by name. A check (no writes) reports
   choices needing attention, per signal and for the facility.
 
-Choices outside this release (both directions, APB, more aspects, approach
-lighting, other appearances, Plants at the ends) are shown but disabled.
+Choices outside this release (APB, more aspects, approach
+lighting, blinking and other disabled settings, Plants at the ends) are shown but disabled.
 A Review step is deferred.
 
 **Done** stages the facility, one `signal-indication` channel per signal and

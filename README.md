@@ -18,7 +18,7 @@ Automatic Block Signals illustrates the shift: instead of configuring each rule 
 
 ## Early days — and where we're going
 
-This approach is still in its early stages. **Panels** and **Automatic Block Signals** are the first guided facilities. Even Automatic Block Signals currently supports only a limited arrangement: one direction of travel, three aspects (Stop, Approach, Clear), and always-lit red/green searchlights.
+This approach is still in its early stages. **Panels** and **Automatic Block Signals** are the first guided facilities. Even Automatic Block Signals currently supports only a limited arrangement: one or both directions of travel (not coordinated with each other), three aspects (Stop, Approach, Clear), and one always-lit head per signal (searchlight, color light, position light or color position light).
 
 The direction is broader: describe how your railroad should behave, choose the hardware that will implement it, and let Bowties translate that intent into configuration. Over time, we want to support more signal arrangements and railroad behaviors, while keeping the underlying configuration accessible.
 

@@ -792,11 +792,12 @@ mod tests {
     #[test]
     fn every_edit_compiled_for_a_real_signal_lcc_tree_resolves_with_matching_kinds() {
         use crate::signaling::compiler::{
-            compile_block_signals, BlockOccupancyEvents, CompileInput, SignalWiring, TWO_DRIVER_RG_STYLE,
+            compile_block_signals, BlockOccupancyEvents, CompileInput, SignalWiring,
         };
+        use crate::signaling::lamp_set::{SignalLamp, TWO_DRIVER_RG_STYLE};
         use crate::signaling::{
-            BlockSignalsRequest, SelectedBlock, SignalAppearanceSet, SignalDriver, SignalHardwareEvidence,
-            SignalHardwareFacts, SignalHardwareHost, SignalOutput, SignalStyle,
+            BlockSignalsRequest, SelectedBlock, SignalHardwareEvidence,
+            SignalHardwareFacts, SignalHardwareHost, SignalOutput,
         };
         let mut tree = zeroed_tree();
         for rule in 1..=3u8 {
@@ -821,15 +822,7 @@ mod tests {
         let host = SignalHardwareHost {
             node_key: NODE.into(),
             node_name: "Signal LCC".into(),
-            style: SignalStyle {
-                style_id: TWO_DRIVER_RG_STYLE.into(),
-                binding_kind: "signalLccRgOutputs".into(),
-                appearances: SignalAppearanceSet {
-                    stop: vec![SignalDriver::Red],
-                    approach: vec![SignalDriver::Red, SignalDriver::Green],
-                    clear: vec![SignalDriver::Green],
-                },
-            },
+            styles: vec![TWO_DRIVER_RG_STYLE.into()],
             evidence: SignalHardwareEvidence::Complete,
             evidence_detail: None,
             outputs: (1..=16)
@@ -837,8 +830,9 @@ mod tests {
                 .collect(),
         };
         let compiled = compile_block_signals(&CompileInput {
+            layout: Default::default(),
             line,
-            wiring: vec![SignalWiring { signal_id, node_key: NODE.into(), red_output: 3, green_output: 1 }],
+            wiring: vec![SignalWiring { signal_id, node_key: NODE.into(), pins: [(SignalLamp::Stop, 3), (SignalLamp::Clear, 1)].into() }],
             hardware: SignalHardwareFacts { hosts: vec![host] },
             nodes: vec![node_slot_facts(NODE, &tree, &[])],
             occupancy: vec![BlockOccupancyEvents {
@@ -874,6 +868,7 @@ mod tests {
         record.signals.push(SignalRecord {
             signal_id: "s".into(),
             name: "S".into(),
+            run: crate::signaling::SignalRun::WithList,
             protected_block: "b".into(),
             channel_id: "c".into(),
             resources: SignalResources { node_key: NODE.into(), mast, track_circuits: vec![] },

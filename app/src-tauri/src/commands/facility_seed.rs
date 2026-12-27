@@ -210,6 +210,7 @@ mod tests {
                 signals: vec![SignalRecord {
                     signal_id: "sig-a".into(),
                     name: "Main 1 West".into(),
+                    run: bowties_core::signaling::SignalRun::WithList,
                     protected_block: "blk-1".into(),
                     channel_id: "ch-sig-a".into(),
                     resources: SignalResources { node_key: BOARD.into(), mast: 1, track_circuits: vec![] },
@@ -247,7 +248,7 @@ mod tests {
         vec![
             block("blk-1", 1),
             block("blk-2", 2),
-            channel("ch-sig-a", ChannelRole::SignalIndication, ChannelBinding::SignalLccRgOutputs {
+            channel("ch-sig-a", ChannelRole::SignalIndication, ChannelBinding::SignalLccOutputs {
                 node_key: BOARD.into(),
             }),
             channel("lamp-5", ChannelRole::LampIndicator, ChannelBinding::LampRow { node_key: BOARD.into(), row_ordinal: 5 }),
@@ -267,7 +268,7 @@ mod tests {
         assert_eq!(v["line"]["blocks"][0]["blockId"], "blk-1");
         assert_eq!(
             v["wiring"],
-            serde_json::json!([{ "signalId": "sig-a", "nodeKey": BOARD, "redOutput": 10, "greenOutput": 1 }])
+            serde_json::json!([{ "signalId": "sig-a", "nodeKey": BOARD, "pins": { "stop": 10, "clear": 1 } }])
         );
     }
 

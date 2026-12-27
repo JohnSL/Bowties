@@ -173,16 +173,20 @@ A declaration on a **Style** describing how its **Channel**s manage the CDI fiel
 _Avoid_: validity rules (the renderer mechanism; the contract is the source declaration), restrictions, locks, schema
 
 **Automatic Block Signals**:
-A **Facility** (Spec 020) that signals one or more existing detected blocks entered in travel order. Each block gets one entrance **Signal**. Its guided steps are Blocks, Aspects, Appearance and Wiring; Done on Wiring saves it (a Review step is deferred). The facility compiles to Signal LCC configuration (mast, Rule to Aspect, conditionals) staged as **Pending Change**s. Code and older specs also call one instance a "Line".
+A **Facility** (Spec 020) that signals one or more existing detected blocks entered in travel order. Each block, or set of joined blocks, gets one entrance **Signal** per direction signaled (one or both). Its guided steps are Blocks, Aspects, Appearance and Wiring; Done on Wiring saves it (a Review step is deferred). The facility compiles to Signal LCC configuration (mast, Rule to Aspect, conditionals) staged as **Pending Change**s. Code and older specs also call one instance a "Line".
 _Avoid_: Signal Line (pre-S2R name), ABS system, signal wizard
 
 **Signal**:
 An entrance signal of an **Automatic Block Signals** facility. It has a stable identity, a name, the block it protects, and one `signal-indication` **Channel** for its outputs. It shows an **Aspect** chosen by its own block's occupancy and the next signal's Aspect.
-_Avoid_: mast (the Signal LCC CDI structure that realises a signal), head (one lamp group of a signal)
+_Avoid_: mast (the Signal LCC CDI structure that realises a signal), head (one lamp group of a signal, not the signal itself)
 
 **Protected Block**:
 A detected block a **Signal** watches: the block it enters plus any blocks joined to it in the facility's block list. Any protected block occupied means the signal shows Stop.
 _Avoid_: governed block, signal block (the signal's whole run, which may include protected blocks on another board)
+
+**Run**:
+Whether a **Signal** faces traffic moving with its facility's block list or against it. With the **Protected Block**, it identifies the signal. Eastward and westward only say how the list is drawn.
+_Avoid_: direction (the drawn eastward or westward), side
 
 **Logic Placement**:
 Which Signal LCC Logic conditional slots each Bowties Logic group occupies on one board. A group is a run of consecutive slots ending in `Last (Single)`; one per-board planner keeps placed groups where they are, puts new groups in the lowest free run, and moves the fewest slots when a group must grow (ADR-0020). Moving another facility's group is part of placement, not a separate edit.
@@ -199,6 +203,22 @@ _Avoid_: color, state, rule (a Rule is the Signal LCC CDI entry that selects an 
 **Indication**:
 The physical appearance that shows an **Aspect**: which lamps are lit, for example red for Stop, red plus green for Approach and green for Clear on a two-driver RG searchlight. Decided by the signal's **Style** and appearance, not by the aspect policy.
 _Avoid_: aspect (when lamps are meant), color
+
+**Signal Type**:
+What every signal of an **Automatic Block Signals** facility looks like: a searchlight with two or three LEDs, a color light, a position light or a color position light. It decides which **Lamp**s each signal has and the channel's **Style**. One type applies to the whole facility.
+_Avoid_: style (the channel's hardware shape), display type
+
+**Lamp**:
+One LED, or a row or pair of LEDs wired together, driven from one Signal LCC pin. A signal's lamp is named by the **Aspect** it shows (stop, approach or clear); "Red" or "Horizontal row" is its display name. On a two-LED searchlight, Approach lights both lamps. A **Panel** lamp shows a block instead of an aspect.
+_Avoid_: output, pin (the board connection a lamp uses), color (as the lamp's identity)
+
+**Head**:
+One group of **Lamp**s on a **Signal** that shows one indication. Every signal has one head today, shown as "Head 1" in Wiring.
+_Avoid_: signal (the whole thing), target
+
+**Header**:
+One of a Signal LCC's labeled pin groups, H1 to H4, each with green, yellow, red and lunar pins. Picking a header in Wiring places all of a **Head**'s lamps at once; it is a shortcut and is not saved.
+_Avoid_: port, connector, row
 
 **Claimed Resource**:
 A Signal LCC slot that a facility configured: a mast, Logic conditional or Track Circuit for **Automatic Block Signals**, or a Direct Lamp Control row for a **Panel**. Derived, never stored: from the ABS signals' resources and the recorded Logic placement, and from the lamp channels in a panel's `lamps` slot. Recomposition reuses the same slots; removal resets only claimed slots. A slot that is needed but already in use is a blocking issue, never silently overwritten.

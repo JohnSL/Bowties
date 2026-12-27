@@ -17,12 +17,13 @@ import type { LeafConfigNode } from '$lib/types/nodeTree';
 
 const mockListPendingChanges = vi.fn<() => Promise<PendingChangeRow[]>>().mockResolvedValue([]);
 const mockRevertPendingChange = vi.fn().mockResolvedValue(undefined);
-const mockSetPendingChange = vi.fn<(input: unknown) => Promise<string>>();
+const mockRecordPendingChanges =
+  vi.fn<(changes: unknown[], removeChangeIds: string[]) => Promise<string[]>>();
 
 vi.mock('$lib/api/sync', () => ({
   listPendingChanges: mockListPendingChanges,
   revertPendingChange: mockRevertPendingChange,
-  setPendingChange: mockSetPendingChange,
+  recordPendingChanges: mockRecordPendingChanges,
 }));
 
 // ─── Import store AFTER mocks ────────────────────────────────────────────────
@@ -589,7 +590,7 @@ describe('recordDraftsToBackend (E3b-1: IDs this Save recorded)', () => {
     });
     pendingChangesStore.setRows([earlier]);
     pendingChangesStore.upsertRow(makeDraftRow({ changeId: 'draft-a', offset: '0x00000000', plannedValue: '7' }));
-    mockSetPendingChange.mockResolvedValue('backend-id-a');
+    mockRecordPendingChanges.mockResolvedValue(['backend-id-a']);
     mockListPendingChanges.mockResolvedValue([
       earlier,
       makeDraftRow({ changeId: 'backend-id-a', offset: '0x00000000', plannedValue: '7' }),
@@ -598,12 +599,60 @@ describe('recordDraftsToBackend (E3b-1: IDs this Save recorded)', () => {
     const ids = await pendingChangesStore.recordDraftsToBackend();
 
     expect(ids).toEqual(['backend-id-a']);
-    expect(mockSetPendingChange).toHaveBeenCalledTimes(1);
-    expect(mockSetPendingChange).toHaveBeenCalledWith(expect.objectContaining({
-      kind: 'config', offset: '0x00000000', plannedValue: '7',
-    }));
+    expect(mockRecordPendingChanges).toHaveBeenCalledTimes(1);
+    expect(mockRecordPendingChanges).toHaveBeenCalledWith(
+      [expect.objectContaining({ kind: 'config', offset: '0x00000000', plannedValue: '7' })],
+      [],
+    );
     expect(pendingChangesStore.persistedRows.map((r) => r.changeId)).toEqual(['earlier-conflict', 'backend-id-a']);
     expect(pendingChangesStore.draftRows).toHaveLength(0);
+  });
+
+  it('records all drafts and removals in exactly one call, returning only the config IDs', async () => {
+    pendingChangesStore.setRows([
+      makeDraftRow({ changeId: 'persisted-back', offset: '0x00000010', baselineValue: '0', plannedValue: '5' }),
+    ]);
+    pendingChangesStore.upsertRow(makeDraftRow({
+      changeId: 'draft-a', offset: '0x00000000', plannedValue: '7', origin: { facilityId: 'abs-1' },
+    }));
+    pendingChangesStore.upsertRow(makeDraftRow({
+      changeId: 'draft-back', offset: '0x00000010', baselineValue: '0', plannedValue: '0',
+    }));
+    pendingChangesStore.upsertBowtieMetadataChange({
+      eventIdHex: '0501010100000001', baselineValue: '', plannedValue: 'Cedar',
+    });
+    pendingChangesStore.upsertRow(makeDraftRow({ changeId: 'draft-b', offset: '0x00000020', plannedValue: '9' }));
+    mockRecordPendingChanges.mockResolvedValue(['id-a', 'id-meta', 'id-b']);
+
+    const ids = await pendingChangesStore.recordDraftsToBackend();
+
+    expect(ids).toEqual(['id-a', 'id-b']);
+    expect(mockRecordPendingChanges).toHaveBeenCalledTimes(1);
+    const [changes, removeChangeIds] = mockRecordPendingChanges.mock.calls[0];
+    expect(changes).toEqual([
+      expect.objectContaining({ kind: 'config', offset: '0x00000000', plannedValue: '7', origin: { facilityId: 'abs-1' } }),
+      expect.objectContaining({ kind: 'bowtieMetadata', plannedValue: 'Cedar' }),
+      expect.objectContaining({ kind: 'config', offset: '0x00000020', plannedValue: '9' }),
+    ]);
+    expect(removeChangeIds).toEqual(['persisted-back']);
+    expect(mockRevertPendingChange).not.toHaveBeenCalled();
+  });
+
+  it('keeps every draft when the batch call is rejected', async () => {
+    pendingChangesStore.setRows([
+      makeDraftRow({ changeId: 'persisted-back', offset: '0x00000010', baselineValue: '0', plannedValue: '5' }),
+    ]);
+    pendingChangesStore.upsertRow(makeDraftRow({ changeId: 'draft-a', offset: '0x00000000' }));
+    pendingChangesStore.upsertRow(makeDraftRow({
+      changeId: 'draft-back', offset: '0x00000010', baselineValue: '0', plannedValue: '0',
+    }));
+    mockRecordPendingChanges.mockRejectedValueOnce(new Error('IPC failed'));
+
+    await expect(pendingChangesStore.recordDraftsToBackend()).rejects.toThrow('IPC failed');
+
+    expect(pendingChangesStore.draftRows.map((r) => r.changeId)).toEqual(['draft-a', 'draft-back']);
+    expect(pendingChangesStore.persistedRows.map((r) => r.changeId)).toEqual(['persisted-back']);
+    expect(pendingChangesStore.isBusy).toBe(false);
   });
 });
 

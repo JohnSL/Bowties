@@ -8,10 +8,13 @@
 //! always produces the same edits however the board looked when it was planned.
 
 use super::compiler::{appearance_lamp_role, internal_edits, mast_edits, terminal_edits, InternalRecipe, NodeConfigEdit, SignalWiring};
+use super::lamp_set::{LampPins, LampSet};
 
 /// Every signal of a Line, resolved, in chain order.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BlockSignalsEmitInput {
+    /// The lamps every signal of the facility has.
+    pub lamps: LampSet,
     pub signals: Vec<SignalEmit>,
 }
 
@@ -23,8 +26,7 @@ pub struct SignalEmit {
     pub name: String,
     /// The board the signal's mast, Track Circuit and Logic are on.
     pub node_key: String,
-    pub red_output: u32,
-    pub green_output: u32,
+    pub pins: LampPins,
     /// 1-based mast number.
     pub mast: u32,
     /// 1-based number of the first Logic of the signal's group.
@@ -57,10 +59,9 @@ pub fn emit_block_signals(input: &BlockSignalsEmitInput) -> Vec<NodeConfigEdit> 
         let wiring = SignalWiring {
             signal_id: String::new(),
             node_key: signal.node_key.clone(),
-            red_output: signal.red_output,
-            green_output: signal.green_output,
+            pins: signal.pins.clone(),
         };
-        let mut writes = mast_edits(&signal.name, signal.mast, &wiring);
+        let mut writes = mast_edits(&signal.name, signal.mast, &wiring, input.lamps);
         match &signal.next {
             Some(next) => writes.extend(internal_edits(&InternalRecipe {
                 name: &signal.name,
@@ -83,7 +84,7 @@ pub fn emit_block_signals(input: &BlockSignalsEmitInput) -> Vec<NodeConfigEdit> 
         }
         edits.extend(writes.into_iter().map(|(path, value)| NodeConfigEdit {
             node_key: signal.node_key.clone(),
-            role: appearance_lamp_role(signal.mast, &path, &value, &wiring),
+            role: appearance_lamp_role(signal.mast, &path, input.lamps),
             path,
             value,
             part_id: Some(signal.signal_id.clone()),

@@ -13,6 +13,7 @@
     mirrorRect,
     mirrorX,
     type DrawnSignal,
+    type SignalPosition,
     type TrackInput,
   } from './trackGeometry';
   import AttentionMarkSvg from '../Attention/AttentionMarkSvg.svelte';
@@ -48,7 +49,7 @@
     }
   }
 
-  function signalParts(signal: DrawnSignal) {
+  function signalParts(signal: SignalPosition) {
     const x0 = signal.jx - 22 * signal.k;
     const y = Y + signal.sy * 28;
     return {
@@ -157,7 +158,7 @@
       </circle>
     {/each}
 
-    {#snippet signalShape(signal: DrawnSignal, mode: 'normal' | 'ghost' | 'selected')}
+    {#snippet signalShape(signal: SignalPosition, label: string, mode: 'normal' | 'ghost' | 'selected')}
       {@const p = signalParts(signal)}
       {@const ghost = mode === 'ghost'}
       <line x1={mx(p.x0)} y1={p.y - 6} x2={mx(p.x0)} y2={p.y + 6} stroke-width="2" stroke={ghost ? '#a7aeb7' : '#737b86'} stroke-dasharray={ghost ? '2 2' : undefined} />
@@ -175,12 +176,12 @@
         font-weight={mode === 'selected' ? 700 : 400}
         font-style={ghost ? 'italic' : 'normal'}
         fill={ghost ? '#8a929c' : mode === 'selected' ? '#0f6cbd' : '#424a55'}
-      >{ghost ? `${signal.name} · off` : signal.name}</text>
+      >{label}</text>
     {/snippet}
 
     {#each model.signals as signal (signal.signalId)}
       {#if blocksMode || summaryMode}
-        {@render signalShape(signal, 'normal')}
+        {@render signalShape(signal, signal.name, 'normal')}
         {#if summaryMode && signal.warned}
           {@const m = warningMark(signal)}
           <g class="signal-warning"><AttentionMarkSvg cx={m.cx} cy={m.cy} title={`${signal.name} has a warning`} /></g>
@@ -211,7 +212,7 @@
             stroke={signal.selected ? '#0f6cbd' : 'transparent'}
             stroke-width="1.5"
           />
-          {@render signalShape(signal, signal.selected ? 'selected' : 'normal')}
+          {@render signalShape(signal, signal.name, signal.selected ? 'selected' : 'normal')}
           {#if signal.warned}
             {@const m = warningMark(signal)}
             <g class="signal-warning"><AttentionMarkSvg cx={m.cx} cy={m.cy} /></g>
@@ -234,7 +235,7 @@
       >
         <title>No signals between {ghost.between} · click to turn them back on</title>
         {#each ghost.signals as signal}
-          {@render signalShape(signal, 'ghost')}
+          {@render signalShape(signal, 'off', 'ghost')}
         {/each}
       </g>
     {/each}

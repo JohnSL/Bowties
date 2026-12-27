@@ -64,13 +64,13 @@ describe('channelsStore', () => {
   });
 
   describe('groupedByHardware (Spec 020 / E1a signal channels)', () => {
-    it('groups signalLccRgOutputs channels per node, apart from connector groups', () => {
+    it('groups signalLccOutputs channels per node, apart from connector groups', () => {
       const sig = (id: string, nodeKey: string) =>
         makeChannel({
           id,
           role: 'signal-indication',
           style: 'two-driver-rg-signal',
-          binding: { kind: 'signalLccRgOutputs', nodeKey },
+          binding: { kind: 'signalLccOutputs', nodeKey },
         });
       channelsStore.setChannels([sig('s1', 'nodeA'), sig('s2', 'nodeA'), sig('s3', 'nodeB'), makeChannel()]);
 
@@ -536,10 +536,10 @@ describe('channelsStore rebindChannel (Spec 020 / E2a)', () => {
     id: 'sig-1',
     role: 'signal-indication',
     ownership: 'user-owned',
-    binding: { kind: 'signalLccRgOutputs', nodeKey: '05010101FF000002' },
+    binding: { kind: 'signalLccOutputs', nodeKey: '05010101FF000002' },
   });
   const newBinding = {
-    kind: 'signalLccRgOutputs' as const,
+    kind: 'signalLccOutputs' as const,
     nodeKey: '05010101FF000003',
   };
 
@@ -578,6 +578,41 @@ describe('channelsStore rebindChannel (Spec 020 / E2a)', () => {
     expect(channelsStore.isDirty).toBe(false);
     expect(channelsStore.editCount).toBe(0);
     expect(channelsStore.collectDeltas()).toEqual([]);
+  });
+
+  it('treats a style difference as a change that follows the rebind lifecycle', () => {
+    const ch = signalChannel();
+    const binding = { ...ch.binding } as typeof newBinding;
+    const newStyle = `${ch.style}-changed`;
+    channelsStore.setChannels([ch]);
+
+    expect(channelsStore.rebindChannel('sig-1', binding, newStyle)).toBe(true);
+    expect(channelsStore.channels[0].style).toBe(newStyle);
+    expect(channelsStore.collectDeltas()).toEqual([
+      { type: 'setChannelBinding', channelId: 'sig-1', binding, style: newStyle },
+    ]);
+
+    // No style given keeps the pending style.
+    channelsStore.rebindChannel('sig-1', newBinding);
+    expect(channelsStore.channels[0].style).toBe(newStyle);
+
+    channelsStore.rebindChannel('sig-1', binding, ch.style);
+    expect(channelsStore.channels[0].style).toBe(ch.style);
+    expect(channelsStore.isDirty).toBe(false);
+
+    // No style given on a saved style: the delta has none.
+    channelsStore.rebindChannel('sig-1', newBinding);
+    expect(channelsStore.collectDeltas()).toStrictEqual([
+      { type: 'setChannelBinding', channelId: 'sig-1', binding: newBinding },
+    ]);
+
+    // A channel still pending creation is updated in place.
+    channelsStore.setChannels([]);
+    channelsStore.addPendingChannels([ch]);
+    expect(channelsStore.rebindChannel('sig-1', binding, newStyle)).toBe(true);
+    expect(channelsStore.collectDeltas()).toEqual([
+      { type: 'createChannel', channel: { ...ch, style: newStyle } },
+    ]);
   });
 
   it('is cleared by discard and reset', () => {

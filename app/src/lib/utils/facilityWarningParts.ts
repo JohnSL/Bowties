@@ -3,6 +3,7 @@
  * split both editors use to show a part's warnings at the part and only the
  * rest at the top. Pure; the wording is `facilityWarningText`.
  */
+import type { SignalLamp } from '$lib/api/signaling';
 import type { FacilityWarning } from '$lib/utils/facilityWarningText';
 import { toCanonicalNodeKey } from '$lib/utils/nodeKey';
 
@@ -56,7 +57,7 @@ export function warnedPartIds(warnings: readonly FacilityWarning[], partIds: rea
 export type PartHolds = ReadonlyMap<string, { nodeKey: string; output: number }>;
 
 /** The pins an ABS edit holds for each signal's lamps (a lamp without a pick is absent or null). */
-export type LampHolds = ReadonlyMap<string, Partial<Record<'red' | 'green', number | null>>>;
+export type LampHolds = ReadonlyMap<string, Partial<Record<SignalLamp, number | null>>>;
 
 /**
  * An editor's warnings without what its edit already resolves, so the editor's marks clear as the

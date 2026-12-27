@@ -17,9 +17,9 @@ const { panelEditorStore } = await import('$lib/stores/panelEditor.svelte');
 const { panelEditorActions } = await import('$lib/orchestration/panelEditorOrchestrator');
 
 const DETECTED = [
-  { blockId: 'block:a', name: 'Main 1', board: 'Eagle Creek BOD', facility: 'Mainline Eastbound' },
-  { blockId: 'block:b', name: 'Eagle Creek Siding', board: 'Eagle Creek BOD' },
-  { blockId: 'block:c', name: 'Helix Lower', board: 'Helix BOD' },
+  { blockId: 'block:a', name: 'Main 1', board: 'Eagle Creek BOD', facilities: ['Mainline Eastbound'] },
+  { blockId: 'block:b', name: 'Eagle Creek Siding', board: 'Eagle Creek BOD', facilities: [] },
+  { blockId: 'block:c', name: 'Helix Lower', board: 'Helix BOD', facilities: [] },
 ];
 
 const SOURCES = [
@@ -78,6 +78,19 @@ describe('Panel editor Blocks step', () => {
     await fireEvent.input(screen.getByRole('searchbox', { name: 'Search blocks' }), { target: { value: 'helix' } });
     expect(within(detected()).queryByText('Main 1')).not.toBeInTheDocument();
     expect(within(detected()).getByText('Helix Lower')).toBeInTheDocument();
+  });
+
+  it('names every signals facility using a block, in the catalog and on the panel, and nothing when there is none', async () => {
+    panelEditorActions.startPanelEditor('Fascia');
+    const blocks = [{ ...DETECTED[0], facilities: ['Eastward', 'Westward'] }, DETECTED[1]];
+    render(PanelEditor, { props: { view: panelEditorStore, actions: panelEditorActions, detectedBlocks: blocks } });
+
+    expect(within(detected()).getByText('In Eastward, Westward')).toBeInTheDocument();
+    expect(within(detected()).getAllByText(/^In /)).toHaveLength(1);
+    await fireEvent.click(screen.getByRole('button', { name: 'Add Main 1 to panel' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Add Eagle Creek Siding to panel' }));
+    expect(within(onPanel()).getByText('Eagle Creek BOD · Eastward, Westward')).toBeInTheDocument();
+    expect(within(rowOf('Eagle Creek Siding')).getByText('Eagle Creek BOD')).toBeInTheDocument();
   });
 
   it('adds a block once: it shows "on panel", cannot be added again, and × removes it', async () => {

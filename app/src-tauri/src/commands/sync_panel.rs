@@ -171,42 +171,69 @@ pub struct PendingChangeRow {
 
 
 
-#[tauri::command]
-pub async fn set_pending_change(
-    change: PendingChangeInput,
-    state: tauri::State<'_, AppState>,
-) -> Result<String, String> {
-    // Generate unique change ID (UUID + timestamp)
-    let change_id = format!(
-        "{}-{}",
-        Uuid::new_v4(),
-        chrono::Utc::now().timestamp_millis()
-    );
+/// Remove the named Pending Change rows, then upsert each of `changes`.
+/// Returns the ids of the rows now holding `changes`, in input order. All or
+/// nothing: any invalid change or unknown removal id leaves the rows untouched.
+fn record_pending_changes_in(
+    layout: &mut bowties_core::layout::state::LayoutState,
+    changes: Vec<PendingChange>,
+    remove_change_ids: &[String],
+) -> Result<Vec<String>, String> {
+    for change in &changes {
+        change.validate()?;
+    }
+    if let Some(unknown) = remove_change_ids
+        .iter()
+        .find(|id| !layout.pending_changes().iter().any(|c| c.change_id == **id))
+    {
+        return Err(format!("Change not found: {}", unknown));
+    }
 
-    // Create the pending change record
-    let pending_change = PendingChange {
-        change_id: change_id.clone(),
-        kind: change.kind,
-        node_key: change.node_id,
-        space: change.space,
-        offset: change.offset,
-        baseline_value: change.baseline_value,
-        planned_value: change.planned_value,
+    let remove_ids = remove_change_ids.iter().cloned().collect();
+    layout.remove_pending_changes(&remove_ids);
+    Ok(changes
+        .into_iter()
+        .map(|change| layout.upsert_pending_change(change))
+        .collect())
+}
+
+fn new_pending_change(input: PendingChangeInput) -> PendingChange {
+    PendingChange {
+        // Unique change ID (UUID + timestamp)
+        change_id: format!(
+            "{}-{}",
+            Uuid::new_v4(),
+            chrono::Utc::now().timestamp_millis()
+        ),
+        kind: input.kind,
+        node_key: input.node_id,
+        space: input.space,
+        offset: input.offset,
+        baseline_value: input.baseline_value,
+        planned_value: input.planned_value,
         status: PendingChangeStatus::Pending,
         error: None,
         updated_at: chrono::Utc::now().to_rfc3339(),
-        origin: change.origin,
-    };
+        origin: input.origin,
+    }
+}
 
-    // Validate the change
-    pending_change.validate()?;
+/// Record a Save's Pending Changes in one step. All removals and upserts happen
+/// under one layout write guard, so the frontend sees one state-changed event.
+#[tauri::command]
+pub async fn record_pending_changes(
+    changes: Vec<PendingChangeInput>,
+    remove_change_ids: Vec<String>,
+    state: tauri::State<'_, AppState>,
+) -> Result<Vec<String>, String> {
+    let changes = changes.into_iter().map(new_pending_change).collect();
 
-    // In-memory only pre-save path: upsert on same target.
-    let (change_id_out, row_count) = {
+    // In-memory only pre-save path.
+    let (ids, row_count) = {
         let mut guard = state.layout_write().await;
         let layout = guard.as_mut().ok_or_else(|| "No layout is open".to_string())?;
-        let id = layout.upsert_pending_change(pending_change);
-        (id, layout.pending_changes().len())
+        let ids = record_pending_changes_in(layout, changes, &remove_change_ids)?;
+        (ids, layout.pending_changes().len())
     };
 
     // Update pending count in active layout context
@@ -217,7 +244,7 @@ pub async fn set_pending_change(
         }
     }
 
-    Ok(change_id_out)
+    Ok(ids)
 }
 
 #[tauri::command]
@@ -369,6 +396,56 @@ mod tests {
         assert_eq!(rows[1].status, PendingChangeStatus::Conflict);
         assert_eq!(rows[1].error.as_deref(), Some("changed on the node to 7"));
         assert!(pending_change_rows(None).is_empty());
+    }
+
+    #[test]
+    fn a_batch_records_every_change_and_removes_the_named_rows() {
+        let (mut ls, _) = crate::commands::test_support::state_with_unsaved_reread();
+        let mut same_target = ls.pending_changes()[0].clone();
+        same_target.change_id = "new-1".into();
+        same_target.planned_value = "33".into();
+        let mut other_target = make_change("new-2");
+        other_target.offset = Some("0x00000020".into());
+
+        let ids = super::record_pending_changes_in(
+            &mut ls,
+            vec![same_target, other_target],
+            &["c2".to_string()],
+        )
+        .unwrap();
+
+        assert_eq!(ids, vec!["c1", "new-2"]);
+        let rows: Vec<(&str, &str)> = ls
+            .pending_changes()
+            .iter()
+            .map(|c| (c.change_id.as_str(), c.planned_value.as_str()))
+            .collect();
+        assert_eq!(rows, vec![("c1", "33"), ("new-2", "20")]);
+    }
+
+    #[test]
+    fn a_batch_with_a_bad_entry_leaves_the_rows_untouched() {
+        let (mut ls, _) = crate::commands::test_support::state_with_unsaved_reread();
+        let before = format!("{:?}", ls.pending_changes());
+        let mut invalid = make_change("new-2");
+        invalid.offset = Some("0x00000020".into());
+        invalid.status = PendingChangeStatus::Failed;
+
+        let result = super::record_pending_changes_in(
+            &mut ls,
+            vec![make_change("new-1"), invalid],
+            &["c2".to_string()],
+        );
+        assert_eq!(result, Err("failed rows must include error text".to_string()));
+        assert_eq!(format!("{:?}", ls.pending_changes()), before);
+
+        let result = super::record_pending_changes_in(
+            &mut ls,
+            vec![make_change("new-1")],
+            &["c2".to_string(), "row-9".to_string()],
+        );
+        assert_eq!(result, Err("Change not found: row-9".to_string()));
+        assert_eq!(format!("{:?}", ls.pending_changes()), before);
     }
 
     use bowties_core::sync::changes::remove_changes_by_id;
