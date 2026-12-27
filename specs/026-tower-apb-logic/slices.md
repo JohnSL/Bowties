@@ -2,7 +2,7 @@
 
 Branch: 026-tower-apb-logic
 Generated: 2026-12-27
-Status: 2/5 slices complete
+Status: 3/5 slices complete
 
 ## Architecture
 
@@ -66,7 +66,7 @@ No app, IPC, layout file or protocol change. No seam in `aiwiki/seams.md` gains 
 |---|---|---|---|---|
 | S1 | A through train, end to end | AFK | None | done |
 | S2 | First Tower check | HITL | S1 | done |
-| S3 | Unknown means held | AFK | S1 | sketched |
+| S3 | Unknown means held | AFK | S1 | done |
 | S4 | Any section length | AFK | S1 | sketched |
 | S5 | Full bench proof | HITL | S2, S3, S4 | sketched |
 
@@ -136,17 +136,25 @@ The bench is the four-block, two-direction ABS layout on real nodes. The Tower o
 **Intent**: Whenever the direction can't be known, neither direction is permitted.
 **Boundary**: `bowties-core`
 **Blocked by**: S1
-**Status**: sketched
+**Status**: done
+**Complexity**: small
+**User stories**: US1, US2 (from spec.md)
 
 **Acceptance criteria**:
-- [ ] After a restart with a block occupied, neither direction is permitted until the section has been clear for the release delay
-- [ ] After a restart with the section clear, both are permitted once the delay passes, with no action
-- [ ] A detector that has never reported keeps both not permitted
-- [ ] Both end blocks occupied together, or a middle block first, permits neither
-- [ ] Following, backing out, reversing inside and brief detection drops behave as User Story 1 says
-- [ ] For 2, 3 and 4 blocks, the automaton, the program and the spec's state table agree in every reachable state
-- [ ] Results do not depend on how often the logic is evaluated
-- [ ] A one-block section, or one that lists a block twice, is rejected
+- [x] After a restart with a block occupied, neither direction is permitted until the section has been clear for the release delay
+- [x] After a restart with the section clear, both are permitted once the delay passes, with no action
+- [x] A detector that has never reported keeps both not permitted
+- [x] Both end blocks occupied together, or a middle block first, permits neither
+- [x] Following, backing out, reversing inside and brief detection drops behave as User Story 1 says
+- [x] For 2, 3 and 4 blocks, the automaton, the program and the spec's state table agree in every reachable state
+- [x] Results do not depend on how often the logic is evaluated
+- [x] A one-block section, or one that lists a block twice, is rejected
+
+**Tasks**:
+- [x] S3-T1: Integration test `bowties-core/tests/apb_state_table.rs`: the spec's state table as an independent reference, checked against the automaton and the program from every reachable state for 2, 3 and 4 blocks
+- [x] S3-T2: Same file: scripted User Story 1 cases, restart and silent-detector cases, evaluation rate and rejected sections
+- [x] S3-T3: Fix whatever the tests show is wrong
+- [x] S3-T4: Validate: deliberately broken APB logic fails the tests, `bowties-core` tests pass, `aiwiki/owners.md` updated
 
 ### S4: Any section length [AFK]
 
@@ -178,3 +186,4 @@ The bench is the four-block, two-direction ABS layout on real nodes. The Tower o
 
 <!-- Session: 2026-12-27 — Completed S1 (validated by the developer). Next: S2 (HITL, needs the Tower); S3 or S4 may go first. One Logic group holds up to 5 blocks, so the four-block bench program needs no split. -->
 <!-- Session: 2026-12-27 — Completed S2 on the Tower (bench-record.md). Accepted: start-up holding is best effort because the Tower remembers inputs, and the release delay is about 5 s (4 to 5 s). No code or generator change. Next: S3 or S4 (AFK). -->
+<!-- Session: 2026-12-27 — Completed S3: tests only (tests/apb_state_table.rs); the APB logic from S1 already met every criterion. Next: S4 (AFK). Its "split program behaves the same" check can reuse the Board harness in that file. -->

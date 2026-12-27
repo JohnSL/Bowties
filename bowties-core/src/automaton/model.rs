@@ -141,6 +141,7 @@ fn check(inputs: &[String], outputs: &[String], steps: &[Step]) -> Result<(), Au
 }
 
 /// One execution of an automaton. Starts with everything false.
+#[derive(Debug, Clone)]
 pub struct AutomatonRun<'a> {
     automaton: &'a Automaton,
     values: HashMap<&'a str, bool>,
