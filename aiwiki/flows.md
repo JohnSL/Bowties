@@ -204,11 +204,11 @@ Which modules participate in each major workflow. For full ownership rules, see 
 - **Lifecycle:** `layoutLifecycleOrchestrator.ts` resets `channelsStore` on layout close (S6)
 - **Save flush:** `+page.svelte` save handler calls `deleteChannels` → `createChannels` → `renameChannel` for pending drafts, then re-reads authoritative state
 
-## Block and Lamp Readings (Spec 016, rebuilt by Spec 025)
+## Block, Lamp and Signal Readings (Spec 016, rebuilt by Spec 025)
 - **Start:** `app/src-tauri/src/state.rs` connect path starts `readings::ReadingsService` with the transport handle (it subscribes to `subscribe_all`) before the event router, so it hears every frame; `connection_session.rs` stops it, which publishes an empty snapshot.
 - **Bus:** event reports and Producer Identified answers, taken in arrival order. The service maps aliases to node IDs from the same stream and ignores our own alias. Once a board is found (Verified Node, AMD, Initialization Complete) it sends Identify Producer for that board's events, once per distinct event. Initialization Complete forgets a board and asks again; Alias Map Reset forgets it until it is heard from again. `live_values::mark_not_responding` and `remove_board` are not bus frames, so they call `ReadingsBoard::board_lost`, and the service hears queued frames before forgetting. Forgetting knows only the events of current targets. On lag it drops reports and ask times, reloads identity from `TransportHandle::alias_map_snapshot` and asks again.
 - **Layout:** `layout_access::LayoutChangeNotifier::subscribe` tells the service to recompute targets from `effective_channels` and the held `config_tree`.
-- **Core:** `bowties-core/readings` (`derive_targets`, `ReadingLedger`, `channel_readings`); event choice from `channel_events::channel_state_events`.
+- **Core:** `bowties-core/readings` (`derive_targets`, `ReadingLedger`, `channel_readings`); event choice from `channel_events::channel_state_events` for blocks and lamps, and from `signaling::compiler::signal_state_events` for signals.
 - **Publish:** `readings-changed` (whole snapshot, app-wide `sequence`) and `commands/readings.rs` `get_readings`.
 - **Frontend:** `api/readings.ts` → `orchestration/readingsOrchestrator.ts` (listen; fetch on start and after a layout reset) → `stores/readings.svelte.ts` (highest sequence wins).
 - **Screens:** `ChannelsPanel`, `PanelCard` and `FacilitiesSection` (through `BlockSignals/occupancy.ts`) render readings; `utils/channelState.ts` owns the label and class, including every reason's wording (Spec 025 S4). A missing reading is "Unknown"; without a connection every channel reads "Not connected", the one reason the frontend adds.

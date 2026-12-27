@@ -24,7 +24,7 @@
   import { removalConfirmationGroups } from '$lib/utils/facilityRemovalText';
   import type { FacilityRemovalClaim } from '$lib/api/facilities';
   import { issueText } from '$lib/components/BlockSignals/wiringText';
-  import { blockOccupancyMap } from '$lib/components/BlockSignals/occupancy';
+  import { blockOccupancyMap, signalAspectMap } from '$lib/components/BlockSignals/occupancy';
   import { facilityDiagramOrchestrator } from '$lib/orchestration/facilityDiagramOrchestrator';
   import { facilityDiagramsStore } from '$lib/stores/facilityDiagrams.svelte';
   import PanelEditor from '$lib/components/Panel/PanelEditor.svelte';
@@ -101,6 +101,10 @@
   // Live occupancy of each detected block, from the same readings as the Channels panel.
   const blockOccupancy = $derived(
     blockOccupancyMap(channelsView.channels, readingsStore.readings, layoutSession.isConnected),
+  );
+  // The aspect each signal channel reports; only the cards list them, never the editor.
+  const signalAspects = $derived(
+    signalAspectMap(channelsView.channels, readingsStore.readings, layoutSession.isConnected),
   );
   // Saved Automatic Block Signals facilities draw their track diagram from a backend preview;
   // the orchestrator refetches only the facilities whose saved record changed.
@@ -206,6 +210,7 @@
             onDelete={handleDelete}
             diagram={facilityDiagramsStore.get(facility.facilityId)}
             occupancy={blockOccupancy}
+            {signalAspects}
           />
           {/if}
         </li>

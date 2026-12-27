@@ -102,7 +102,7 @@ import { readingsStore } from '$lib/stores/readings.svelte';
             {#each channels as channel (channel.id)}
               <ChannelRow
                 {channel}
-                channelState={channelStateOfReading(readingsStore.readings.get(channel.id), layoutSession.isConnected)}
+                channelState={channelStateOfReading(readingsStore.readings.get(channel.id), layoutSession.isConnected, channel.role)}
                 usedBy={usedBy?.(channel.id)}
                 mismatches={effectiveLayoutStore.mismatchesForChannel(channel.id)}
                 boardPins={effectiveLayoutStore.signalBoardPins(channel.id)}

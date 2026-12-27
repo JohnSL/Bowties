@@ -30,6 +30,8 @@ use super::{
 use crate::layout::channels::{ChannelBinding, ChannelRole};
 use super::emit::{emit_block_signals, BlockSignalsEmitInput, NextSignalEmit, SignalEmit};
 use super::lamp_set::{LampPins, LampSet, SignalLamp};
+use super::slots::LeafPathIndex;
+use crate::node_tree::{ConfigValue, NodeConfigTree};
 use super::logic_placement::{
     plan_logic_placement, LogicGroupDemand, LogicPlacementIssue, LogicPlacementIssueCode, LogicSlotFact, PlannedLogic,
 };
@@ -767,13 +769,44 @@ pub(crate) fn aspect_events_of(
     mast: u32,
     needs_approach: bool,
 ) -> Option<AspectEvents> {
-    let events = &node?.masts.iter().find(|m| m.index == mast)?.set_aspect_events;
-    let at = |i: usize| usable(events.get(i).copied().flatten());
-    let approach = at(1);
+    let [stop, approach, clear] = rule_events(node, mast)?.map(usable);
     if needs_approach && approach.is_none() {
         return None;
     }
-    Some(AspectEvents { stop: at(0)?, approach, clear: at(2)? })
+    Some(AspectEvents { stop: stop?, approach, clear: clear? })
+}
+
+/// The set-aspect events of a mast's Rules 1 to 3, in [`MAST_RECIPE`] order, as
+/// read from the board. `None` when the board has no such mast.
+fn rule_events(node: Option<&NodeSlotFacts>, mast: u32) -> Option<[Option<[u8; 8]>; MAST_RECIPE.len()]> {
+    let events = &node?.masts.iter().find(|m| m.index == mast)?.set_aspect_events;
+    Some(std::array::from_fn(|rule| events.get(rule).copied().flatten()))
+}
+
+/// The events that say which aspect a mast has selected.
+pub(crate) struct SignalStateEvents {
+    /// Each usable event stands alone. Stop is listed last, so that a shared
+    /// event reads as Stop.
+    pub(crate) events: Vec<(SignalAspect, [u8; 8])>,
+    /// An asked event has not been read from the board.
+    pub(crate) unread: bool,
+}
+
+/// Stop and Clear are asked always, Approach only when a signal follows.
+pub(crate) fn signal_state_events(
+    node: Option<&NodeSlotFacts>,
+    mast: u32,
+    signal_follows: bool,
+) -> SignalStateEvents {
+    let asked: Vec<_> = rule_events(node, mast)
+        .into_iter()
+        .flat_map(|events| MAST_RECIPE.iter().map(|recipe| recipe.aspect).zip(events).rev())
+        .filter(|(aspect, _)| signal_follows || *aspect != SignalAspect::Approach)
+        .collect();
+    SignalStateEvents {
+        unread: node.is_none() || asked.iter().any(|(_, event)| event.is_none()),
+        events: asked.into_iter().filter_map(|(aspect, event)| Some((aspect, usable(event)?))).collect(),
+    }
 }
 
 /// A mast's Stop, Approach and Clear set-aspect events.
@@ -1005,6 +1038,20 @@ pub(super) const MAST_RECIPE: [RecipeRule; 3] = [
 const RECIPE_RULES: u32 = MAST_RECIPE.len() as u32;
 /// Appearances per rule, each with one `Lamp Selection`.
 const RECIPE_APPEARANCES: u32 = 4;
+
+/// Every `Lamp Selection` of the mast's recipe rules as `tree` holds it, so two
+/// trees can be compared for the lamps the mast will light.
+pub(crate) fn mast_lamp_selections(tree: Option<&NodeConfigTree>, mast: u32) -> Vec<Option<i64>> {
+    let Some(tree) = tree else { return Vec::new() };
+    let index = LeafPathIndex::new(tree);
+    (1..=RECIPE_RULES)
+        .flat_map(|rule| (1..=RECIPE_APPEARANCES).map(move |slot| appearance_lamp_path(mast, rule, slot)))
+        .map(|path| match index.leaf(&path).and_then(|leaf| leaf.value.as_ref()) {
+            Some(ConfigValue::Int { value }) => Some(*value),
+            _ => None,
+        })
+        .collect()
+}
 
 fn rule_path(mast: u32, rule: u32) -> String {
     format!("{}/Rule[{rule}]", mast_path(mast))

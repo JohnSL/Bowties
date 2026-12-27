@@ -188,7 +188,9 @@ After **Done**, the facility appears on Railroad and contributes to your unsaved
 
 Check write failures and pending changes. Successful writes are not an independent read-back verification: Bowties does not yet reread all facility settings to confirm them.
 
-The card also shows the track diagram and available live occupancy. Occupancy reports are not proof that all signal configuration has been written successfully.
+The card also shows the track diagram, live occupancy and each signal's aspect: **Stop**, **Approach** or **Clear**. The **Channels** panel names the same aspects. A block or signal that Bowties can't show says why, such as **Board offline** or **No answer**.
+
+An aspect is the one the Signal LCC has *selected*. It does not prove that the lamps are lit, or wired to the right pins or colors. An aspect or occupancy report is also not proof that the signal configuration has been written successfully.
 
 ![Panel and Automatic Block Signals cards showing Waiting, with the changes not yet written to each board](../images/block-signals-waiting.png)
 
@@ -247,7 +249,7 @@ Back up the layout folder before upgrading, and review warnings before saving a 
 
 - Facilities remain preview features, not complete railroad-design automation.
 - Supported channel and pin choices depend on board profiles and captured configuration.
-- Live occupancy requires incoming detector reports.
+- Live occupancy and signal aspects need a connection, and a board that answers or reports them.
 - Turnout placeholders do not provide live position detection.
 - Only the signal arrangement described above is currently supported.
 - Unapplied or failed configuration writes remain pending.

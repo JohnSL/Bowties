@@ -2,7 +2,7 @@
 
 Branch: 025-live-block-signal-state
 Generated: 2026-12-27
-Status: 4/6 slices complete
+Status: 5/6 slices complete
 
 ## Architecture
 
@@ -77,7 +77,7 @@ flowchart LR
 | S2 | Occupancy shows on connect | HITL | S1 | done |
 | S3 | Readings follow the boards | AFK | S2 | done |
 | S4 | Every gap says why | AFK | S3 | done |
-| S5 | Signal aspects in text | AFK | S4 | sketched |
+| S5 | Signal aspects in text | AFK | S4 | done |
 | S6 | Aspects on the track diagram | HITL | S5 | sketched |
 
 "All four screens" means the Channels panel, Panel card, Block Signals editor and Block Signals card.
@@ -211,21 +211,39 @@ Triggers follow [research.md](research.md) R6. Covers design findings F1, F2, F3
 **Intent**: Each signal shows Stop, Approach, Clear or why it can't.
 **Boundary**: Backend domain → Backend service → Component
 **Blocked by**: S4
-**Status**: sketched
+**Status**: done
+**Complexity**: medium
+**User stories**: US2, US3
 
 **From S4**: every reason, its order and its wording (`utils/channelState.ts`) already exist, so signals reuse them. `derive_targets` compares the held and effective trees; S5 adds signal targets and `appearanceCurrent` there. No reason has a visual style of its own: all use the `unavailable` dot.
 
 **Acceptance criteria**:
-- [ ] The Channels panel and Block Signals card name each signal's aspect, after connecting and after a train moves
-- [ ] An unavailable signal shows its reason on both screens
-- [ ] A signal with no following signal is not blocked by a missing Approach event
-- [ ] Pending changes that leave the aspect events unchanged keep the aspect showing
-- [ ] An unwritten signal type change still names the aspect and marks the appearance not current
-- [ ] When a board reports one aspect and then another, the later one shows
-- [ ] App and user guide wording says the board has *selected* the aspect, never that lamps are lit or wired correctly (FR-015)
-- [ ] On the two-signal bench layout, every occupancy combination matches the physical signals (SC-002, [quickstart.md](quickstart.md))
+- [x] The Channels panel and Block Signals card name each signal's aspect, after connecting and after a train moves
+- [x] An unavailable signal shows its reason on both screens
+- [x] A signal with no following signal is not blocked by a missing Approach event
+- [x] Pending changes that leave the aspect events unchanged keep the aspect showing
+- [x] An unwritten signal type change still names the aspect and marks the appearance not current
+- [x] When a board reports one aspect and then another, the later one shows
+- [x] App and user guide wording says the board has *selected* the aspect, never that lamps are lit or wired correctly (FR-015)
+- [x] On the two-signal bench layout, every occupancy combination matches the physical signals (SC-002, [quickstart.md](quickstart.md))
 
 Covers design finding F5.
+
+**Choices made while tasking** (from the spec and research; no new decision):
+- A signal's events come from its saved facility record (mast, and whether a signal follows), in one function beside `aspect_events_of`. Each usable event is asked; a missing one does not block the others.
+- Events shared between aspects read as Stop.
+- `appearanceCurrent` follows R5: false only when pending changes alter the mast's lamp selections. A change among three-pin types writes nothing to the board.
+- A signal channel in no facility record reads "Events not configured".
+- The card names aspects in a text list under the diagram; S6 may move the names beside the signals. Signals get no new dot colors.
+
+**Tasks**:
+- [x] S5-T1: Integration tests: aspect reports fed to the service publish stop/approach/clear, latest wins; the Channels panel and Block Signals card name them
+- [x] S5-T2: `bowties-core`: signal targets from the saved signals and held trees; Approach only when a signal follows; reasons, including changes not yet written
+- [x] S5-T3: `bowties-core`: `appearanceCurrent` from held against effective lamp selections
+- [x] S5-T4: Service: pass the effective facilities to the targets
+- [x] S5-T5: Frontend: aspect labels and the "selected" wording; Channels panel rows and Block Signals card show aspect or reason
+- [x] S5-T6: User guide and records: `docs/user/railroad.md`, ADR-0021, `aiwiki/` owners, flows and seams
+- [x] S5-T7: Validate: `cargo test`, Vitest (4137 pass) and diagnostics pass; bench check (SC-002) passed
 
 ### S6: Aspects on the track diagram [HITL]
 
@@ -234,12 +252,18 @@ Covers design finding F5.
 **Blocked by**: S5
 **Status**: sketched
 
+**From S5**: `Reading.appearanceCurrent` reaches the frontend, but `signalAspectMap` carries only the state, so S6 passes the flag through to the drawing. The card lists aspects as text in `SignalAspectList.svelte`; decide whether the names beside the signals replace it.
+
+**User direction (2026-12-27)**: the list under the diagram isn't useful on this card. Name each aspect beside its signal and remove the list. An unavailable signal reads "Unknown" beside it, with a tooltip giving the reason.
+
 **Acceptance criteria**:
 - [ ] Each signal has its signal type's shape, turned a quarter turn so its top is at the head end of its mast
 - [ ] The lamps for the aspect are lit, with the aspect named beside the signal and to screen readers
 - [ ] An unavailable signal, or one whose appearance is not current, keeps its shape with no lamps lit, and looks different from a signal showing an aspect
 - [ ] Eight signals over four blocks are readable without overlap, for every signal type
 - [ ] The editor's diagrams keep their current plain signals
+- [ ] The card has no separate aspect list
+- [ ] An unavailable signal reads "Unknown", and its reason shows on hover and on keyboard focus, and is read by screen readers (SC-006)
 - [ ] The drawing and its screen reader description present the appearance expected for the aspect, not proof that lamps are lit
 
 **Architecture note**: The lamp drawing in `SignalHeadPreview.svelte` becomes a shared SVG piece used by the editor preview and `TrackDiagram.svelte` ([research.md](research.md) R7). Review the drawing.
@@ -248,3 +272,4 @@ Covers design finding F5.
 <!-- Session: 2026-12-27 — Completed S2 (4107 tests pass; validated by the user on the bench). Next: S3 (AFK). -->
 <!-- Session: 2026-12-27 — Completed S3 (Rust tests pass; validated by the user on the bench). Next: S4 (AFK). -->
 <!-- Session: 2026-12-27 — Completed S4 (Rust and Vitest tests pass; validated by the user). Next: S5 (AFK). -->
+<!-- Session: 2026-12-27 — Completed S5 (4137 tests pass; validated by the user on the bench). Next: S6 (HITL). -->

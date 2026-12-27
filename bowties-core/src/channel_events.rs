@@ -58,8 +58,9 @@ fn resolve_lamp_row_path_prefix(
 /// - block detector input: `occupied`/`clear` are producer leaves 0/1;
 /// - direct lamp row: `lit`/`unlit` are consumer leaves 0/1.
 ///
-/// Empty for every other style or binding (signals have no state events yet),
-/// and when the node has no tree.
+/// Empty for every other style or binding, and when the node has no tree. A
+/// signal's events come from its facility record instead
+/// (`signaling::compiler::signal_state_events`).
 pub fn channel_state_events<'a>(
     channel: &InformationChannel,
     tree_of: impl Fn(&NodeKey) -> Option<&'a NodeConfigTree>,

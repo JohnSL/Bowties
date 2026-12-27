@@ -471,7 +471,7 @@ pub fn run() {
             commands::sync_layout_drafts,          // Spec 018 / S6 bugfix: mirror frontend drafts into LayoutState
             commands::clear_layout_drafts,         // Spec 018 / S6 bugfix: drop LayoutState drafts on Discard / after Save
             commands::discard_captured_changes,    // Spec 022 S4: drop unsaved re-read captures
-            commands::readings::get_readings,  // Spec 025: block and lamp readings
+            commands::readings::get_readings,  // Spec 025: block, lamp and signal readings
             diagnostics::get_diagnostic_report,
             update_menu_state,
         ])

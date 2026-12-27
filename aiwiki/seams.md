@@ -373,7 +373,7 @@ D2 chose the atomic `CreateUserOwnedChannel` delta over the legacy split-IPC pat
 
 ### Notes
 
-The resolver collects leaves under the path prefix matching the role (strictly: `Ambiguous` and unmatched leaves are excluded), then picks them by ordinal. Signal channels resolve to nothing until Spec 025 S5.
+The resolver collects leaves under the path prefix matching the role (strictly: `Ambiguous` and unmatched leaves are excluded), then picks them by ordinal. Signal channels resolve to nothing here: a signal's events need its facility record (mast, and whether a signal follows), so `signaling::compiler::signal_state_events` is their one owner (Spec 025 S5), sharing its per-position rule with `aspect_events_of`.
 
 ## Replication Instance Traversal
 

@@ -5,7 +5,8 @@
 
 import { invoke } from '@tauri-apps/api/core';
 
-export type ReadingState = 'occupied' | 'clear' | 'lit' | 'unlit';
+/** `clear` is both a block and a signal state; the channel's role says which. */
+export type ReadingState = 'occupied' | 'clear' | 'lit' | 'unlit' | 'stop' | 'approach';
 
 /** Why a channel has no state. */
 export type ReadingReason =

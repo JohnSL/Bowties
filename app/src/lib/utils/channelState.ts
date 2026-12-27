@@ -34,25 +34,40 @@ const REASON_LABEL: Record<UnavailableReason, string> = {
  *   producer-side block-detector channel.
  * - `{ role: 'lamp-indicator', state: 'lit' | 'unlit' }` —
  *   consumer-side direct-lamp channel.
+ * - `{ role: 'signal-indication', state: 'stop' | 'approach' | 'clear' }` —
+ *   the aspect the Signal LCC has selected.
  */
 export type ChannelState =
   | { kind: 'unavailable'; reason: UnavailableReason }
   | { kind: 'unknown' }
   | { role: 'block-occupancy'; state: 'occupied' | 'clear' }
-  | { role: 'lamp-indicator'; state: 'lit' | 'unlit' };
+  | { role: 'lamp-indicator'; state: 'lit' | 'unlit' }
+  | { role: 'signal-indication'; state: 'stop' | 'approach' | 'clear' };
 
 const UNKNOWN: ChannelState = { kind: 'unknown' };
 
 /**
  * The `ChannelState` a screen shows for a channel's reading. Without a connection every
- * channel is Not connected; with one, no reading is Unknown.
+ * channel is Not connected; with one, no reading is Unknown. `role` is the channel's role:
+ * `clear` alone does not say whether it is a block or a signal.
  */
-export function channelStateOfReading(reading: Reading | undefined, connected: boolean): ChannelState {
+export function channelStateOfReading(
+  reading: Reading | undefined,
+  connected: boolean,
+  role?: string,
+): ChannelState {
   if (!connected) return { kind: 'unavailable', reason: 'notConnected' };
   if (!reading) return UNKNOWN;
   if (reading.state === undefined) return { kind: 'unavailable', reason: reading.reason };
   if (reading.state === 'lit' || reading.state === 'unlit') {
     return { role: 'lamp-indicator', state: reading.state };
+  }
+  if (
+    reading.state === 'stop' ||
+    reading.state === 'approach' ||
+    (reading.state === 'clear' && role === 'signal-indication')
+  ) {
+    return { role: 'signal-indication', state: reading.state };
   }
   return { role: 'block-occupancy', state: reading.state };
 }
@@ -66,5 +81,7 @@ export function channelStateLabel(s: ChannelState): string {
 /** CSS class name representing the state, for state-dot / row styling. */
 export function channelStateClass(s: ChannelState): string {
   if ('kind' in s) return s.kind;
+  // Every aspect shares one neutral style: no signal colors, and `clear` is not the block's.
+  if (s.role === 'signal-indication') return 'aspect';
   return s.state;
 }

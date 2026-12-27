@@ -88,3 +88,20 @@ removes their reports. The all-zero event counts as not configured.
 
 `notConnected` is the one reason the frontend adds, because it has no connection
 to ask the backend about.
+
+## 2026-12-27 extension: signal aspects
+
+A signal's events are not a property of its channel: they need its saved facility
+record (the mast, and whether a signal follows). `signaling::compiler::signal_state_events`
+is their one owner, beside `aspect_events_of` and sharing its per-position rule,
+while `channel_state_events` stays the owner for blocks and lamps. This amends the
+"one function gives any channel's state events" invariant to one function per
+source of truth.
+
+Each usable set-aspect event is asked, and Approach only when a signal follows. A
+missing event does not block the others. Events shared between aspects read as
+Stop, the most restrictive.
+
+A reading's appearance is not current only when pending changes alter the mast's
+lamp selections, because only those change what the board will show.
+

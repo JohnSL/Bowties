@@ -153,7 +153,7 @@ pub struct AppState {
     /// observes a change. See `layout_access`.
     pub layout_changes: crate::layout_access::LayoutChangeNotifier,
 
-    /// The published block and lamp readings (`readings-changed`, ADR-0021).
+    /// The published block, lamp and signal readings (`readings-changed`, ADR-0021).
     /// Not layout data: see `readings`.
     pub readings: crate::readings::ReadingsBoard,
 

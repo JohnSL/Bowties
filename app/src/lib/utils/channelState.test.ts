@@ -17,6 +17,12 @@ describe('channelStateOfReading', () => {
     expect(channelStateLabel(channelStateOfReading(reading, true))).toBe(label);
   });
 
+  it.each(['stop', 'approach', 'clear'] as const)('reads %s as an aspect on a signal channel', (state) => {
+    const shown = channelStateOfReading({ ...base, state }, true, 'signal-indication');
+    expect(shown).toEqual({ role: 'signal-indication', state });
+    expect(channelStateClass(shown)).toBe('aspect');
+  });
+
   it('is Not connected without a connection, whatever was last read', () => {
     expect(channelStateLabel(channelStateOfReading({ ...base, state: 'occupied' }, false))).toBe('Not connected');
     expect(channelStateLabel(channelStateOfReading(undefined, false))).toBe('Not connected');

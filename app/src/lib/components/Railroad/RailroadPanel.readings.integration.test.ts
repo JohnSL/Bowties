@@ -3,7 +3,7 @@
  * they stay filled across a layout reset. Real stores and orchestrators; IPC mocked only.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/svelte';
+import { fireEvent, screen, waitFor, within } from '@testing-library/svelte';
 import { channelsStore } from '$lib/stores/channels.svelte';
 import { facilitiesStore } from '$lib/stores/facilities.svelte';
 import { behaviorTemplatesStore } from '$lib/stores/behaviorTemplates.svelte';
@@ -15,7 +15,8 @@ import { startReadingsListening } from '$lib/orchestration/readingsOrchestrator'
 import type { ReadingsSnapshot } from '$lib/api/readings';
 import { wiringFacts } from '../Panel/panelEditorTestSupport';
 import {
-  blocks, lampBoardEntry, mockIpc, panelIpc, renderRailroadPanel, seedSavedPanel,
+  blocks, lampBoardEntry, mockIpc, panelIpc, publishReadings, publishReasons, renderRailroadPanel,
+  SAVED_AGAINST_CHANNEL_ID, SAVED_SIGNAL_CHANNEL_ID, seedSavedBlockSignals, seedSavedPanel,
 } from './railroadPanelTestSupport';
 
 const { invoke, listen } = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }));
@@ -115,5 +116,61 @@ describe('Readings on the Railroad panel', () => {
     layoutStore.setConnected(false);
     await waitFor(() => expectShown('Not connected'));
     expect(within(rowState('Mill curve')).getByText('Not connected')).toBeInTheDocument();
+  });
+
+  it('names the aspect or reason on each signal row, without lamp or occupancy colors', async () => {
+    seedSavedBlockSignals('searchlightTwoLed', 'bothDirections');
+    mockIpc(invoke);
+    await renderRailroadPanel();
+
+    const expectRow = (name: string, text: string, dotClass: string) => {
+      const row = within(rowState(name));
+      expect(row.getByText(text)).toBeInTheDocument();
+      const dot = row.getByRole('img', { name: text });
+      expect(dot).toHaveClass(dotClass);
+      for (const other of ['occupied', 'clear', 'lit', 'unlit']) expect(dot).not.toHaveClass(other);
+      expect(row.getByTitle(/aspect the Signal LCC has selected/)).toHaveAttribute(
+        'title', expect.stringMatching(/does not show that lamps are lit or wired correctly/),
+      );
+    };
+
+    publishReadings({ [SAVED_SIGNAL_CHANNEL_ID]: 'clear', [SAVED_AGAINST_CHANNEL_ID]: 'stop' });
+    await waitFor(() => expectRow('Cedar Hill East', 'Clear', 'aspect'));
+    expectRow('Cedar Hill West', 'Stop', 'aspect');
+
+    publishReadings({ [SAVED_SIGNAL_CHANNEL_ID]: 'approach' });
+    await waitFor(() => expectRow('Cedar Hill East', 'Approach', 'aspect'));
+
+    publishReasons({ [SAVED_SIGNAL_CHANNEL_ID]: 'noAnswer' });
+    await waitFor(() => expectRow('Cedar Hill East', 'No answer', 'unavailable'));
+
+    layoutStore.setConnected(false);
+    await waitFor(() => expectRow('Cedar Hill East', 'Not connected', 'unavailable'));
+  });
+
+  it('lists each signal and its aspect or reason on the Block Signals card, not in the editor', async () => {
+    seedSavedBlockSignals('searchlightTwoLed', 'bothDirections');
+    mockIpc(invoke);
+    await renderRailroadPanel();
+    const list = await screen.findByRole('list', { name: 'Aspects selected by the Signal LCC' });
+    const expectListed = (...lines: string[]) =>
+      expect(within(list).getAllByRole('listitem').map((item) => item.textContent)).toEqual(lines);
+
+    publishReadings({ [SAVED_SIGNAL_CHANNEL_ID]: 'clear', [SAVED_AGAINST_CHANNEL_ID]: 'stop' });
+    await waitFor(() => expectListed('Cedar Hill East: Clear', 'Cedar Hill West: Stop'));
+
+    publishReadings({ [SAVED_SIGNAL_CHANNEL_ID]: 'approach' });
+    await waitFor(() => expectListed('Cedar Hill East: Approach', 'Cedar Hill West: Unknown'));
+
+    publishReasons({ [SAVED_SIGNAL_CHANNEL_ID]: 'boardOffline' });
+    await waitFor(() => expectListed('Cedar Hill East: Board offline', 'Cedar Hill West: Unknown'));
+
+    layoutStore.setConnected(false);
+    await waitFor(() => expectListed('Cedar Hill East: Not connected', 'Cedar Hill West: Not connected'));
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Edit facility' }));
+    const editor = await screen.findByRole('dialog');
+    expect(within(editor).queryByText(/Aspects selected by the Signal LCC/)).not.toBeInTheDocument();
+    expect(within(editor).queryByText(/Cedar Hill East: /)).not.toBeInTheDocument();
   });
 });

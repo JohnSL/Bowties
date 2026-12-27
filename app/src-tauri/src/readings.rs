@@ -1,4 +1,4 @@
-//! Readings of blocks and lamps for one connection (ADR-0021).
+//! Readings of blocks, lamps and signals for one connection (ADR-0021).
 //!
 //! Owner: backend module. [`ReadingsService`] reads the connection's ordered
 //! broadcast and the layout's change announcements, lets the pure rules in
@@ -289,16 +289,25 @@ async fn targets_of(layout: &RwLock<Option<LayoutState>>) -> Vec<ReadingTarget> 
         return Vec::new();
     };
     let channels = &layout.effective_channels().channels;
+    let facilities = &layout.effective_facilities().facilities;
+    // A signal's board is the one its facility record names.
+    let signal_boards = facilities
+        .iter()
+        .filter_map(|facility| facility.block_signals.as_ref())
+        .flat_map(|record| &record.signals)
+        .filter_map(|signal| NodeKey::parse(&signal.resources.node_key).ok());
     // Built once per board: each is the held tree with its unwritten changes.
     let effective: HashMap<NodeKey, _> = channels
         .iter()
         .filter_map(owner_of)
+        .chain(signal_boards)
         .collect::<HashSet<_>>()
         .into_iter()
         .filter_map(|key| Some((key, layout.effective_config_tree(&key)?)))
         .collect();
     derive_targets(
         channels,
+        facilities,
         |key| layout.config_tree(key),
         |key| effective.get(key).map(|tree| tree.as_ref()),
     )
@@ -454,6 +463,9 @@ pub(crate) mod tests {
     use bowties_core::layout::channels::{
         ChannelBinding, ChannelOwnership, ChannelRole, ChannelsDocument, InformationChannel,
     };
+    use bowties_core::layout::facilities::{
+        BlockSignalsRecord, FacilitiesDocument, Facility, SignalRecord, SignalResources,
+    };
     use bowties_core::layout::io::LayoutDirectoryReadData;
     use bowties_core::layout::manifest::LayoutManifest;
     use bowties_core::layout::state::LayoutState;
@@ -462,6 +474,7 @@ pub(crate) mod tests {
     };
     use bowties_core::readings::{ReadingReason, ReadingState, ReadingValue};
     use lcc_rs::cdi::{parser::parse_cdi, EventRole};
+    use bowties_core::signaling::{FacilitySignalSettings, SelectedBlock, SignalRun};
     use lcc_rs::transport::mock::MockTransport;
     use std::collections::HashMap;
 
@@ -511,6 +524,29 @@ pub(crate) mod tests {
         (bus.clone(), sent, TransportHandle::from_parts(tx, bus, Default::default()))
     }
 
+    /// A layout as loaded from disk with these channels and facilities.
+    fn loaded_layout(channels: Vec<InformationChannel>, facilities: Vec<Facility>) -> LayoutState {
+        LayoutState::from_loaded(
+            std::env::temp_dir().join("bowties_readings"),
+            LayoutDirectoryReadData {
+                manifest: LayoutManifest::new("id".into(), "t".into(), "t".into()),
+                node_snapshots: vec![],
+                bowties: Default::default(),
+                pending_changes: vec![],
+                recovery_occurred: false,
+                channels: ChannelsDocument {
+                    schema_version: ChannelsDocument::SCHEMA_VERSION.into(),
+                    channels,
+                },
+                facilities: FacilitiesDocument { facilities, ..Default::default() },
+                load_warnings: vec![],
+                panel_migration: None,
+            },
+            HashMap::new(),
+            HashMap::new(),
+        )
+    }
+
     /// A layout with one direct-lamp channel and the board's held tree.
     fn layout() -> LayoutState {
         lamp_layout(1)
@@ -537,25 +573,7 @@ pub(crate) mod tests {
                 row_ordinal: u32::from(row) + 1,
             },
         });
-        let mut layout = LayoutState::from_loaded(
-            std::env::temp_dir().join("bowties_readings"),
-            LayoutDirectoryReadData {
-                manifest: LayoutManifest::new("id".into(), "t".into(), "t".into()),
-                node_snapshots: vec![],
-                bowties: Default::default(),
-                pending_changes: vec![],
-                recovery_occurred: false,
-                channels: ChannelsDocument {
-                    schema_version: ChannelsDocument::SCHEMA_VERSION.into(),
-                    channels: lamps.collect(),
-                },
-                facilities: Default::default(),
-                load_warnings: vec![],
-                panel_migration: None,
-            },
-            HashMap::new(),
-            HashMap::new(),
-        );
+        let mut layout = loaded_layout(lamps.collect(), vec![]);
         layout.set_config_tree(crate::node_key::NodeKey::parse(BOARD).unwrap(), tree(rows));
         layout
     }
@@ -564,23 +582,25 @@ pub(crate) mod tests {
         tree_with(rows.max(2), (0..rows).flat_map(lamp_events))
     }
 
-    /// The board's tree with `rows` lamp rows, filled with `events` in order.
-    fn tree_with(rows: u8, mut events: impl Iterator<Item = [u8; 8]>) -> NodeConfigTree {
-        fn set_events(children: &mut [ConfigNode], events: &mut impl Iterator<Item = [u8; 8]>) {
-            for child in children {
-                match child {
-                    ConfigNode::Group(group) => set_events(&mut group.children, events),
-                    ConfigNode::Leaf(leaf) if leaf.element_type == LeafType::EventId => {
-                        leaf.event_role = Some(EventRole::Consumer);
-                        leaf.value = events.next().map(|bytes| ConfigValue::EventId {
-                            bytes,
-                            hex: lcc_rs::EventID::new(bytes).to_canonical(),
-                        });
-                    }
-                    ConfigNode::Leaf(_) => {}
+    /// Fill the event ID fields, in tree order, with `events`.
+    fn set_events(children: &mut [ConfigNode], events: &mut impl Iterator<Item = [u8; 8]>) {
+        for child in children {
+            match child {
+                ConfigNode::Group(group) => set_events(&mut group.children, events),
+                ConfigNode::Leaf(leaf) if leaf.element_type == LeafType::EventId => {
+                    leaf.event_role = Some(EventRole::Consumer);
+                    leaf.value = events.next().map(|bytes| ConfigValue::EventId {
+                        bytes,
+                        hex: lcc_rs::EventID::new(bytes).to_canonical(),
+                    });
                 }
+                ConfigNode::Leaf(_) => {}
             }
         }
+    }
+
+    /// The board's tree with `rows` lamp rows, filled with `events` in order.
+    fn tree_with(rows: u8, mut events: impl Iterator<Item = [u8; 8]>) -> NodeConfigTree {
         let cdi = parse_cdi(&format!(
             r#"<cdi><segment space="253" origin="0">
                 <name>Direct Lamp Control</name>
@@ -939,6 +959,125 @@ pub(crate) mod tests {
 
         assert_eq!(asked(&mut sent).await, LIT);
         assert_eq!(asked(&mut sent).await, UNLIT);
+    }
+
+    const STOP: [u8; 8] = [5, 1, 1, 1, 1, 0, 3, 1];
+    const APPROACH: [u8; 8] = [5, 1, 1, 1, 1, 0, 3, 2];
+    const CLEAR: [u8; 8] = [5, 1, 1, 1, 1, 0, 3, 3];
+
+    /// A signal board's tree: mast 1 has Stop, Approach and Clear events.
+    fn signal_tree() -> NodeConfigTree {
+        let cdi = parse_cdi(
+            r#"<cdi><segment space="253" origin="0">
+                <name>Rule to Aspect</name>
+                <group replication="2">
+                    <name>Mast</name><repname>Mast</repname>
+                    <int size="1"><name>Mast Processing</name></int>
+                    <eventid><name>Link Address</name></eventid>
+                    <group replication="3">
+                        <name>Rule</name><repname>Rule</repname>
+                        <eventid><name>set aspect</name></eventid>
+                    </group>
+                </group>
+            </segment></cdi>"#,
+        )
+        .expect("CDI parse");
+        let mut tree = build_node_config_tree("05.01.01.01.01.00", &cdi);
+        let link = [5, 1, 1, 1, 1, 0, 3, 0];
+        set_events(&mut tree.segments[0].children, &mut [link, STOP, APPROACH, CLEAR].into_iter());
+        tree
+    }
+
+    /// Automatic Block Signals on two blocks: `sig` on mast 1 of the board,
+    /// followed by a second signal, so it has an Approach.
+    fn block_signals() -> Facility {
+        let block = |n: u32| SelectedBlock {
+            block_id: format!("blk-{n}"),
+            name: format!("Block {n}"),
+            joined_to_previous: false,
+            turnouts: vec![],
+        };
+        let signal = |n: u32, channel_id: &str| SignalRecord {
+            signal_id: format!("s{n}"),
+            name: format!("Signal {n}"),
+            run: SignalRun::WithList,
+            protected_block: format!("blk-{n}"),
+            channel_id: channel_id.into(),
+            resources: SignalResources {
+                node_key: BOARD.into(),
+                mast: n,
+                track_circuits: vec![],
+            },
+        };
+        Facility {
+            facility_id: "abs".into(),
+            template_id: "automatic-block-signals".into(),
+            name: "ABS".into(),
+            slot_bindings: Default::default(),
+            block_signals: Some(BlockSignalsRecord {
+                direction: Default::default(),
+                movements: Default::default(),
+                entrance_end: Default::default(),
+                exit_end: Default::default(),
+                blocks: vec![block(1), block(2)],
+                settings: FacilitySignalSettings {
+                    aspects: 3,
+                    turnout_not_lined: Default::default(),
+                    approach_lighting: Default::default(),
+                    signal_type: Default::default(),
+                },
+                signals: vec![signal(1, "sig"), signal(2, "sig-2")],
+            }),
+            panel: None,
+        }
+    }
+
+    /// A layout with one signal channel, its board's tree and `facilities`. The
+    /// channel names another board: the facility record says where the signal is.
+    fn signal_layout(facilities: Vec<Facility>) -> LayoutState {
+        let channel = InformationChannel {
+            id: "sig".into(),
+            name: "signal".into(),
+            role: ChannelRole::SignalIndication,
+            style: "signal".into(),
+            ownership: ChannelOwnership::HardwareOwned,
+            binding: ChannelBinding::SignalLccOutputs { node_key: "050101010101".into() },
+        };
+        let mut layout = loaded_layout(vec![channel], facilities);
+        layout.set_config_tree(NodeKey::parse(BOARD).unwrap(), signal_tree());
+        layout
+    }
+
+    #[tokio::test]
+    async fn a_saved_signals_aspect_events_are_asked_and_its_aspect_published() {
+        use ReadingState::{Approach, Clear, Stop};
+        let state = AppState::new();
+        *state.layout_write().await = Some(signal_layout(vec![]));
+        let (bus, mut sent, transport) = fake_bus(64);
+        let _service = ReadingsService::start(transport, OUR_ALIAS, &state);
+        let now = || lamp_states(&state.readings.current());
+        bus.send(frame(MTI::VerifiedNode, ALIAS, &BOARD_ID)).unwrap();
+        settle().await;
+        assert!(sent.try_recv().is_err());
+
+        // The facility is added while connected.
+        *state.layout_write().await = Some(signal_layout(vec![block_signals()]));
+        let mut queried = Vec::new();
+        for _ in 0..3 {
+            queried.push(asked(&mut sent).await);
+        }
+        queried.sort();
+        assert_eq!(queried, [STOP, APPROACH, CLEAR]);
+
+        bus.send(frame(MTI::ProducerIdentifiedValid, ALIAS, &STOP)).unwrap();
+        settle().await;
+        assert_eq!(now(), vec![ReadingValue::State(Stop)]);
+        assert!(state.readings.current().readings[0].appearance_current);
+        for (event, aspect) in [(APPROACH, Approach), (CLEAR, Clear), (STOP, Stop)] {
+            bus.send(report(event)).unwrap();
+            settle().await;
+            assert_eq!(now(), vec![ReadingValue::State(aspect)]);
+        }
     }
 
     /// The events of the Identify Producers sent since the first `skip` frames.

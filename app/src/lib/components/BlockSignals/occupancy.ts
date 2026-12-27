@@ -1,5 +1,6 @@
 /**
- * Live block occupancy as the Automatic Block Signals editor and card show it.
+ * Live block occupancy as the Automatic Block Signals editor and card show it, and the
+ * signal aspects the card lists.
  * `unavailable` covers every case without a live reading; its label says why,
  * in the wording of `$lib/utils/channelState`. It is never shown as if it were live.
  */
@@ -35,16 +36,35 @@ export function occupancyStatus(map: BlockOccupancyMap | undefined, blockIds: st
   return [...new Set(blocks.map((block) => block.label))].join(', ') || 'Occupancy unavailable';
 }
 
-/** State of every block-occupancy channel, from the same readings as the Channels panel. */
-export function blockOccupancyMap(
+/** State of every channel with `role`, from the same readings as the Channels panel. */
+function channelStatesOfRole(
+  role: string,
   channels: readonly InformationChannel[],
   readings: ReadonlyMap<string, Reading>,
   connected: boolean,
 ): Map<string, ChannelState> {
   const states = new Map<string, ChannelState>();
   for (const channel of channels) {
-    if (channel.role !== 'block-occupancy') continue;
-    states.set(channel.id, channelStateOfReading(readings.get(channel.id), connected));
+    if (channel.role !== role) continue;
+    states.set(channel.id, channelStateOfReading(readings.get(channel.id), connected, role));
   }
   return states;
+}
+
+/** State of every block-occupancy channel. */
+export function blockOccupancyMap(
+  channels: readonly InformationChannel[],
+  readings: ReadonlyMap<string, Reading>,
+  connected: boolean,
+): Map<string, ChannelState> {
+  return channelStatesOfRole('block-occupancy', channels, readings, connected);
+}
+
+/** Signal channel id → the aspect the Signal LCC has selected, or why there is none. */
+export function signalAspectMap(
+  channels: readonly InformationChannel[],
+  readings: ReadonlyMap<string, Reading>,
+  connected: boolean,
+): Map<string, ChannelState> {
+  return channelStatesOfRole('signal-indication', channels, readings, connected);
 }
