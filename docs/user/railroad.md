@@ -101,7 +101,7 @@ Automatic Block Signals configures signals for a sequence of detected blocks on 
 
 The currently supported ABS arrangement is:
 
-- One direction of travel in each facility. For signals in both directions, [use two facilities](#signal-both-directions-with-two-facilities).
+- One or [both directions](#signal-both-directions) of travel in each facility.
 - Three aspects: **Stop**, **Approach**, and **Clear**.
 - One always-lit head per signal: a searchlight, color light, position light or color position light.
 
@@ -118,6 +118,8 @@ You can move between pages using the step headings. **Cancel** abandons the edit
 ### Blocks: describe the line
 
 List blocks in the order a train travels through them. Each block normally has a signal at its entrance.
+
+Choose **One direction** (the usual choice) or **Both directions**. See [Signal both directions](#signal-both-directions).
 
 - Use row controls to arrange the travel order.
 - Use the row menu to join a block to the one above when one signal should protect both detection sections.
@@ -210,9 +212,20 @@ The card also shows the track diagram and available live occupancy. Occupancy re
 
 Because facilities can share a board, review resource and logic changes when modifying or removing one.
 
-## Signal both directions with two facilities
+## Signal both directions
 
-Two Automatic Block Signals facilities, and a Panel, can use the same detected blocks. This is how to signal both directions of one line.
+Choose **Both directions** on Blocks and list the blocks once. Each block, or each set of joined blocks, gets two signals, one entering from each end. Each signal follows the next signal in its own direction. Name and wire each signal; **Done** stays unavailable until every signal in both directions is wired.
+
+- **Eastward** or **Westward** then only says which way the list is written. Changing it changes the drawing, not the board settings of saved signals.
+- To add the second direction to a saved facility, choose **Edit**, pick **Both directions**, and wire the new signals. The existing signals keep their names, boards and pins.
+- To return to **One direction**, pick it and save. The signals running against the list are removed and their pins become free.
+- The facility has a signal entering its first block and another entering its last block. If your layout has no signal at an outer end, use two facilities instead.
+
+> **The two directions are not coordinated:** nothing stops signals from clearing opposing trains into the same section of track.
+
+### Use two facilities instead
+
+Two Automatic Block Signals facilities, and a Panel, can use the same detected blocks.
 
 1. Create the first facility with the blocks in one direction's travel order, such as B1 to B4, and choose the matching direction on Blocks.
 2. Create the second with the same blocks listed in the opposite order, B4 to B1, and the opposite direction.
@@ -220,7 +233,7 @@ Two Automatic Block Signals facilities, and a Panel, can use the same detected b
 
 A Signal-LCC has four headers, so it holds four three-pin heads, and each header leaves its lunar (L) pin free. If signal heads take every header on your boards, wire a Panel's LEDs to lunar pins.
 
-Each facility can be edited or removed on its own. The other facility, the Panel, the blocks and the detectors keep their settings. The two facilities are not coordinated: nothing stops signals from clearing opposing trains into the same section of track.
+Each facility can be edited or removed on its own. The other facility, the Panel, the blocks and the detectors keep their settings. Like the two directions of one facility, two facilities are not coordinated: nothing stops signals from clearing opposing trains into the same section of track.
 
 ## Opening layouts with Block Indicators
 

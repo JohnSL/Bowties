@@ -101,9 +101,9 @@ describe('scope gating on Blocks and Aspects', () => {
     expect(document.body.textContent).not.toMatch(/later release/i);
   });
 
-  it('shows Both directions disabled with no "later" text while One direction stays selectable', () => {
+  it('offers Both directions beside One direction with no "later" text', () => {
     open('blocks');
-    expect(screen.getByRole('radio', { name: /Both directions/ })).toBeDisabled();
+    expect(screen.getByRole('radio', { name: /Both directions/ })).toBeEnabled();
     expect(screen.getByRole('radio', { name: /One direction/ })).toBeEnabled();
     expect(document.body.textContent).not.toMatch(/later release/i);
   });

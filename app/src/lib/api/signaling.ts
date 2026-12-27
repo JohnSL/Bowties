@@ -329,7 +329,6 @@ export type ComposeIssueCode =
   | 'aspectEventsMissing'
   | 'noFreeTrackCircuit'
   | 'linkAddressMissing'
-  | 'unsupportedMovements'
   | 'unsupportedEnds'
   | 'unsupportedAspects'
   | 'unsupportedApproachLighting';

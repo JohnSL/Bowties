@@ -73,7 +73,7 @@ export type WiringAttentionItem =
   | { kind: 'issue'; issue: ComposeIssue };
 
 /** Settings this release cannot compile; Done is refused while any is set. */
-export type OutOfScopeSetting = 'aspects' | 'approachLighting' | 'movements';
+export type OutOfScopeSetting = 'aspects' | 'approachLighting';
 
 const DEFAULT_SETTINGS: FacilitySignalSettings = {
   aspects: 3,
@@ -200,7 +200,6 @@ class BlockSignalsEditorStore implements BlockSignalsEditorView {
     const outOfScope = this.outOfScopeSettings;
     switch (id) {
       case 'blocks':
-        if (outOfScope.includes('movements')) return { status: 'needsWork' };
         return { status: this._blocks.length > 0 ? 'complete' : 'todo' };
       case 'aspects':
         return { status: outOfScope.includes('aspects') || outOfScope.includes('approachLighting') ? 'needsWork' : 'complete' };
@@ -307,7 +306,6 @@ class BlockSignalsEditorStore implements BlockSignalsEditorView {
     if (this._settings.approachLighting !== 'alwaysLit' || overrides.some((o) => o.approachLighting !== 'alwaysLit')) {
       found.push('approachLighting');
     }
-    if (this._movements !== 'oneDirection') found.push('movements');
     return found;
   }
 
@@ -360,9 +358,11 @@ class BlockSignalsEditorStore implements BlockSignalsEditorView {
   /** A pin that is taken is no longer there to restore: forget the kept picks on it. */
   private forgetKeptPicks(nodeKey: string, outputs: ReadonlyArray<number>): void {
     const node = canonicalizeNodeId(nodeKey);
+    const derived = this._preview && new Set(this._preview.signals.map((signal) => signal.signalId));
     this._wiring = Object.fromEntries(Object.entries(this._wiring).map(([signalId, choice]) => {
       if (canonicalizeNodeId(choice.nodeKey) !== node) return [signalId, choice];
-      const held = this.heldPins(choice.pins);
+      // A signal the edit no longer has (its direction or block was removed) holds no pin.
+      const held = derived && !derived.has(signalId) ? choicePins({}) : this.heldPins(choice.pins);
       const pins = { ...choice.pins };
       for (const lamp of Object.keys(pins) as SignalLamp[]) {
         const pin = pins[lamp];

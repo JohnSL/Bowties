@@ -2,7 +2,7 @@
 
 Branch: 024-abs-heads-both-directions
 Generated: 2026-12-25
-Status: 9/10 slices complete
+Status: 10/10 slices complete
 
 Source: [plan.md](plan.md) (Architecture Assessment), [spec.md](spec.md), [data-model.md](data-model.md), [contracts/tauri-ipc.md](contracts/tauri-ipc.md). Bench steps are in [quickstart.md](quickstart.md).
 
@@ -99,7 +99,7 @@ flowchart LR
 | F2 | Name every signal facility that uses a block | BUGFIX | S5 | done |
 | S6 | Prove two facilities sharing blocks | HITL (bench) | F2 | done |
 | S7 | Recognize a signal by run and block | HITL | S2 | done |
-| S8 | Signal both directions in one facility | AFK, then bench | S7 | sketched |
+| S8 | Signal both directions in one facility | AFK, then bench | S7 | done |
 
 F1 is a bug found while validating S2. It comes before S3 because both change what Wiring does.
 
@@ -401,19 +401,32 @@ S4 waits for S3 because the Story 1 bench and the user guide use headers.
 **Intent**: The modeler lists blocks once and gets a signal at each end of every block. Ends with the Story 4 bench.
 **Boundary**: Component → Store → Core
 **Blocked by**: S7
-**Status**: sketched
+**Status**: done (validated by the user, 2026-12-27)
+**Complexity**: medium
+**User stories**: US4
 **From S7**: Core already matches saved signals by run and block, numbers colliding IDs and default names across both runs, and saves `run` through Done. What remains for both directions is the three blocks in research section 9, the editor choice, and the bench.
 
 **Acceptance criteria**:
-- [ ] Blocks offers One direction (the default) or Both directions, and says that opposing movements are not coordinated
-- [ ] B1 to B4 gives eight signals, shown in the editor and on the card, with the correct aspect in all 16 occupancy combinations
-- [ ] Adding the second direction to a saved facility leaves its signals unchanged, and only the new ones need wiring
-- [ ] Returning to One direction removes only the signals that run against the block list and frees their pins
-- [ ] No block edit gives a signal the name, board or pins of one for the other direction
-- [ ] Changing between eastward and westward changes only the drawing, with both directions shown
-- [ ] Adding or removing a direction shows in the Save toolbar and the close prompt, and Discard restores it
-- [ ] Removing the facility resets its masts and Logic and frees all its pins
-- [ ] The Story 4 bench passes, and the user guide describes both directions
+- [x] Blocks offers One direction (the default) or Both directions, and says that opposing movements are not coordinated
+- [x] B1 to B4 gives eight signals, shown in the editor and on the card, with the correct aspect in all 16 occupancy combinations
+- [x] Adding the second direction to a saved facility leaves its signals unchanged, and only the new ones need wiring
+- [x] Returning to One direction removes only the signals that run against the block list and frees their pins
+- [x] No block edit gives a signal the name, board or pins of one for the other direction
+- [x] Changing between eastward and westward changes only the drawing, with both directions shown
+- [x] Adding or removing a direction shows in the Save toolbar and the close prompt, and Discard restores it
+- [x] Removing the facility resets its masts and Logic and frees all its pins
+- [x] The Story 4 bench passes, and the user guide describes both directions
+
+**Tasks**:
+- [x] S8-T1: Core integration test: B1 to B4 with both directions compiles eight signals, each following the next signal in its own direction, correct in all 16 occupancy combinations; the direction scope check is removed
+- [x] S8-T2: Core: on a saved facility, adding the second direction leaves the existing signals' board settings unchanged, returning to one direction removes only the against-list signals, and eastward or westward writes the same board settings
+- [x] S8-T3: Store and components: Both directions can be chosen on Blocks, which says opposing movements are not coordinated; the `movements` out-of-scope entry and its issue code are removed
+- [x] S8-T4: UI integration test: add the second direction to a saved facility (only new signals need wiring, unsaved, Discard restores), return to one direction (pins free), and remove the facility
+- [x] S8-T5: Docs: user guide, `product/user-experience/bowties-model.md`, ADR-0013 or ADR-0012 note, `aiwiki`
+- [x] S8-T6: Validate: complete test runner, `npm run check`, running-app check
+- [x] S8-T7: Story 4 bench (user)
+
+**Automated checks (2026-12-27)**: The complete test runner passes (exit 0; Vitest 2,534, bowties-core 848, app backend 225, `lcc-rs` 477) and `npm run check` reports 0 errors. Core needed only the removal of the direction scope check. A fix was needed in the editor store: after switching to one direction and moving a pin, switching back could give two signals the same pin. The user then validated the slice, including the Story 4 bench (2026-12-27).
 
 <!-- Session: 2026-12-25 — Completed S1, validated by the user 2026-12-26. Next: S2 (HITL: present the architecture and decisions before tasking). -->
 
@@ -428,3 +441,5 @@ S4 waits for S3 because the Story 1 bench and the user guide use headers.
 <!-- Session: 2026-12-26 — Completed F2 and S6, validated by the user, and committed. Next: S7 (HITL). -->
 
 <!-- Session: 2026-12-27 — Completed S7, validated by the user, and committed. Next: S8 (AFK, then bench). -->
+
+<!-- Session: 2026-12-27 — Completed S8, validated by the user, and committed. All slices are done. -->

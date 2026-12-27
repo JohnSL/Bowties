@@ -352,7 +352,7 @@ describe('blockSignalsEditor steps and wiring (E1a B11a)', () => {
 
     await setFacilitySignalSettings({ aspects: 4 });
     await setBlockSignalsMovements('bothDirections');
-    expect(store.outOfScopeSettings).toEqual(['aspects', 'movements']);
+    expect(store.outOfScopeSettings).toEqual(['aspects']);
     resetBlockSignalsEditorForNewLayout();
     expect(store.wiringFor('s1')).toBeNull();
   });

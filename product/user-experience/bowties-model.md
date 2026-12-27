@@ -132,7 +132,10 @@ dialog, which requires a name, and builds it in a guided editor with four
 steps: **Blocks**, **Aspects**, **Appearance** and **Wiring**. Nothing is
 created until **Done** on Wiring; Cancel or close discards the editor's work.
 
-- **Blocks.** Detected blocks in travel order, for one direction. A block can
+- **Blocks.** Detected blocks in travel order, for one direction (the default)
+  or both. With both, each block or joined set has one signal for each
+  direction, each following the next signal in its own direction, and the step
+  says the directions are not coordinated. A block can
   be joined to the one before it, so one signal protects both. The track
   diagram shows the blocks, joins, placeholder turnouts, the entrance and exit
   ends, each signal at its position, and live occupancy (unavailable when there
@@ -145,7 +148,7 @@ created until **Done** on Wiring; Cancel or close discards the editor's work.
   outside Bowties can be released by name. A check (no writes) reports
   choices needing attention, per signal and for the facility.
 
-Choices outside this release (both directions, APB, more aspects, approach
+Choices outside this release (APB, more aspects, approach
 lighting, other appearances, Plants at the ends) are shown but disabled.
 A Review step is deferred.
 

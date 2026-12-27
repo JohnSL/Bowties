@@ -250,13 +250,12 @@ describe('RailroadPanel (Spec 018 / S3 — hardware-organised Channels panel)', 
       expect(within(editor).getByText(/shows Approach at best/)).toBeInTheDocument();
     });
 
-    it('shows Both directions disabled and keeps the list order when the direction changes', async () => {
+    it('keeps One direction by default and the list order when the direction changes', async () => {
       const editor = await openEditor();
       await addBlock('Cedar Hill');
       await addBlock('Mill curve');
 
-      expect(within(editor).getByRole('radio', { name: /both directions/i })).toBeDisabled();
-      expect(within(editor).getByRole('radio', { name: /one direction/i })).toBeEnabled();
+      expect(within(editor).getByRole('radio', { name: /one direction/i })).toBeChecked();
       await fireEvent.click(within(editor).getByRole('radio', { name: 'Westward' }));
 
       await waitFor(() => expect(lastRequest()).toMatchObject({ movements: 'oneDirection', direction: 'westward' }));

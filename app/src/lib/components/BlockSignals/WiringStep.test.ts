@@ -115,11 +115,11 @@ describe('WiringStep attention', () => {
   it('lists what the selected signal is missing, and facility-level issues, in the attention box', () => {
     show({
       wiringAttentionFor: () => [{ kind: 'missing', what: 'signalLcc' }],
-      facilityWiringIssues: [{ code: 'unsupportedMovements', signalId: null, nodeKey: null, detail: 'x' }],
+      facilityWiringIssues: [{ code: 'unsupportedEnds', signalId: null, nodeKey: null, detail: 'x' }],
     });
     const items = within(screen.getByRole('region', { name: 'Lamps' })).getAllByRole('alert');
     expect(items[0]).toHaveTextContent(/choose a signal lcc/i);
-    expect(items[1]).toHaveTextContent(/one direction only/i);
+    expect(items[1]).toHaveTextContent(/does not build signals for these track ends/i);
   });
 });
 

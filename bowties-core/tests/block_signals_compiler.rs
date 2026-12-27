@@ -195,7 +195,7 @@ fn codes(c: &CompiledBlockSignals) -> Vec<CompileIssueCode> {
 
 #[test]
 fn blocking_issues_are_coded_scoped_and_suppress_all_edits() {
-    use bowties_core::signaling::{ApproachLighting, Movements};
+    use bowties_core::signaling::ApproachLighting;
     use CompileIssueCode::*;
 
     let sid = signal_id(&line());
@@ -252,10 +252,6 @@ fn blocking_issues_are_coded_scoped_and_suppress_all_edits() {
     let mut c = input();
     c.line.settings.approach_lighting = ApproachLighting::WhenApproached;
     cases.push(("approach lighting", c, UnsupportedApproachLighting, false));
-
-    let mut c = input();
-    c.line.movements = Movements::BothDirections;
-    cases.push(("both directions", c, UnsupportedMovements, false));
 
     for (name, case, expected, signal_scoped) in cases {
         let result = compile_block_signals(&case);
@@ -1875,4 +1871,126 @@ fn a_duplicate_output_names_the_two_lamps_that_share_it() {
         shared(SignalLamp::Stop, SignalLamp::Clear),
         expect("Red and green both use output 10.", ["stop", "clear"])
     );
+}
+
+/// The aspect (1 Stop, 2 Approach, 3 Clear) the compiled Logic of `signal`
+/// sets, given the blocks that are occupied and each mast's current aspect.
+fn board_aspect(c: &CompiledBlockSignals, signal: usize, occupied: &[[u8; 8]], aspects: &[u8]) -> u8 {
+    let resources = &c.resources[signal].resources;
+    let group = c.placement[0].groups.iter().find(|g| g.signal_id == c.resources[signal].signal_id).unwrap();
+    let number = |v: Option<EditValue>| match v {
+        Some(EditValue::Int { value }) => value,
+        other => panic!("not a number: {other:?}"),
+    };
+    let event = |path: String| match value_at(c, &path) {
+        Some(EditValue::EventId { bytes }) => bytes,
+        other => panic!("{path}: {other:?}"),
+    };
+    for logic in group.first..group.first + group.length {
+        let l = format!("Conditionals/Logic[{logic}]");
+        let source = number(value_at(c, &format!("{l}/Variable #1/Source")));
+        let is_true = if source == 0 {
+            occupied.contains(&event(format!("{l}/Variable #1/set true")))
+        } else {
+            // A Track Circuit variable testing Stop (Track Speed 0) on the linked mast.
+            assert_eq!(number(value_at(c, &format!("{l}/Variable #1/Track Speed"))), 0);
+            let link = event(format!("Track Circuits/Circuit[{source}]/Link Address"));
+            let next = c.resources.iter().position(|r| mast_address(r.resources.mast) == link).unwrap();
+            aspects[next] == 1
+        };
+        let function = number(value_at(c, &format!("{l}/Function")));
+        // A Group rung that is false passes on to the next rung.
+        if !is_true && function == 1 {
+            continue;
+        }
+        let wanted = if is_true { 3 } else { 4 };
+        let action = (1..=4)
+            .find(|a| value_at(c, &format!("{l}/Action#2[{a}]/Condition")) == Some(int(wanted)))
+            .unwrap_or_else(|| panic!("{l} has no action for {wanted}"));
+        let sent = event(format!("{l}/Action#2[{action}]/Action Event"));
+        return (1..=3).find(|rule| set_aspect(resources.mast as u8, *rule) == sent).expect("its own mast's event");
+    }
+    panic!("no rung of signal {signal} decided an aspect");
+}
+
+fn mast_address(mast: u32) -> [u8; 8] {
+    [3, 3, 3, 3, 3, 3, 1, mast as u8]
+}
+
+/// B1 to B4 signaled both ways on one board, with `joined` blocks joined to
+/// the block before them.
+fn both_directions_input(joined: &[usize]) -> CompileInput {
+    let mut line = blocks_line(&["1", "2", "3", "4"]);
+    line.movements = bowties_core::signaling::Movements::BothDirections;
+    for &i in joined {
+        line.blocks[i].joined_to_previous = true;
+    }
+    let mut node = free_node();
+    for m in node.masts.iter_mut() {
+        m.link_address = Some(mast_address(m.index));
+    }
+    node.track_circuits = (1..=8)
+        .map(|index| TrackCircuitFact { index, in_use: false, claimed: false, link_address: None })
+        .collect();
+    let wiring = ids_of(&line)
+        .into_iter()
+        .zip(0u32..)
+        .map(|(signal_id, i)| SignalWiring {
+            signal_id,
+            node_key: NODE.into(),
+            pins: [(SignalLamp::Stop, 2 * i + 1), (SignalLamp::Clear, 2 * i + 2)].into(),
+        })
+        .collect();
+    CompileInput {
+        layout: Default::default(),
+        wiring,
+        line,
+        hardware: SignalHardwareFacts { hosts: vec![host()] },
+        nodes: vec![node],
+        occupancy: (1..=4).map(|n| occupancy_of(&n.to_string(), n)).collect(),
+        saved_resources: vec![],
+        logic_placement: vec![],
+    }
+}
+
+#[test]
+fn both_directions_compile_two_independent_chains_that_follow_occupancy() {
+    // Each case: the joined blocks, then the signal blocks in list order.
+    let cases: [(&[usize], Vec<Vec<usize>>); 2] = [
+        (&[], vec![vec![0], vec![1], vec![2], vec![3]]),
+        (&[2], vec![vec![0], vec![1, 2], vec![3]]),
+    ];
+    for (joined, signal_blocks) in cases {
+        let result = compile_block_signals(&both_directions_input(joined));
+        assert_eq!(result.issues, vec![], "joined {joined:?}");
+        let n = signal_blocks.len();
+        assert_eq!(result.resources.len(), 2 * n, "joined {joined:?}");
+
+        // Signals in travel order: along the list, then back along it.
+        let protected: Vec<&Vec<usize>> = signal_blocks.iter().chain(signal_blocks.iter().rev()).collect();
+        for occupancy in 0..16u8 {
+            let occupied: Vec<[u8; 8]> = (0..4u8)
+                .filter(|b| occupancy & (1 << b) != 0)
+                .map(|b| occupancy_of("", b + 1).occupied.unwrap())
+                .collect();
+            let stopped = |signal: usize| protected[signal].iter().any(|b| occupancy & (1 << b) != 0);
+            let expected: Vec<u8> = (0..2 * n)
+                .map(|i| {
+                    let last_of_its_direction = i % n == n - 1;
+                    match () {
+                        _ if stopped(i) => 1,
+                        _ if !last_of_its_direction && stopped(i + 1) => 2,
+                        _ => 3,
+                    }
+                })
+                .collect();
+
+            // Settle the board from all Clear.
+            let mut shown = vec![3u8; 2 * n];
+            for _ in 0..2 * n {
+                shown = (0..2 * n).map(|i| board_aspect(&result, i, &occupied, &shown)).collect();
+            }
+            assert_eq!(shown, expected, "joined {joined:?}, occupancy {occupancy:04b}");
+        }
+    }
 }

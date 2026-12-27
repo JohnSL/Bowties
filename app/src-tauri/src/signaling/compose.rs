@@ -266,7 +266,7 @@ mod tests {
         BlockSignalsRecord, FacilitiesDocument, Facility, LitWhen, PanelEntry, PanelRecord, SignalRecord,
     };
     use bowties_core::signaling::slots::facility_claimed_slots;
-    use bowties_core::signaling::TravelDirection;
+    use bowties_core::signaling::{Movements, TravelDirection};
 
     fn lamp_path(row: u32) -> String {
         format!("Direct Lamp Control/Lamp[{row}]/")
@@ -627,7 +627,13 @@ mod tests {
         /// Composes and saves a signal facility; `heads` gives each block's
         /// signal its board and header, in travel order.
         fn save_signals(&mut self, id: &'static str, direction: TravelDirection, heads: &[(&str, usize, u32)]) {
-            let (line, wiring) = line_and_wiring(id, direction.clone(), heads);
+            let (line, wiring) = line_and_wiring(id, direction, heads);
+            self.save_line(id, line, wiring);
+        }
+
+        /// Composes and saves a signal facility, replacing any saved one.
+        fn save_line(&mut self, id: &'static str, line: BlockSignalsRequest, wiring: Vec<SignalWiring>) {
+            let signal_count = wiring.len();
             let request = ComposeBlockSignalsRequest {
                 facility_id: Some(id.into()),
                 line: line.clone(),
@@ -636,17 +642,18 @@ mod tests {
             };
             let out = compose_from_layout(&self.layout(), &profiles(), request).unwrap();
             assert!(out.issues.is_empty(), "{id}: {:?}", out.issues);
-            assert_eq!(out.signal_resources.len(), heads.len(), "{id}");
-            let signals = preview_block_signals(line.clone())
+            assert_eq!(out.signal_resources.len(), signal_count, "{id}");
+            let facts = proposal_facts_from_layout(&self.layout(), &profiles(), Some(id), &[]);
+            let signals = propose(&facts, line.clone())
+                .unwrap()
                 .signals
                 .iter()
-                .zip(heads)
-                .map(|(signal, (block, ..))| SignalRecord {
+                .map(|signal| SignalRecord {
                     signal_id: signal.signal_id.clone(),
                     name: signal.name.clone(),
                     run: signal.run.clone(),
-                    protected_block: (*block).into(),
-                    channel_id: format!("{id}:{block}"),
+                    protected_block: signal.entrance_block_id.clone(),
+                    channel_id: format!("{id}:{}", signal.signal_id),
                     resources: out
                         .signal_resources
                         .iter()
@@ -656,14 +663,15 @@ mod tests {
                         .clone(),
                 })
                 .collect();
+            self.facilities.facilities.retain(|f| f.facility_id != id);
             self.facilities.facilities.push(Facility {
                 facility_id: id.into(),
                 template_id: "automatic-block-signals".into(),
                 name: id.into(),
                 slot_bindings: Default::default(),
                 block_signals: Some(BlockSignalsRecord {
-                    direction,
-                    movements: Default::default(),
+                    direction: line.direction,
+                    movements: line.movements,
                     entrance_end: Default::default(),
                     exit_end: Default::default(),
                     blocks: line.blocks,
@@ -978,5 +986,149 @@ mod tests {
                 assert_eq!(other_groups(&out.logic_placement), before, "{what}");
             }
         }
+    }
+
+    /// B1 to B4 signaled both ways: the with-list signals on the eastward
+    /// headers and the against-list signals on the westward ones.
+    fn both_ways(direction: TravelDirection) -> (BlockSignalsRequest, Vec<SignalWiring>) {
+        let (mut line, mut wiring) = line_and_wiring(EAST, direction.clone(), &EAST_HEADS);
+        line.movements = Movements::BothDirections;
+        let (_, against) = line_and_wiring(EAST, direction, &WEST_HEADS);
+        let signals = preview_block_signals(line.clone()).signals;
+        wiring.extend(signals[4..].iter().zip(against).map(|(signal, wired)| SignalWiring {
+            signal_id: signal.signal_id.clone(),
+            ..wired
+        }));
+        (line, wiring)
+    }
+
+    fn compose_saved(saved: &Saved, line: BlockSignalsRequest, wiring: Vec<SignalWiring>) -> ComposeBlockSignalsResponse {
+        let request = ComposeBlockSignalsRequest { facility_id: Some(EAST.into()), line, wiring, release: vec![] };
+        let out = compose_from_layout(&saved.layout(), &profiles(), request).unwrap();
+        assert!(out.issues.is_empty(), "{:?}", out.issues);
+        out
+    }
+
+    /// Fails if `edits` would change a value under `slots`; some must be rewritten.
+    fn assert_keeps_values(saved: &Saved, edits: &[ResolvedEdit], slots: &[(usize, String)]) {
+        let indexes = [LeafPathIndex::new(&saved.trees[0]), LeafPathIndex::new(&saved.trees[1])];
+        let mut rewritten = 0;
+        for edit in edits {
+            let board = board_at(&edit.node_key);
+            if !slots.iter().any(|(b, slot)| *b == board && edit.path.starts_with(slot.as_str())) {
+                continue;
+            }
+            let current = indexes[board].leaf(&edit.path).and_then(|l| l.value.clone());
+            assert_eq!(edit.value.config(), current.as_ref(), "board {board}: {}", edit.path);
+            rewritten += 1;
+        }
+        assert!(rewritten > 0);
+    }
+
+    fn groups_of(placement: &[NodeLogicPlacement], ids: &[&str]) -> Vec<(usize, u32, u32, String)> {
+        let mut groups: Vec<_> = placement
+            .iter()
+            .flat_map(|b| b.groups.iter().map(|g| (board_at(&b.node_key), g.first, g.length, g.signal_id.clone())))
+            .filter(|g| ids.contains(&g.3.as_str()))
+            .collect();
+        groups.sort();
+        groups
+    }
+
+    #[test]
+    fn adding_and_removing_the_second_direction_leaves_the_with_list_signals_alone() {
+        let mut saved = Saved::blank();
+        saved.save_signals(EAST, TravelDirection::Eastward, &EAST_HEADS);
+        let original = saved.signals(EAST).to_vec();
+        let ids: Vec<&str> = original.iter().map(|s| s.signal_id.as_str()).collect();
+        let slots = saved.owned_slots(EAST);
+        let groups = groups_of(&saved.facilities.logic_placement, &ids);
+        let pins = saved.pin_owners();
+
+        // Add the second direction.
+        let (line, wiring) = both_ways(TravelDirection::Eastward);
+        let out = compose_saved(&saved, line.clone(), wiring.clone());
+        assert_keeps_values(&saved, &out.edits, &slots);
+        assert_eq!(groups_of(&out.logic_placement, &ids), groups);
+        saved.save_line(EAST, line, wiring);
+        assert_eq!(saved.signals(EAST).len(), 8);
+        assert_eq!(&saved.signals(EAST)[..4], &original[..]);
+
+        // Return to one direction.
+        let added = saved.signals(EAST)[4..].to_vec();
+        let added_ids: Vec<&str> = added.iter().map(|s| s.signal_id.as_str()).collect();
+        let added_groups = groups_of(&saved.facilities.logic_placement, &added_ids);
+        assert_eq!(added_groups.len(), 4);
+        let (line, wiring) = line_and_wiring(EAST, TravelDirection::Eastward, &EAST_HEADS);
+        let out = compose_saved(&saved, line, wiring);
+        assert_keeps_values(&saved, &out.edits, &slots);
+        assert_eq!(groups_of(&out.logic_placement, &ids), groups);
+        assert!(groups_of(&out.logic_placement, &added_ids).is_empty());
+        assert_eq!(
+            out.signal_resources.iter().map(|r| r.signal_id.as_str()).collect::<Vec<_>>(),
+            ids
+        );
+        let writes_zero = |board: usize, path: String| {
+            out.edits.iter().any(|e| {
+                board_at(&e.node_key) == board
+                    && e.path == path
+                    && e.value == ResolvedValue::Config(ConfigValue::Int { value: 0 })
+            })
+        };
+        for signal in &added {
+            let board = board_at(&signal.resources.node_key);
+            assert!(writes_zero(board, mast_processing(signal.resources.mast)), "{}", signal.name);
+            for circuit in &signal.resources.track_circuits {
+                let path = format!("Track Circuits/Circuit[{circuit}]/");
+                assert!(out.edits.iter().any(|e| board_at(&e.node_key) == board && e.path.starts_with(&path)), "{path}");
+            }
+        }
+        for (board, first, length, _) in &added_groups {
+            for logic in *first..first + length {
+                assert!(writes_zero(*board, format!("Conditionals/Logic[{logic}]/Function")), "Logic {logic}");
+            }
+        }
+        // Once written, only the with-list signals' pins are still driven.
+        for (board, tree) in saved.trees.iter_mut().enumerate() {
+            let values: Vec<_> = out
+                .edits
+                .iter()
+                .filter(|e| board_at(&e.node_key) == board)
+                .filter_map(|e| Some((e.path.clone(), e.value.config()?.clone())))
+                .collect();
+            set_values(tree, &values);
+        }
+        let record = saved.facilities.facilities[0].block_signals.as_mut().unwrap();
+        record.signals.truncate(4);
+        record.movements = Movements::OneDirection;
+        assert_eq!(saved.pin_owners(), pins);
+    }
+
+    #[test]
+    fn changing_the_drawn_direction_of_a_both_ways_facility_changes_nothing_on_the_boards() {
+        let mut saved = Saved::blank();
+        let (line, wiring) = both_ways(TravelDirection::Eastward);
+        saved.save_line(EAST, line, wiring);
+
+        let composed = |direction: TravelDirection| {
+            // The signals are wired by their saved IDs, whichever way they are drawn.
+            let (mut line, wiring) = both_ways(TravelDirection::Eastward);
+            line.direction = direction;
+            let facts = proposal_facts_from_layout(&saved.layout(), &profiles(), Some(EAST), &[]);
+            let signals: Vec<_> = propose(&facts, line.clone())
+                .unwrap()
+                .signals
+                .into_iter()
+                .map(|s| (s.signal_id, s.name))
+                .collect();
+            (signals, serde_json::to_value(compose_saved(&saved, line, wiring)).unwrap())
+        };
+        let east = composed(TravelDirection::Eastward);
+        let west = composed(TravelDirection::Westward);
+
+        let kept: Vec<_> = saved.signals(EAST).iter().map(|s| (s.signal_id.clone(), s.name.clone())).collect();
+        assert_eq!(west.0, kept);
+        assert_eq!(east.0, kept);
+        assert_eq!(west.1, east.1);
     }
 }

@@ -168,7 +168,7 @@ export function fakeEditSeed(args: unknown) {
     wiring: record.signals.flatMap((signal) => {
       const binding = channelsStore.channels.find((c) => c.id === signal.channelId)?.binding;
       return binding?.kind === 'signalLccOutputs'
-        ? [{ signalId: signal.signalId, nodeKey: binding.nodeKey, pins: SAVED_BOARD_PINS[record.settings.signalType] }]
+        ? [{ signalId: signal.signalId, nodeKey: binding.nodeKey, pins: signal.run === 'againstList' ? AGAINST_LIST_BOARD_PINS : SAVED_BOARD_PINS[record.settings.signalType] }]
         : [];
     }),
   };
@@ -412,7 +412,11 @@ const SAVED_BOARD_PINS: Partial<Record<SignalType, Partial<Record<SignalLamp, nu
   searchlightThreeLed: { stop: 3, approach: 2, clear: 1 },
 };
 
+/** The pins of the saved signal that runs against the block list, when the facility has both directions. */
+const AGAINST_LIST_BOARD_PINS: Partial<Record<SignalLamp, number>> = { stop: 2, clear: 4 };
+
 export const SAVED_SIGNAL_CHANNEL_ID = 'f741d85e-a696-4741-b79a-21a857f9d867';
+export const SAVED_AGAINST_CHANNEL_ID = '0c1d5b1e-9a57-4c55-9d0b-6a1f9d3b2a11';
 
 /** The layout check as the backend derives it when the saved signal's board shows `pins` (red/green output numbers). */
 export function layoutCheckWithBoardPins(pins: { stop: number; clear: number }) {
@@ -423,8 +427,12 @@ export function layoutCheckWithBoardPins(pins: { stop: number; clear: number }) 
 /**
  * The layout as it loads from disk: one saved one-block Automatic Block Signals
  * facility on the Signal LCC (red #3, green #1; three LEDs add yellow #2).
+ * With both directions it has a second, westward signal (red #2, green #4).
  */
-export function seedSavedBlockSignals(signalType: 'searchlightTwoLed' | 'searchlightThreeLed' = 'searchlightTwoLed') {
+export function seedSavedBlockSignals(
+  signalType: 'searchlightTwoLed' | 'searchlightThreeLed' = 'searchlightTwoLed',
+  movements: 'oneDirection' | 'bothDirections' = 'oneDirection',
+) {
   const facility = {
     facilityId: SAVED_FACILITY_ID,
     templateId: 'automatic-block-signals',
@@ -454,10 +462,25 @@ export function seedSavedBlockSignals(signalType: 'searchlightTwoLed' | 'searchl
     ownership: 'user-owned',
     binding: { kind: 'signalLccOutputs', nodeKey: SIGNAL_NODE },
   } as InformationChannel;
-  channelsStore.hydrateBaseline([...blocks, signalChannel]);
+  const channels = [signalChannel];
+  if (movements === 'bothDirections') {
+    const record = facility.blockSignals!;
+    record.movements = movements;
+    record.signals.push({
+      signalId: `signal:${SAVED_FACILITY_ID}:block:cedar:againstList`,
+      name: 'Cedar Hill West',
+      run: 'againstList', protectedBlock: 'block:cedar',
+      channelId: SAVED_AGAINST_CHANNEL_ID,
+      resources: { nodeKey: SIGNAL_NODE, mast: 2, trackCircuits: [] },
+    });
+    facility.slotBindings.signals.push(SAVED_AGAINST_CHANNEL_ID);
+    channels.push({ ...signalChannel, id: SAVED_AGAINST_CHANNEL_ID, name: 'Cedar Hill West' });
+  }
+  channelsStore.hydrateBaseline([...blocks, ...channels]);
   facilitiesStore.hydrateBaseline([facility], [{
     nodeKey: SIGNAL_NODE,
-    groups: [{ facilityId: SAVED_FACILITY_ID, signalId: `signal:${SAVED_FACILITY_ID}:block:cedar:withList`, first: 1, length: 1 }],
+    groups: facility.blockSignals!.signals.map((signal, i) => (
+      { facilityId: SAVED_FACILITY_ID, signalId: signal.signalId, first: 1 + i, length: 1 })),
   }]);
 }
 

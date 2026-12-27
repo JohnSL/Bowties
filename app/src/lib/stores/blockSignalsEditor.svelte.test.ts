@@ -85,7 +85,7 @@ describe('blockSignalsEditorStore step statuses', () => {
     store.startEdit(seed());
     store.setMovements('bothDirections');
     store.setSettings({ aspects: 2 });
-    expect(statuses().slice(0, 3)).toEqual(['needsWork', 'needsWork', 'complete']);
+    expect(statuses().slice(0, 3)).toEqual(['complete', 'needsWork', 'complete']);
     store.setMovements('oneDirection');
     store.setSettings({ aspects: 3, approachLighting: 'whenApproached' });
     expect(statuses().slice(0, 3)).toEqual(['complete', 'needsWork', 'complete']);
@@ -379,6 +379,21 @@ describe('blockSignalsEditorStore lamps of the chosen signal type', () => {
     expect(store.wiringFor('sig-1')!.pins).toEqual({ stop: 3, approach: null, clear: 2 });
     store.setSignalType('searchlightThreeLed');
     expect(store.wiringAttentionFor('sig-1')).toEqual([{ kind: 'missing', what: 'pins', lamps: ['approach'] }]);
+  });
+
+  it('forgets the pick of a signal no longer in the preview once another signal takes its pin', () => {
+    store.startEdit({
+      ...seed(),
+      wiring: {
+        ...seed().wiring,
+        'sig-west': { nodeKey: 'node-a', pins: { stop: 3, approach: null, clear: 4 } },
+      },
+    });
+    // the preview no longer derives sig-west, as after returning to one direction
+    store.acceptPreview(preview());
+    store.seatLamp('sig-1', 'stop', 3);
+
+    expect(store.wiringFor('sig-west')!.pins).toEqual({ stop: null, approach: null, clear: 4 });
   });
 
   it('is not complete before a preview gives the lamps, and still sends the saved picks for it', () => {

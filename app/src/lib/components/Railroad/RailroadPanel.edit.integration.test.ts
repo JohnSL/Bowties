@@ -35,6 +35,7 @@ import {
   SAVED_FACILITY_ID,
   SAVED_FACILITY_NAME,
   SAVED_SIGNAL_CHANNEL_ID,
+  SAVED_AGAINST_CHANNEL_ID,
   seedSavedBlockSignals,
   seedSignalNodeTree,
   SIGNAL_NODE,
@@ -684,5 +685,161 @@ describe('An outside change to a saved three-LED signal\'s Approach pin (Spec 02
     const list = screen.getByRole('region', { name: "Doesn't match the board" });
     expect(list).toHaveTextContent('Yellow lamp · Approach');
     expect(list).toHaveTextContent(SAVED_FACILITY_NAME);
+  });
+});
+
+describe('Add and remove the second direction of a saved facility (Spec 024 / S8)', () => {
+  /** The pins the fake board shows per signal channel name; the layout check reports them. */
+  const boardPins: Record<string, Array<{ lamp: string; pin: number }>> = {
+    'Cedar Hill East': [{ lamp: 'stop', pin: 3 }, { lamp: 'clear', pin: 1 }],
+    'Cedar Hill West': [{ lamp: 'stop', pin: 2 }, { lamp: 'clear', pin: 4 }],
+  };
+  let refresh: MismatchRefreshOrchestrator;
+
+  beforeEach(() => {
+    channelsStore.reset();
+    facilitiesStore.reset();
+    behaviorTemplatesStore.reset();
+    configChangesStore.clearAllDrafts();
+    facilityDiagramsStore.reset();
+    cancelBlockSignalsEditor();
+    invoke.mockReset();
+  });
+
+  afterEach(() => {
+    refresh.stop();
+    mismatchesStore.reset();
+    layoutStore.reset();
+  });
+
+  async function setup(movements: 'oneDirection' | 'bothDirections') {
+    seedSavedBlockSignals('searchlightTwoLed', movements);
+    seedSignalNodeTree();
+    mockIpc(invoke, {
+      ...removalIpc(),
+      get_layout_mismatches: () => ({
+        mismatches: [],
+        unchecked: [],
+        pinClashes: [],
+        signalBoardPins: Object.fromEntries(channelsStore.channels
+          .filter((c) => c.role === 'signal-indication')
+          .map((c) => [c.id, boardPins[c.name]])),
+      }),
+    });
+    await renderRailroadPanel();
+    render(SaveControls, { props: { toolbar: true } });
+    layoutStore.setActiveContext({ layoutId: 'L', rootPath: '', mode: 'legacy_file', pendingChangeCount: 0 });
+    refresh = new MismatchRefreshOrchestrator({
+      push: syncLayoutDraftsToBackend,
+      getLayoutMismatches,
+      getManagedFields: async () => ({ owners: [] }),
+      listenLayoutStateChanged: async () => () => {},
+    });
+    await refresh.start();
+  }
+
+  const card = () => screen.getByTestId('facility-card');
+  const row = (name: string) => within(screen.getByRole('table')).queryByText(name)?.closest('tr') ?? null;
+  const signalChannels = () => channelsStore.channels
+    .filter((c) => c.role === 'signal-indication')
+    .map((c) => [c.name, c.id]);
+  const lastCompose = () => {
+    const composes = invoke.mock.calls.filter(([command]) => command === 'compose_block_signals');
+    return (composes[composes.length - 1][1] as { request: ComposeBlockSignalsRequest }).request;
+  };
+  async function editOnBlocks() {
+    await fireEvent.click(within(card()).getByRole('button', { name: 'Edit facility' }));
+    return screen.findByRole('dialog', { name: /edit automatic block signals/i });
+  }
+  async function toWiring(editor: HTMLElement) {
+    await fireEvent.click(within(editor).getByRole('button', { name: 'Next: Aspects' }));
+    await fireEvent.click(await within(editor).findByRole('button', { name: 'Next: Appearance' }));
+    await fireEvent.click(within(editor).getByRole('button', { name: 'Next: Wiring' }));
+  }
+  async function done(editor: HTMLElement) {
+    const button = within(editor).getByRole('button', { name: 'Done' });
+    await waitFor(() => expect(button).toBeEnabled());
+    await fireEvent.click(button);
+    await waitFor(() => expect(editor).not.toBeInTheDocument());
+  }
+  async function discard() {
+    const toolbar = screen.getByRole('group', { name: 'Configuration save controls' });
+    await fireEvent.click(within(toolbar).getByRole('button', { name: 'Discard pending changes' }));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Revert' }));
+  }
+
+  it('adds the second direction with only the new signal to wire, and Discard restores one direction', { timeout: 20000 }, async () => {
+    await setup('oneDirection');
+    const editor = await editOnBlocks();
+    await fireEvent.click(within(editor).getByRole('radio', { name: /both directions/i }));
+    await toWiring(editor);
+
+    // the saved signal is still wired as it was; only the new one has nothing chosen
+    const grid = await within(editor).findByRole('group', { name: 'Pins on 02.01.57.00.00.01' });
+    expect(within(grid).getByRole('button', { name: 'H1-R: This signal' })).toBeInTheDocument();
+    expect(within(grid).getByRole('button', { name: '#1 H1-G: This signal' })).toBeInTheDocument();
+    expect(within(editor).getByRole('button', { name: 'Done' })).toBeDisabled();
+    await fireEvent.click(within(editor).getByRole('button', { name: /Next unwired signal/ }));
+    expect(within(editor).getByRole('heading', { name: 'Cedar Hill West' })).toBeInTheDocument();
+    await chooseWiringNode(editor);
+    const westGrid = await within(editor).findByRole('group', { name: 'Pins on 02.01.57.00.00.01' });
+    await fireEvent.click(within(westGrid).getByRole('button', { name: '#2 H2-R: Free' }));
+    await fireEvent.click(within(westGrid).getByRole('button', { name: '#4 H2-G: Free' }));
+    await done(editor);
+
+    expect(lastCompose().wiring.map((w) => w.pins)).toEqual([{ stop: 3, clear: 1 }, { stop: 2, clear: 4 }]);
+    expect(signalChannels()).toEqual([['Cedar Hill East', SAVED_SIGNAL_CHANNEL_ID], ['Cedar Hill West', expect.any(String)]]);
+    await waitFor(() => expect(row('Cedar Hill West')).toHaveTextContent('#2 / #4'));
+    expect(row('Cedar Hill East')).toHaveTextContent('#3 / #1');
+    expect(card()).toHaveTextContent('Cedar Hill East');
+    expect(card()).toHaveTextContent('Cedar Hill West');
+    // facility edits: the record and the board's Logic placement
+    expect(effectiveNodeStore.dirtyBreakdown).toMatchObject({ facilities: 2, channels: 1 });
+
+    await discard();
+    await waitFor(() => expect(row('Cedar Hill West')).toBeNull());
+    expect(card()).not.toHaveTextContent('Cedar Hill West');
+    expect(signalChannels()).toEqual([['Cedar Hill East', SAVED_SIGNAL_CHANNEL_ID]]);
+    expect(facilitiesStore.facilities[0].blockSignals).toMatchObject({ movements: 'oneDirection' });
+    expect(effectiveNodeStore.isDirty).toBe(false);
+  });
+
+  it('returns to one direction removing only the against-list signal, and removing the facility removes the rest', { timeout: 20000 }, async () => {
+    await setup('bothDirections');
+    await waitFor(() => expect(row('Cedar Hill West')).toHaveTextContent('#2 / #4'));
+
+    const editor = await editOnBlocks();
+    await fireEvent.click(within(editor).getByRole('radio', { name: /one direction/i }));
+    await toWiring(editor);
+    // within one edit, both directions again brings back the second signal as it was wired
+    await fireEvent.click(within(editor).getByRole('button', { name: /^1?\s*Blocks/ }));
+    await fireEvent.click(within(editor).getByRole('radio', { name: /both directions/i }));
+    await toWiring(editor);
+    await waitFor(() => expect(within(editor).getByRole('button', { name: 'Done' })).toBeEnabled());
+    expect(lastCompose().wiring.map((w) => w.pins)).toEqual([{ stop: 3, clear: 1 }, { stop: 2, clear: 4 }]);
+
+    await fireEvent.click(within(editor).getByRole('button', { name: /^1?\s*Blocks/ }));
+    await fireEvent.click(within(editor).getByRole('radio', { name: /one direction/i }));
+    await toWiring(editor);
+    await done(editor);
+
+    expect(lastCompose().wiring.map((w) => w.pins)).toEqual([{ stop: 3, clear: 1 }]);
+    expect(signalChannels()).toEqual([['Cedar Hill East', SAVED_SIGNAL_CHANNEL_ID]]);
+    expect(row('Cedar Hill West')).toBeNull();
+    expect(row('Cedar Hill East')).toHaveTextContent('#3 / #1');
+    expect(card()).not.toHaveTextContent('Cedar Hill West');
+    // facility edits: the record and the board's Logic placement
+    expect(effectiveNodeStore.dirtyBreakdown).toMatchObject({ facilities: 2, channels: 1 });
+
+    await fireEvent.click(within(card()).getByRole('button', { name: 'Delete facility' }));
+    const dialog = await screen.findByRole('alertdialog', { name: `Remove ${SAVED_FACILITY_NAME}?` });
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Remove' }));
+    await waitFor(() => expect(screen.queryByTestId('facility-card')).not.toBeInTheDocument());
+    expect(signalChannels()).toEqual([]);
+
+    await discard();
+    await waitFor(() => expect(row('Cedar Hill West')).toHaveTextContent('#2 / #4'));
+    expect(signalChannels().map(([, id]) => id)).toEqual([SAVED_SIGNAL_CHANNEL_ID, SAVED_AGAINST_CHANNEL_ID]);
+    expect(effectiveNodeStore.isDirty).toBe(false);
   });
 });

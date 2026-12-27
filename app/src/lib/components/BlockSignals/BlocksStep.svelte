@@ -268,11 +268,11 @@
             <span class="radio-desc">Automatic block signaling (<strong>ABS</strong>) for the selected travel direction. Signals respond to block occupancy and the next signal's restriction.</span>
           </span>
         </label>
-        <label class="radio-choice unavailable" class:selected={both}>
-          <input type="radio" name="abs-movements" checked={both} disabled />
+        <label class="radio-choice" class:selected={both}>
+          <input type="radio" name="abs-movements" checked={both} onchange={() => actions.setMovements('bothDirections')} />
           <span>
             <span class="radio-title">Both directions</span>
-            <span class="radio-desc">Signals governing movements in either direction over the same blocks. This alone does not coordinate opposing trains.</span>
+            <span class="radio-desc">Signals governing movements in either direction over the same blocks.</span>
           </span>
         </label>
       </fieldset>
@@ -299,7 +299,7 @@
             <input type="radio" name="abs-coordination" checked />
             <span>
               <span class="radio-title">No shared direction coordination</span>
-              <span class="radio-desc">Each direction's signals respond to occupancy and the next signal (<strong>ABS</strong>).</span>
+              <span class="radio-desc">Each direction's signals respond to occupancy and the next signal (<strong>ABS</strong>). They do not keep opposing trains from entering the same stretch of track.</span>
             </span>
           </label>
           <label class="radio-choice unavailable">

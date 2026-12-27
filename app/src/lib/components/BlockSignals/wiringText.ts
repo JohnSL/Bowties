@@ -26,7 +26,6 @@ const ISSUE_TEXT: Record<Exclude<ComposeIssueCode, LogicIssueCode | DetailIssueC
   occupancyEventsMissing: 'Occupancy events are missing for a protected block. Set up its detector first.',
   aspectEventsMissing: 'The aspect events for this signal are missing on the Signal LCC.',
   noFreeTrackCircuit: 'This Signal LCC has no free Track Circuit left for these signals. Choose another Signal LCC.',
-  unsupportedMovements: 'This release builds signals for one direction only.',
   unsupportedEnds: 'This release does not build signals for these track ends.',
   unsupportedAspects: 'This release builds three-aspect signals only.',
   unsupportedApproachLighting: 'This release builds always-lit signals only.',

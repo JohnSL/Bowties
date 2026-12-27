@@ -182,10 +182,12 @@ describe('BlocksStep end chips', () => {
 });
 
 describe('BlocksStep scope and picker', () => {
-  it('emits direction choices, with Both directions shown disabled', async () => {
+  it('emits movement and direction choices, with One direction the default', async () => {
     const actions = show();
-    expect(screen.getByRole('radio', { name: /Both directions/ })).toBeDisabled();
     expect(screen.getByRole('radio', { name: /One direction/ })).toBeChecked();
+    expect(document.body.textContent).not.toMatch(/opposing/i);
+    await fireEvent.click(screen.getByRole('radio', { name: /Both directions/ }));
+    expect(actions.setMovements).toHaveBeenCalledWith('bothDirections');
     await fireEvent.click(screen.getByRole('radio', { name: 'Westward' }));
     expect(actions.setDirection).toHaveBeenCalledWith('westward');
   });
@@ -194,6 +196,8 @@ describe('BlocksStep scope and picker', () => {
     show({ movements: 'bothDirections' });
     expect(screen.getByRole('radio', { name: /Coordinate traffic through the single-track section/ })).toBeDisabled();
     expect(screen.getByText('List order')).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: /No shared direction coordination/ })).toBeChecked();
+    expect(screen.getByText(/do not keep opposing trains from entering the same stretch of track/)).toBeInTheDocument();
   });
 
   it('shows an empty state with no blocks and cannot add a turnout', () => {

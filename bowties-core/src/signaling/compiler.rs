@@ -24,7 +24,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{
-    project_signal_binding, ApproachLighting, BlockSignalsRequest, EntranceEnd, ExitEnd, LayoutSignalFacts, Movements,
+    project_signal_binding, ApproachLighting, BlockSignalsRequest, EntranceEnd, ExitEnd, LayoutSignalFacts,
     NextSignal, ProposalIssue, SignalBindingSelection, SignalHardwareFacts, SignalOutputOwner, SignalPreview,
 };
 use crate::layout::channels::{ChannelBinding, ChannelRole};
@@ -266,7 +266,6 @@ pub enum CompileIssueCode {
     AspectEventsMissing,
     NoFreeTrackCircuit,
     LinkAddressMissing,
-    UnsupportedMovements,
     UnsupportedEnds,
     UnsupportedAspects,
     UnsupportedApproachLighting,
@@ -869,9 +868,6 @@ pub(crate) fn scope_issues(
     signals: &[SignalPreview],
 ) -> Vec<(Option<String>, CompileIssueCode, &'static str)> {
     let mut issues = Vec::new();
-    if line.movements != Movements::OneDirection {
-        issues.push((None, CompileIssueCode::UnsupportedMovements, "This release supports one direction only."));
-    }
     if line.entrance_end != EntranceEnd::NoPlant || line.exit_end != ExitEnd::NothingBeyond {
         issues.push((
             None,
