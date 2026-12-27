@@ -1,7 +1,7 @@
 //! What the bus has said on this connection, by event and source node, and what
 //! is still to be asked.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use lcc_rs::NodeID;
 
@@ -70,15 +70,35 @@ impl ReadingLedger {
     /// nothing.
     pub fn board_found(&mut self, board: NodeKey) {
         if !self.found.contains_key(&board) {
-            self.board_restarted(board);
+            self.find(board);
         }
     }
 
-    /// Record that a board started up (Initialization Complete): it is found
-    /// anew, so its events are due again.
-    pub fn board_restarted(&mut self, board: NodeKey) {
-        let sequence = self.next_sequence();
-        self.found.insert(board, sequence);
+    /// Record that a board started up (Initialization Complete): what was
+    /// heard about it is forgotten and it is found anew, so its events are due
+    /// again.
+    pub fn board_restarted(&mut self, board: NodeKey, targets: &[ReadingTarget]) {
+        self.forget_board(board, targets);
+        self.find(board);
+    }
+
+    /// Forget a board that restarted or was lost: everything any node said
+    /// about the events of the channels it owns, with when they were asked,
+    /// everything it said itself, and that it was found.
+    pub fn forget_board(&mut self, board: NodeKey, targets: &[ReadingTarget]) {
+        let owned: HashSet<[u8; 8]> = targets
+            .iter()
+            .filter(|target| target.owner == board)
+            .flat_map(|target| target.events.iter().map(|e| e.event_id))
+            .collect();
+        for event_id in &owned {
+            self.heard.remove(event_id);
+            self.asked.remove(event_id);
+        }
+        for sources in self.heard.values_mut() {
+            sources.retain(|source, _| source.map(NodeKey::from_node_id) != Some(board));
+        }
+        self.found.remove(&board);
     }
 
     /// The next event to ask about: one a non-blocked target uses, whose owner
@@ -139,6 +159,11 @@ impl ReadingLedger {
                 entry.report.max(valid)
             })
             .max()
+    }
+
+    fn find(&mut self, board: NodeKey) {
+        let sequence = self.next_sequence();
+        self.found.insert(board, sequence);
     }
 
     fn next_sequence(&mut self) -> u64 {

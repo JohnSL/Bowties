@@ -10,6 +10,7 @@ use lcc_rs::{ConnectionStatus, NodeID};
 use crate::node_key::NodeKey;
 use crate::node_proxy::NodeProxyHandle;
 use crate::node_registry::NodeRegistry;
+use crate::readings::ReadingsBoard;
 use crate::state::AppState;
 
 /// The tree to serve for a board: the layout's `tree` with the values held by
@@ -35,13 +36,17 @@ pub async fn store_live_values(registry: &NodeRegistry, key: &NodeKey, live: Liv
     proxy.set_live_values(live).await.is_ok() && has_values
 }
 
-/// Mark a board as not responding, which clears its live values (D4). True
-/// when there were values to clear.
-pub async fn mark_not_responding(proxy: &NodeProxyHandle) -> bool {
+/// Mark a board as not responding, which clears its live values (D4) and tells
+/// the readings service the board is gone. True when there were live values to
+/// clear.
+pub async fn mark_not_responding(proxy: &NodeProxyHandle, readings: &ReadingsBoard) -> bool {
     let had_values = !proxy.get_live_values().await.is_empty();
     let _ = proxy
         .update_connection_status(ConnectionStatus::NotResponding, None)
         .await;
+    if let Some(node_id) = proxy.node_id() {
+        readings.board_lost(NodeKey::from_node_id(node_id));
+    }
     had_values
 }
 
@@ -53,13 +58,19 @@ pub async fn note_restarted(proxy: &NodeProxyHandle) -> bool {
     had_values
 }
 
-/// Drop a board's proxy. True when live values went with it.
-pub async fn remove_board(registry: &NodeRegistry, node_id: &NodeID) -> bool {
+/// Drop a board's proxy and tell the readings service the board is gone. True
+/// when live values went with it.
+pub async fn remove_board(
+    registry: &NodeRegistry,
+    node_id: &NodeID,
+    readings: &ReadingsBoard,
+) -> bool {
     let had_values = match registry.get(node_id).await {
         Some(proxy) => !proxy.get_live_values().await.is_empty(),
         None => false,
     };
     registry.remove(node_id).await;
+    readings.board_lost(NodeKey::from_node_id(*node_id));
     had_values
 }
 
@@ -162,17 +173,18 @@ pub(crate) mod tests {
         let key = NodeKey::parse(NODE).unwrap();
         let node_id = key.as_node_id().unwrap();
         let proxy = live_proxy();
+        let readings = ReadingsBoard::default();
         registry.insert(key, proxy.clone()).await;
 
-        assert!(!mark_not_responding(&proxy).await);
+        assert!(!mark_not_responding(&proxy, &readings).await);
         assert!(store_live_values(&registry, &key, read_values(14)).await);
-        assert!(mark_not_responding(&proxy).await);
+        assert!(mark_not_responding(&proxy, &readings).await);
         assert!(proxy.get_live_values().await.is_empty());
         assert!(!store_live_values(&registry, &key, LiveValues::default()).await);
 
         assert!(store_live_values(&registry, &key, read_values(14)).await);
-        assert!(remove_board(&registry, &node_id).await);
+        assert!(remove_board(&registry, &node_id, &readings).await);
         assert!(registry.get(&node_id).await.is_none());
-        assert!(!remove_board(&registry, &node_id).await);
+        assert!(!remove_board(&registry, &node_id, &readings).await);
     }
 }

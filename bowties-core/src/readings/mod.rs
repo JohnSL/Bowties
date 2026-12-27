@@ -480,17 +480,51 @@ mod tests {
         let added = [first.clone(), second.clone(), due_target(0, &[CLEAR], None)];
         assert_eq!(ask_all(&mut ledger, &added), none);
         // A restart always finds the board anew, known or not.
-        ledger.board_restarted(one);
+        ledger.board_restarted(one, &targets);
         assert_eq!(ask_all(&mut ledger, &targets), [OCCUPIED, CLEAR]);
-        ledger.board_restarted(NodeKey::from_node_id(NodeID::new([5, 1, 1, 1, 1, 2])));
+        ledger.board_restarted(NodeKey::from_node_id(NodeID::new([5, 1, 1, 1, 1, 2])), &targets);
         assert_eq!(ask_all(&mut ledger, &[due_target(2, &[UNLIT], None)]), [UNLIT]);
         // Two boards found before the ask share it.
-        ledger.board_restarted(one);
-        ledger.board_restarted(two);
+        ledger.board_restarted(one, &targets);
+        ledger.board_restarted(two, &targets);
         assert_eq!(ask_all(&mut ledger, &[first, second]), [OCCUPIED, CLEAR]);
         // Disconnect forgets the boards.
         ledger.clear();
         assert_eq!(ask_all(&mut ledger, &targets), none);
+    }
+
+    #[test]
+    fn forgetting_a_board_drops_everything_heard_about_its_events_and_from_it() {
+        let lost = due_target(0, &[OCCUPIED], None);
+        let kept = due_target(1, &[CLEAR], None);
+        let targets = [lost.clone(), kept.clone()];
+        let node = |key: NodeKey| key.as_node_id();
+        let other = Some(NodeID::new([2, 1, 0x57, 0, 0, 1]));
+        let mut ledger = ReadingLedger::default();
+        ledger.board_found(lost.owner);
+        ledger.board_found(kept.owner);
+        assert_eq!(ask_all(&mut ledger, &targets), [OCCUPIED, CLEAR]);
+        ledger.record_event_report(OCCUPIED, other);
+        ledger.record_producer_identified(OCCUPIED, node(lost.owner), ProducerState::Valid);
+        // What the lost board said about an event it does not own goes too.
+        ledger.record_event_report(CLEAR, node(lost.owner));
+        ledger.record_event_report(LIT, node(lost.owner));
+        ledger.record_event_report(UNLIT, other);
+
+        ledger.forget_board(lost.owner, &targets);
+
+        let extra = |event| {
+            let mut target = due_target(1, &[event], None);
+            target.any_answer = true;
+            [target]
+        };
+        assert!(channel_readings(&targets, &ledger).is_empty());
+        assert!(channel_readings(&extra(LIT), &ledger).is_empty());
+        assert_eq!(channel_readings(&extra(UNLIT), &ledger).len(), 1);
+        // It is no longer found, and its events are due when it is again.
+        assert_eq!(ask_all(&mut ledger, &targets), [[0u8; 8]; 0]);
+        ledger.board_found(lost.owner);
+        assert_eq!(ask_all(&mut ledger, &targets), [OCCUPIED]);
     }
 
     #[test]

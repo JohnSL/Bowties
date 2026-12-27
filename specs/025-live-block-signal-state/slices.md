@@ -2,7 +2,7 @@
 
 Branch: 025-live-block-signal-state
 Generated: 2026-12-27
-Status: 2/6 slices complete
+Status: 3/6 slices complete
 
 ## Architecture
 
@@ -75,7 +75,7 @@ flowchart LR
 |---|---|---|---|---|
 | S1 | The backend owns readings | HITL | None | done |
 | S2 | Occupancy shows on connect | HITL | S1 | done |
-| S3 | Readings follow the boards | AFK | S2 | sketched |
+| S3 | Readings follow the boards | AFK | S2 | done |
 | S4 | Every gap says why | AFK | S3 | sketched |
 | S5 | Signal aspects in text | AFK | S4 | sketched |
 | S6 | Aspects on the track diagram | HITL | S5 | sketched |
@@ -156,15 +156,28 @@ flowchart LR
 **Intent**: The screens stay right as boards and the layout change.
 **Boundary**: Backend domain → Backend service
 **Blocked by**: S2
-**Status**: sketched
+**Status**: done
+**Complexity**: medium
+**User stories**: US1
 
 **Acceptance criteria**:
-- [ ] A board that joins or restarts is filled in without reconnecting
-- [ ] A restarted, offline or removed board leaves no earlier state, including state another node reported on its events (SC-003)
-- [ ] Disconnecting clears all state, and reconnecting asks the boards again
-- [ ] A channel or facility added or changed while connected fills in without reconnecting
+- [x] A board that joins or restarts is filled in without reconnecting
+- [x] A restarted, offline or removed board leaves no earlier state, including state another node reported on its events (SC-003)
+- [x] Disconnecting clears all state, and reconnecting asks the boards again
+- [x] A channel or facility added or changed while connected fills in without reconnecting
 
 Triggers follow [research.md](research.md) R6. Covers design findings F1, F2, F3. S1 built the layout change subscription (F3) and already fills in channels and facilities changed while connected from what has been heard; this slice adds the asking.
+
+**From S2**: found, restarted and newly targeted events are already asked, and disconnect ends the service. What is missing is forgetting. A restart keeps the old reports, and Alias Map Reset, "not responding" and removal by refresh never reach the ledger. The last two are not bus frames, so `live_values.rs` passes them to the service.
+
+**Tasks**:
+- [x] S3-T1: Integration test: a restarted, reset, offline or removed board empties its channels, including state another node reported, and is asked again when it returns
+- [x] S3-T2: `bowties-core` ledger: forget a board's channels' events (every source), its own reports and its ask times
+- [x] S3-T3: Service: Initialization Complete forgets then asks; Alias Map Reset forgets and drops the board; both publish
+- [x] S3-T4: `live_values.rs`: marking not responding and removing a board tell the running service
+- [x] S3-T5: Pin with tests: a channel added or changed while connected is asked; a new connection asks again
+- [x] S3-T6: Records: `aiwiki/` owners, flows and seams
+- [x] S3-T7: Validate: `cargo test` passes (no frontend change, so Vitest was not run)
 
 ### S4: Every gap says why [AFK]
 
@@ -172,6 +185,8 @@ Triggers follow [research.md](research.md) R6. Covers design findings F1, F2, F3
 **Boundary**: Backend domain → Component
 **Blocked by**: S3
 **Status**: sketched
+
+**From S3**: losses reach the service through `ReadingsBoard::board_lost`, which does not say offline or removed. `verifyNodeStatus` has no caller, so nothing in the app marks a board not responding today. A lag reloads boards from the transport alias map, which may still list a lost one, and a later report from another node on a lost board's events shows a state until this slice adds the board reasons.
 
 **Acceptance criteria**:
 - [ ] Each reason appears on screen for its cause: not connected, board not found, board offline, configuration not read, events not configured, changes not yet written, no answer, board doesn't know
@@ -217,3 +232,4 @@ Covers design finding F5.
 
 <!-- Session: 2026-12-27 — Completed S1 (automated tests pass; validated by the user in the app). Next: S2 (HITL). -->
 <!-- Session: 2026-12-27 — Completed S2 (4107 tests pass; validated by the user on the bench). Next: S3 (AFK). -->
+<!-- Session: 2026-12-27 — Completed S3 (Rust tests pass; validated by the user on the bench). Next: S4 (AFK). -->
