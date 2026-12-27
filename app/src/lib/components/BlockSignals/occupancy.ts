@@ -1,11 +1,11 @@
 /**
  * Live block occupancy as the Automatic Block Signals editor shows it.
- * `unavailable` covers every case without a live reading: no occupied/clear
- * event received yet, offline, or a channel without configured events. It is
- * never shown as if it were live.
+ * `unavailable` covers every case without a live reading: nothing heard yet,
+ * offline, or a channel that can't be asked. It is never shown as if it were live.
  */
 import type { InformationChannel } from '$lib/api/channels';
-import { deriveChannelState, type ChannelState } from '$lib/utils/channelState';
+import type { Reading } from '$lib/api/readings';
+import { channelStateOfReading, type ChannelState } from '$lib/utils/channelState';
 
 export type BlockOccupancy = 'occupied' | 'clear' | 'unavailable';
 
@@ -32,18 +32,15 @@ export function occupancyStatus(map: BlockOccupancyMap | undefined, blockIds: st
   return blockIds.some((id) => occupancyOf(map, id) !== 'unavailable') ? 'Live occupancy' : 'Occupancy unavailable';
 }
 
-/** Occupancy of every block-occupancy channel, from the same events as the Channels panel. */
+/** Occupancy of every block-occupancy channel, from the same readings as the Channels panel. */
 export function blockOccupancyMap(
   channels: readonly InformationChannel[],
-  resolvedEventIds: ReadonlyMap<string, Record<string, string>> | undefined,
-  events: ReadonlyMap<string, number>,
+  readings: ReadonlyMap<string, Reading>,
 ): Map<string, BlockOccupancy> {
   const states = new Map<string, BlockOccupancy>();
   for (const channel of channels) {
     if (channel.role !== 'block-occupancy') continue;
-    const ids = resolvedEventIds?.get(channel.id);
-    const state = deriveChannelState(events, ids?.['occupied'], ids?.['clear'], 'block-occupancy');
-    states.set(channel.id, occupancyFromChannelState(state));
+    states.set(channel.id, occupancyFromChannelState(channelStateOfReading(readings.get(channel.id))));
   }
   return states;
 }

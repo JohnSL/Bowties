@@ -5,13 +5,14 @@
 //! `AppState::layout_write`. When the guard drops, the lock is released first
 //! and then, only if the layout changed (opened, closed, replaced, or its
 //! `revision()` moved), ONE event is emitted carrying an app-wide monotonic
-//! number the frontend uses for latest-wins.
+//! number the frontend uses for latest-wins. Backend services hear the same
+//! changes through [`LayoutChangeNotifier::subscribe`].
 
 use bowties_core::layout::state::LayoutState;
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use tokio::sync::RwLockWriteGuard;
+use tokio::sync::{watch, RwLockWriteGuard};
 
 /// Receives one call per announced layout change.
 pub trait LayoutChangeEmitter: Send + Sync {
@@ -28,18 +29,25 @@ impl LayoutChangeEmitter for TauriLayoutChangeEmitter {
     }
 }
 
-/// App-wide change counter plus the (late-bound) emitter. Cloned with
-/// `AppState`; all clones share one counter and one emitter slot.
+/// App-wide change counter, the (late-bound) frontend emitter and the backend
+/// subscribers. Cloned with `AppState`; all clones share them.
 #[derive(Clone, Default)]
 pub struct LayoutChangeNotifier {
     counter: Arc<AtomicU64>,
     emitter: Arc<Mutex<Option<Arc<dyn LayoutChangeEmitter>>>>,
+    subscribers: Arc<watch::Sender<u64>>,
 }
 
 impl LayoutChangeNotifier {
     /// Install the emitter. Until then changes are counted but not announced.
     pub fn set_emitter(&self, emitter: Arc<dyn LayoutChangeEmitter>) {
         *self.emitter.lock().unwrap() = Some(emitter);
+    }
+
+    /// Hear every change announced from now on. Bursts collapse into the
+    /// latest revision.
+    pub fn subscribe(&self) -> watch::Receiver<u64> {
+        self.subscribers.subscribe()
     }
 
     /// Latest announced revision (0 before any change).
@@ -49,6 +57,7 @@ impl LayoutChangeNotifier {
 
     fn announce(&self) {
         let revision = self.counter.fetch_add(1, Ordering::SeqCst) + 1;
+        self.subscribers.send_replace(revision);
         let emitter = self.emitter.lock().unwrap().clone();
         if let Some(emitter) = emitter {
             emitter.layout_state_changed(revision);
@@ -199,6 +208,21 @@ mod tests {
         state.layout_changes.set_emitter(probe.clone());
         state.layout_write().await.as_mut().unwrap().clear_drafts();
         assert_eq!(*probe.1.lock().unwrap(), Some(true));
+    }
+
+    #[tokio::test]
+    async fn backend_subscribers_hear_every_announced_change() {
+        let (state, recorder) = open_state().await;
+        let mut changes = state.layout_changes.subscribe();
+        assert!(!changes.has_changed().unwrap());
+        for _ in 0..2 {
+            state.layout_write().await.as_mut().unwrap().clear_drafts();
+            assert!(changes.has_changed().unwrap());
+            assert_eq!(*changes.borrow_and_update(), state.layout_changes.current());
+        }
+        drop(state.layout_write().await);
+        assert!(!changes.has_changed().unwrap(), "an unchanged write announces nothing");
+        assert_eq!(recorder.0.lock().unwrap().len(), 2, "the frontend emitter is unaffected");
     }
 
     #[tokio::test]

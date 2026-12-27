@@ -2,7 +2,7 @@
 
 Branch: 025-live-block-signal-state
 Generated: 2026-12-27
-Status: 0/6 slices complete
+Status: 1/6 slices complete
 
 ## Architecture
 
@@ -73,7 +73,7 @@ flowchart LR
 
 | # | Slice title | Label | Blocked by | Status |
 |---|---|---|---|---|
-| S1 | The backend owns readings | HITL | None | tasked |
+| S1 | The backend owns readings | HITL | None | done |
 | S2 | Occupancy shows on connect | HITL | S1 | sketched |
 | S3 | Readings follow the boards | AFK | S2 | sketched |
 | S4 | Every gap says why | AFK | S3 | sketched |
@@ -87,16 +87,16 @@ flowchart LR
 **Intent**: No visible change. Live state moves from the frontend to the backend, preserving what every screen shows today.
 **Boundary**: Component → Store → Orchestrator → API → Backend service → Backend domain
 **Blocked by**: None
-**Status**: tasked
+**Status**: done
 **Complexity**: large
 **User stories**: groundwork for US1; no user-visible change
 
 **Acceptance criteria**:
-- [ ] Block and lamp states update from event reports as they do today, on every screen that shows them
-- [ ] Reports received before the configuration was read still count
-- [ ] Closing, switching or resetting a layout leaves no old state, and the screens fill again afterward
-- [ ] The old frontend state path (event state store and orchestrator, `resolve_channel_event_ids`, `lcc-event-state`) is gone
-- [ ] Documents that name the old store are updated: the ADR-0011 invariant, the glossary (retire **Event State Store**), and `aiwiki/` owners, flows and seams (Lifecycle Reset, Railroad Channels Panel, Channel Event-ID Resolution)
+- [x] Block and lamp states update from event reports as they do today, on every screen that shows them
+- [x] Reports received before the configuration was read still count
+- [x] Closing, switching or resetting a layout leaves no old state, and the screens fill again afterward
+- [x] The old frontend state path (event state store and orchestrator, `resolve_channel_event_ids`, `lcc-event-state`) is gone
+- [x] Documents that name the old store are updated: the ADR-0011 invariant, the glossary (retire **Event State Store**), and `aiwiki/` owners, flows and seams (Lifecycle Reset, Railroad Channels Panel, Channel Event-ID Resolution)
 
 **Architecture note**: Creates the backend readings service and the snapshot contract ([contracts/readings.md](contracts/readings.md)) that every later slice uses (ADR-0021). Review the contract before build. Covers design findings F4, F6, F7.
 
@@ -105,16 +105,16 @@ flowchart LR
 - D2: the ledger lasts as long as the connection; a layout change only replaces the targets.
 
 **Tasks**:
-- [ ] S1-T1: Integration tests: event reports fed to the backend service publish occupied/clear and lit/unlit readings; a published snapshot shows on the Channels panel and Panel card, and the screen stays filled across a layout reset
-- [ ] S1-T2: `bowties-core` channel events: one function gives any channel's state events (block and lamp); `signaling/detection.rs` uses it
-- [ ] S1-T3: `bowties-core` readings: targets from effective channels and held trees, the report ledger, and the snapshot with its sequence number
-- [ ] S1-T4: Backend: in-process layout change subscription beside the frontend announcement
-- [ ] S1-T5: Backend `readings.rs`: per-connection service reading the ordered bus stream from before the router starts, publishing `readings-changed`, empty on disconnect; `get_readings`
-- [ ] S1-T6: Frontend: `api/readings.ts`, readings store (highest sequence wins) and orchestrator (fetch after a layout reset), registered with the lifecycle
-- [ ] S1-T7: Screens render readings: Channels panel, Panel card, Facilities and Block Signals occupancy; `channelState.ts` keeps labels only
-- [ ] S1-T8: Remove the old path: event state store and orchestrator, `resolve_channel_event_ids`, `lcc-event-state`, the route effect and unused style event mappings
-- [ ] S1-T9: Records: ADR-0011 invariant, glossary, `aiwiki/` owners, flows and seams (including the stale effective-tree wording under Channel Event-ID Resolution)
-- [ ] S1-T10: Validate: `cargo test`, Vitest and diagnostics pass; no remaining reference to the removed names
+- [x] S1-T1: Integration tests: event reports fed to the backend service publish occupied/clear and lit/unlit readings; a published snapshot shows on the Channels panel and Panel card, and the screen stays filled across a layout reset
+- [x] S1-T2: `bowties-core` channel events: one function gives any channel's state events (block and lamp); `signaling/detection.rs` uses it
+- [x] S1-T3: `bowties-core` readings: targets from effective channels and held trees, the report ledger, and the snapshot with its sequence number
+- [x] S1-T4: Backend: in-process layout change subscription beside the frontend announcement
+- [x] S1-T5: Backend `readings.rs`: per-connection service reading the ordered bus stream from before the router starts, publishing `readings-changed`, empty on disconnect; `get_readings`
+- [x] S1-T6: Frontend: `api/readings.ts`, readings store (highest sequence wins) and orchestrator (fetch after a layout reset), registered with the lifecycle
+- [x] S1-T7: Screens render readings: Channels panel, Panel card, Facilities and Block Signals occupancy; `channelState.ts` keeps labels only
+- [x] S1-T8: Remove the old path: event state store and orchestrator, `resolve_channel_event_ids`, `lcc-event-state`, the route effect and unused style event mappings
+- [x] S1-T9: Records: ADR-0011 invariant, glossary, `aiwiki/` owners, flows and seams (including the stale effective-tree wording under Channel Event-ID Resolution)
+- [x] S1-T10: Validate: `cargo test`, Vitest and diagnostics pass; no remaining reference to the removed names
 
 ### S2: Occupancy shows on connect [HITL]
 
@@ -131,6 +131,8 @@ flowchart LR
 - [ ] Finding boards and reading configuration are not noticeably slower
 - [ ] If incoming reports are lost, Bowties drops what it holds and asks again
 
+**From S1**: the service already subscribes before the router and maps aliases to node IDs. It records event reports only, so this slice adds the report-or-answer kind to the ledger (data-model.md) and handles stream lag, which is ignored today.
+
 **Architecture note**: First traffic this feature sends on the bus. Asking only producers is narrower than JMRI; record the difference in `aiwiki/architecture-health.md` (ADR-0019).
 
 ### S3: Readings follow the boards [AFK]
@@ -146,7 +148,7 @@ flowchart LR
 - [ ] Disconnecting clears all state, and reconnecting asks the boards again
 - [ ] A channel or facility added or changed while connected fills in without reconnecting
 
-Triggers follow [research.md](research.md) R6. Covers design findings F1, F2, F3.
+Triggers follow [research.md](research.md) R6. Covers design findings F1, F2, F3. S1 built the layout change subscription (F3) and already fills in channels and facilities changed while connected from what has been heard; this slice adds the asking.
 
 ### S4: Every gap says why [AFK]
 
@@ -196,3 +198,5 @@ Covers design finding F5.
 - [ ] The drawing and its screen reader description present the appearance expected for the aspect, not proof that lamps are lit
 
 **Architecture note**: The lamp drawing in `SignalHeadPreview.svelte` becomes a shared SVG piece used by the editor preview and `TrackDiagram.svelte` ([research.md](research.md) R7). Review the drawing.
+
+<!-- Session: 2026-12-27 — Completed S1 (automated tests pass; validated by the user in the app). Next: S2 (HITL). -->

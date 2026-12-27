@@ -7,7 +7,6 @@
   let {
     nodeName,
     nodeParts,
-    resolvedEventIds,
     daughterboardName,
     usedBy,
     nodeTree,
@@ -15,11 +14,6 @@
     nodeName: (nodeKey: string) => string;
     /** Resolve structured display parts for a node key. */
     nodeParts?: (nodeKey: string) => NodeDisplayParts;
-    /**
-     * Map from channelId to state-name → eventId (Spec 018 / S5 D6).
-     * State names vary by channel role.
-     */
-    resolvedEventIds?: ReadonlyMap<string, Record<string, string>>;
     /**
      * Resolves the daughterboard display name for a (nodeKey, connector) pair —
      * used in `ChannelsPanel` group headers (e.g. "TowerLCC-1 · Connector A · BOD-8").
@@ -36,10 +30,9 @@
 
 <div class="railroad-panel" data-testid="railroad-panel">
   <FacilitiesSection
-    {resolvedEventIds}
     {nodeTree}
   />
-  <ChannelsPanel {nodeName} {nodeParts} {resolvedEventIds} {daughterboardName} {usedBy} {nodeTree} />
+  <ChannelsPanel {nodeName} {nodeParts} {daughterboardName} {usedBy} {nodeTree} />
 </div>
 
 <style>

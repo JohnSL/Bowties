@@ -2,12 +2,8 @@
   import { channelsRenameChannel, channelsView, effectiveLayoutStore } from '$lib/layout';
 
 
-import { eventStateStore } from '$lib/stores/eventState.svelte';
-  import {
-    deriveChannelState,
-    roleForChannelState,
-    type ChannelState,
-  } from '$lib/utils/channelState';
+import { readingsStore } from '$lib/stores/readings.svelte';
+  import { channelStateOfReading } from '$lib/utils/channelState';
   import type { InformationChannel } from '$lib/api/channels';
   import type { NodeDisplayParts } from '$lib/utils/nodeDisplayName';
   import type { NodeConfigTree } from '$lib/types/nodeTree';
@@ -17,7 +13,6 @@ import { eventStateStore } from '$lib/stores/eventState.svelte';
   let {
     nodeName,
     nodeParts: nodePartsResolver,
-    resolvedEventIds,
     daughterboardName,
     usedBy,
     nodeTree,
@@ -25,12 +20,6 @@ import { eventStateStore } from '$lib/stores/eventState.svelte';
     nodeName: (nodeKey: string) => string;
     /** Resolve structured display parts for a node key. Used in group headers. */
     nodeParts?: (nodeKey: string) => NodeDisplayParts;
-    /**
-     * Map from channelId to state-name → eventId. State names vary by role:
-     * `block-occupancy` channels carry `{occupied, clear}`; `lamp-indicator`
-     * channels carry `{lit, unlit}` (Spec 018 / S5 D6).
-     */
-    resolvedEventIds?: ReadonlyMap<string, Record<string, string>>;
     /**
      * Resolves the daughterboard display name for a (nodeKey, connector) pair —
      * used in connectorInput group headers (e.g. "TowerLCC-1 · Connector A · BOD-8").
@@ -46,22 +35,6 @@ import { eventStateStore } from '$lib/stores/eventState.svelte';
     usedBy?: (channelId: string) => ReadonlyArray<{ facilityName: string; slotLabel: string }>;
     nodeTree?: (nodeKey: string) => NodeConfigTree | undefined;
   } = $props();
-
-  /** Derive `ChannelState` for all channels from event store + resolved IDs + role. */
-  let channelStates = $derived.by(() => {
-    const states = new Map<string, ChannelState>();
-    if (!resolvedEventIds) return states;
-    const events = eventStateStore.events;
-    for (const ch of channelsView.channels) {
-      const ids = resolvedEventIds.get(ch.id);
-      if (!ids) continue;
-      const role = roleForChannelState(ch.role);
-      const positiveId = role === 'lamp-indicator' ? ids['lit'] : ids['occupied'];
-      const negativeId = role === 'lamp-indicator' ? ids['unlit'] : ids['clear'];
-      states.set(ch.id, deriveChannelState(events, positiveId, negativeId, role));
-    }
-    return states;
-  });
 
   function handleRename(id: string, newName: string) {
     channelsRenameChannel(id, newName);
@@ -129,7 +102,7 @@ import { eventStateStore } from '$lib/stores/eventState.svelte';
             {#each channels as channel (channel.id)}
               <ChannelRow
                 {channel}
-                channelState={channelStates.get(channel.id) ?? { kind: 'unknown' }}
+                channelState={channelStateOfReading(readingsStore.readings.get(channel.id))}
                 usedBy={usedBy?.(channel.id)}
                 mismatches={effectiveLayoutStore.mismatchesForChannel(channel.id)}
                 boardPins={effectiveLayoutStore.signalBoardPins(channel.id)}

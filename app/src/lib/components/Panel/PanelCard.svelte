@@ -10,7 +10,7 @@
   import type { Facility } from '$lib/api/facilities';
   import { effectiveLayoutStore } from '$lib/layout/effectiveLayoutStore.svelte';
 
-import { eventStateStore } from '$lib/stores/eventState.svelte';
+import { readingsStore } from '$lib/stores/readings.svelte';
   import { blockOccupancyMap, occupancyOf } from '$lib/components/BlockSignals/occupancy';
   import ChannelStateIndicator from '$lib/components/Railroad/ChannelStateIndicator.svelte';
   import StatusBadge from '$lib/components/Facilities/StatusBadge.svelte';
@@ -20,11 +20,10 @@ import { eventStateStore } from '$lib/stores/eventState.svelte';
   import { withAttentionStatus } from '$lib/utils/facilityAttention';
   import WriteOutcomeList from '$lib/components/Facilities/WriteOutcomeList.svelte';
 
-  let { facility, resolvedEventIds, onEdit, onRemove }: {
+  let { facility, onEdit, onRemove }: {
     facility: Facility;
     onEdit?: (facilityId: string) => void;
     onRemove?: (facilityId: string) => void;
-    resolvedEventIds?: ReadonlyMap<string, Record<string, string>>;
   } = $props();
 
   const status = $derived(effectiveLayoutStore.panelStatus(facility.facilityId));
@@ -36,7 +35,7 @@ import { eventStateStore } from '$lib/stores/eventState.svelte';
   // A pin clash marks its lamp's tile (the sentence is the mark's tooltip and spoken label).
   const clashTextOn = (entryId: string) =>
     warnings.filter((w) => w.kind === 'pinClash' && w.entryId === entryId).map((w) => facilityWarningText(w)).join(' ');
-  const occupancy = $derived(blockOccupancyMap(channelsView.channels, resolvedEventIds, eventStateStore.events));
+  const occupancy = $derived(blockOccupancyMap(channelsView.channels, readingsStore.readings));
 
   const boards = $derived([...new Set(entries.flatMap((entry) => (entry.lamp ? [entry.lamp.boardName] : [])))]);
   const count = $derived(entries.length);

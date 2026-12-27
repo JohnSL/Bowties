@@ -233,9 +233,13 @@ deltas writes zero snapshots.
 
 The PCER listener itself stays subscribed across disconnect (always-listening per Spec 016); only the ledger is cleared.
 
-**Invariant:** After any disconnect path completes, `eventStateStore.size` is `0`. After `resetForFreshLiveSession()` returns, `eventStateStore.size` is `0` (defense-in-depth on the connect-side reset).
+**Invariant:** After any disconnect path completes, no bus-session state remains. (Superseded in part 2026-12-27: see the extension below.)
 
 **Why three sites instead of consolidating into the orchestrator alone:** `resetForFreshLiveSession()` early-returns when `hasLayoutFile`, so disconnects with a loaded layout would miss the clear. Rather than restructure the no-layout gate (which has its own correctness reasons), the two route-side disconnect lambdas mirror the connect-side enumeration. A future consolidation (e.g., a dedicated "bus session ended" orchestrator method) is reasonable when there is more than one bus-scoped store to clear; today there is one (YAGNI).
+
+## 2026-12-27 extension: the backend ends bus-session state for readings
+
+Spec 025 replaced `eventStateStore` with `readingsStore`, a mirror of backend readings (ADR-0021). The three clear sites above are gone for it. Ending a connection, explicitly or unexpectedly, stops the readings service, which publishes an empty snapshot. A layout reset clears the mirror and fetches again through `readingsOrchestrator`, a lifecycle participant; it does not clear what the backend has heard on the connection.
 
 ## 2026-06-28 extension: dirtyBreakdown and per-bucket aggregation (Spec 018 / S1.2)
 
@@ -304,7 +308,7 @@ Structured testable rules for the `/design` audit. Each invariant resolves to OK
 - `layoutLifecycleOrchestrator.resetForNewLayout()` is the single resetter of every layout-scoped store the facade reads. Every layout-scoped store or orchestrator implements `LayoutScopedParticipant` and is registered in the `layoutScopedParticipants` array; the dispatch loop handles lifecycle events and save-delta collection automatically. Adding a new layout-scoped store requires implementing the interface and appending to the array — you cannot forget an individual lifecycle event. Edit-bearing stores also implement `collectDeltas()` on the same interface, and `collectAllSaveDeltas()` dispatches via the same registry. Pinned by the registry-based dispatch tests in [layoutLifecycleOrchestrator.test.ts](../../../app/src/lib/orchestration/layoutLifecycleOrchestrator.test.ts) and [collectSaveDeltas.test.ts](../../../app/src/lib/layout/collectSaveDeltas.test.ts). (Updated 2026-07-03: registry-driven dispatch replaced manual enumeration for both lifecycle resets and save-delta collection.)
 - `layoutLifecycleOrchestrator.closeLayout()` is the single entry point for closing a layout across the IPC boundary. Routes and orchestrators call it; they do not assemble the close sequence (backend `close_layout` + frontend store wipe + disconnect) at the call site.
 - After `closeLayout()` returns `true`, `layoutStore.isConnected` is `false`. (2026-06-20 extension.)
-- After any disconnect path completes, `eventStateStore.size === 0`. After `resetForFreshLiveSession()` returns, `eventStateStore.size === 0`. (2026-06-26 extension; bus-session-scoped stores join the reset enumeration.)
+- After any disconnect path completes, `readingsStore` is empty: the backend publishes an empty readings snapshot (ADR-0021; 2026-12-27 extension).
 - `isPersistableInLayout(key) ≡ isFullyCaptured(key) ∧ (isConfigRead(key) ∨ key.kind === 'placeholder')` is the sole predicate for "may this node go into the saved layout?". Save (`canSaveLayoutAction`), the orange in-memory-changes dot, the unsaved-changes count, and the unsaved-new badge all derive from it through the facade.
 
 When extending this ADR with new commitments, add or amend invariants in this section rather than scattering them across the file. Inline "**Invariant:** …" callouts in the extensions remain for reading context, but the `## Invariants` block is the audit target.

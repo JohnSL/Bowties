@@ -5,7 +5,7 @@ import type { Facility } from '$lib/api/facilities';
 import type { InformationChannel } from '$lib/api/channels';
 import { facilitiesStore } from '$lib/stores/facilities.svelte';
 import { channelsStore } from '$lib/stores/channels.svelte';
-import { eventStateStore } from '$lib/stores/eventState.svelte';
+import { readingsStore } from '$lib/stores/readings.svelte';
 import { pendingChangesStore } from '$lib/stores/pendingChanges.svelte';
 import { nodeRoster, type NodeRosterEntry } from '$lib/stores/nodeRoster.svelte';
 import { mismatchesStore } from '$lib/stores/mismatches.svelte';
@@ -58,14 +58,9 @@ function panel(entries: Array<{ entryId: string; blockId: string; lampChannelId?
   return { facilityId: 'p-1', templateId: 'panel', name: 'Eagle Creek fascia', slotBindings: { lamps: [] }, panel: { litWhen: 'occupied', entries } };
 }
 
-const resolved = new Map<string, Record<string, string>>([
-  ['l1', { lit: 'L1_ON', unlit: 'L1_OFF' }],
-  ['b1', { occupied: 'B1_OCC', clear: 'B1_CLR' }],
-]);
-
 function show(facility: Facility, handlers: { onEdit?: (id: string) => void; onRemove?: (id: string) => void } = {}) {
   facilitiesStore.hydrateBaseline([facility]);
-  render(PanelCard, { props: { facility, resolvedEventIds: resolved, ...handlers } });
+  render(PanelCard, { props: { facility, ...handlers } });
 }
 
 function seedWired() {
@@ -75,7 +70,7 @@ function seedWired() {
 beforeEach(() => {
   facilitiesStore.reset();
   channelsStore.reset();
-  eventStateStore.clear();
+  readingsStore.reset();
   pendingChangesStore.clear();
   mismatchesStore.reset();
   rosterSpy().mockReturnValue([boardEntry()]);
@@ -134,8 +129,10 @@ describe('PanelCard', () => {
 
   it('colours the tile dot from the block occupancy, the same indicator as the Channels panel, with no second dot', () => {
     seedWired();
-    eventStateStore.record('L1_ON', 5);
-    eventStateStore.record('B1_OCC', 6);
+    readingsStore.apply({ sequence: 1, readings: [
+      { channelId: 'l1', state: 'lit', appearanceCurrent: true },
+      { channelId: 'b1', state: 'occupied', appearanceCurrent: true },
+    ] });
     show(panel([{ entryId: 'e1', blockId: 'b1', lampChannelId: 'l1' }]));
     const tile = screen.getByTestId('panel-tile');
     expect(tile).toHaveTextContent('#9 H3-G · occupied');
@@ -145,7 +142,7 @@ describe('PanelCard', () => {
     expect(dots[0]).toHaveClass('occupied');
   });
 
-  it('shows the block reading as unknown until an event is seen', () => {
+  it('shows the block reading as unknown until it has a reading', () => {
     seedWired();
     show(panel([{ entryId: 'e1', blockId: 'b1', lampChannelId: 'l1' }]));
     expect(within(screen.getByTestId('panel-tile')).getByLabelText('No reading')).toBeTruthy();

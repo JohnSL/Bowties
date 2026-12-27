@@ -204,16 +204,14 @@ Which modules participate in each major workflow. For full ownership rules, see 
 - **Lifecycle:** `layoutLifecycleOrchestrator.ts` resets `channelsStore` on layout close (S6)
 - **Save flush:** `+page.svelte` save handler calls `deleteChannels` → `createChannels` → `renameChannel` for pending drafts, then re-reads authoritative state
 
-## Live Channel State (Spec 016)
-- **Protocol:** `lcc-rs/protocol/mti.rs` — `ProducerConsumerEventReport` (0x195B4) MTI variant
-- **Backend event pipeline:** `events/router.rs` — PCER subscription → parses 8-byte event ID → emits `lcc-event-state` Tauri event
-- **Backend command:** `commands/channel_events.rs` — `resolve_channel_event_ids` batch IPC: walks cached config trees + profile eventMapping to extract producer event IDs per channel
-- **Core domain:** `bowties-core/channel_events.rs` — `resolve_channel_event_ids(tree, connector, input, event_mapping)`: finds Producer-role EventId leaves under the slot's resolved path prefix, indexes by producerLeafIndex
-- **Profile schema:** `bowties-core/profile/types.rs` — `EventMappingEntry { producer_leaf_index }` + `event_mapping: HashMap<String, EventMappingEntry>` on `ChannelInputMapping`
-- **Frontend store:** `stores/eventState.svelte.ts` — transient, channel-unaware event ledger (eventId → timestamp)
-- **Frontend orchestrator:** `orchestration/eventStateOrchestrator.ts` — `startEventStateListening()` subscribes to backend events; `resolveChannelEventIds()` batch-resolves event IDs via IPC
-- **Frontend utility:** `utils/channelState.ts` — `deriveChannelState(events, occupiedId, clearId)` pure timestamp comparison
-- **Component:** `RailroadPanel.svelte` computes `channelStates` via `$derived.by()` + passes to `ChannelCard` as `occupancyState` prop
+## Block and Lamp Readings (Spec 016, rebuilt by Spec 025)
+- **Start:** `app/src-tauri/src/state.rs` connect path starts `readings::ReadingsService` on `subscribe_all` before the event router, so it hears every frame; `connection_session.rs` stops it, which publishes an empty snapshot.
+- **Bus:** event reports, taken in arrival order. The service maps aliases to node IDs from the same stream and ignores our own alias. It sends nothing.
+- **Layout:** `layout_access::LayoutChangeNotifier::subscribe` tells the service to recompute targets from `effective_channels` and the held `config_tree`.
+- **Core:** `bowties-core/readings` (`derive_targets`, `ReportLedger`, `channel_readings`); event choice from `channel_events::channel_state_events`.
+- **Publish:** `readings-changed` (whole snapshot, app-wide `sequence`) and `commands/readings.rs` `get_readings`.
+- **Frontend:** `api/readings.ts` → `orchestration/readingsOrchestrator.ts` (listen; fetch on start and after a layout reset) → `stores/readings.svelte.ts` (highest sequence wins).
+- **Screens:** `ChannelsPanel`, `PanelCard` and `FacilitiesSection` (through `BlockSignals/occupancy.ts`) render readings; `utils/channelState.ts` only turns a reading into a label and class. A missing reading is "Unknown"; `configNotRead` and `eventsNotConfigured` are "No config".
 
 ## Automatic Block Signals (Spec 020)
 - **Entry:** `FacilitiesSection.svelte` lists Automatic Block Signals beside Panel and a disabled Interlocking Plant. Selecting it opens the guided editor, named with the accepted Add facility name.

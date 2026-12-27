@@ -114,10 +114,6 @@ _Avoid_: source, origin, pin reference, `hardwareRef` (in new code, use `binding
 An LCC message (MTI 0x195B4) carrying an 8-byte Event ID, broadcast on the bus when a producer fires. Every node on the bus receives every PCER. This is the primary mechanism for real-time state communication (e.g., a BOD board sending "block occupied").
 _Avoid_: event message (too vague), notification
 
-**Event State Store**:
-A session-scoped, transient frontend store that records every PCER event received from the LCC bus. Maintains a map from Event ID (hex) to last-seen timestamp. Channel-unaware — records all events regardless of whether they match a known channel. Channel state is derived at display time by joining the event ledger with resolved event IDs. See Spec 016.
-_Avoid_: event log (implies persistence), event monitor (that's a future UI), subscription store
-
 **Reading**:
 What the board last reported for a block, lamp or signal, or the reason Bowties has none. It is never saved and is gone after a disconnect (ADR-0021).
 _Avoid_: live state in code names, **Live value** (a board value that is not part of the layout)

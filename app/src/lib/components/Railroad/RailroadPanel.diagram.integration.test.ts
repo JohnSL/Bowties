@@ -9,11 +9,12 @@ import { channelsStore } from '$lib/stores/channels.svelte';
 import { facilitiesStore } from '$lib/stores/facilities.svelte';
 import { behaviorTemplatesStore } from '$lib/stores/behaviorTemplates.svelte';
 import { configChangesStore } from '$lib/stores/configChanges.svelte';
-import { eventStateStore } from '$lib/stores/eventState.svelte';
+import { readingsStore } from '$lib/stores/readings.svelte';
 import { facilityDiagramsStore } from '$lib/stores/facilityDiagrams.svelte';
 import { cancelBlockSignalsEditor } from '$lib/orchestration/blockSignalsEditorOrchestrator';
 import {
   mockIpc,
+  publishReadings,
   renderRailroadPanel,
   seedSavedBlockSignals,
   signalIpc,
@@ -23,10 +24,6 @@ const invoke = vi.hoisted(() => vi.fn());
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke }));
 
-const resolvedEventIds = new Map<string, Record<string, string>>([
-  ['block:cedar', { occupied: '05.01.01.01.FF.00.00.01', clear: '05.01.01.01.FF.00.00.02' }],
-]);
-
 describe('Saved facility track diagram on the Railroad panel', () => {
   beforeEach(async () => {
     channelsStore.reset();
@@ -34,12 +31,12 @@ describe('Saved facility track diagram on the Railroad panel', () => {
     behaviorTemplatesStore.reset();
     configChangesStore.clearAllDrafts();
     facilityDiagramsStore.reset();
-    eventStateStore.clear();
+    readingsStore.reset();
     cancelBlockSignalsEditor();
     invoke.mockReset();
     seedSavedBlockSignals();
     mockIpc(invoke, signalIpc());
-    await renderRailroadPanel(resolvedEventIds);
+    await renderRailroadPanel();
   });
 
   it('draws the saved line read-only with names and a live occupancy dot', async () => {
@@ -52,7 +49,7 @@ describe('Saved facility track diagram on the Railroad panel', () => {
     expect(diagram.querySelector('[role="button"], [tabindex], button, a')).toBeNull();
     expect(diagram.querySelector('circle.occupancy.occupied')).toBeNull();
 
-    eventStateStore.record('05.01.01.01.FF.00.00.01', Date.now());
+    publishReadings({ 'block:cedar': 'occupied' });
     await waitFor(() => expect(diagram.querySelector('circle.occupancy.occupied')).not.toBeNull());
   });
 

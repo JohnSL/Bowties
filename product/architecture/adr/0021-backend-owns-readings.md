@@ -30,6 +30,8 @@ Bowties sends that subset on purpose, because a consumer can hold an old value
 
 ## Consequences
 
+- What the service hears lasts as long as the connection. A layout change only
+  replaces what is published, so a report is not lost to layout timing.
 - Readings are not layout data. They are never a `LayoutState` layer (ADR-0015)
   and never part of dirty state.
 - Events come from the held configuration (`config_tree`), not the effective
