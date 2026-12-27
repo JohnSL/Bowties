@@ -140,7 +140,10 @@ With "occupied" inputs, a detector that never answers reads as clear and the sec
 released. With "clear" inputs it reads as occupied, so both directions stay held. The
 release delay alone only covers a slow answer.
 
-**To confirm on the bench**: that the Tower does not restore a saved input value.
+**Bench result (2026-12-27)**: the Tower restores saved input values, so this holds only
+until a block has first been reported. After that, a detector silent at start-up counts as
+its last state. **Accepted**: holding at start-up is best effort, as it would be in JMRI.
+See [bench-record.md](bench-record.md#differences).
 
 **Left for the computer target**: a real "unknown" value, if it needs to tell unknown from
 occupied.

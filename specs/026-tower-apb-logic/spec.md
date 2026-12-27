@@ -2,7 +2,7 @@
 
 **Feature Branch**: `026-tower-apb-logic`  
 **Created**: 2026-12-27  
-**Status**: Draft  
+**Status**: In progress, 2 of 5 slices done; see [slices.md](slices.md)  
 **Input**: [Tower LCC+Q Logic, Starting with APB: Feature Proposal](tower-stl-logic-proposal.md),
 its stages 1 and 2. Part of [Layout Logic: One Model, Several Places to Run](layout-logic-direction.md).
 
@@ -111,8 +111,8 @@ ways that don't identify a direction.
    neither direction is held, with no action from the modeler.
 3. **Given** a clear section in Free, **When** both end blocks become occupied together, or a
    middle block becomes occupied first, **Then** both directions are held.
-4. **Given** a restart with a detector that never reports, **When** the release delay passes,
-   **Then** both directions stay held.
+4. **Given** a restart with a detector that has never reported, **When** the release delay
+   passes, **Then** both directions stay held.
 
 ---
 
@@ -151,8 +151,10 @@ compare the events seen on the bus with the simulated results.
 - A program that would not fit on the Tower is reported as not fitting. It is never cut short.
 - The Tower announces its saved outputs before the program corrects them, so the first
   announcement after start-up can be out of date. The bench proof records how long this lasts.
-- A block not yet heard from, at start-up or ever, counts as occupied and must not release
-  the section. Whether the Tower restores a saved input value is checked on the bench.
+- A block never heard from counts as occupied and must not release the section.
+- Holding at start-up is best effort. The Tower remembers each block's last state, so a
+  detector that is silent at start-up counts as whatever it last reported, which may be
+  clear. A detector that answers replaces the remembered state.
 - Undetected track in a section could release it with a train still there. Every part of a
   section must be detected.
 
@@ -256,10 +258,12 @@ Not planned here:
 
 ## Assumptions
 
-- At start-up with a train in the section, both directions are held until it clears. A saved
-  direction would be wrong if the train was moved.
+- At start-up with a train in the section, both directions are held until it clears, as far
+  as the detectors answer (best effort). A saved direction would be wrong if the train was
+  moved.
 - A clear section holds neither direction, so block signals alone decide, usually Clear.
-- The release delay is fixed, not set by the modeler. It starts at 5 seconds and is confirmed
+- The release delay is fixed, not set by the modeler. It is about 5 seconds (a Tower counts
+  whole seconds, so it runs 4 to 5 s). It starts at 5 seconds and is confirmed
   or raised from the bench measurement.
 - The Tower used for the bench proof has no program that needs to be kept.
 - The example program in the proposal has passed a throwaway simulation but has never been

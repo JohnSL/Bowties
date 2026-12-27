@@ -46,3 +46,11 @@ tie it to one board's language and scan cycle.
   does not import `signaling`.
 - `automaton/tower/simulator.rs` imports nothing from `automaton/model.rs` or
   the generator.
+
+## 2026-12-27 extension: a Tower remembers its inputs
+
+The bench showed that a Tower LCC+Q restores each Logic input's last value after a reboot
+and a power cut. "False is the restrictive reading" therefore covers only what has never
+been heard from. Holding at start-up is best effort: a detector that is silent then counts
+as its last state. Accepted, with no change to the generator. The automaton and simulator
+still start every input false. Evidence: `specs/026-tower-apb-logic/bench-record.md`.

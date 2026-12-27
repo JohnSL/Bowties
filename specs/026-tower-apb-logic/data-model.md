@@ -40,7 +40,7 @@ Steps run in order. The rate is not part of an automaton's meaning.
 ## APB automaton for a section of n blocks
 
 Inputs: `clear(block 1..n)`, true when the block is known to be clear. A block not heard
-from therefore counts as occupied.
+from therefore counts as occupied. A Tower remembers inputs across restarts (research R9).
 Outputs: `eastward permitted`, `westward permitted`. False means the direction is held.
 
 Steps, in order (`west` = block 1, `east` = block n):

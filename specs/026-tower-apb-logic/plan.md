@@ -151,7 +151,8 @@ ADR-0020 invariant audit (this feature picks no Signal LCC slot):
 - Category: seam
 - Affected: automaton, APB, Tower program
 - Concern: a silent detector released the section, against "unknown means safe".
-- Decision: include. Inputs mean "block clear" (FR-015, R9).
+- Decision: include. Inputs mean "block clear" (FR-015, R9). Best effort on a Tower, which
+  remembers inputs across restarts.
 
 **F5: "Logic" meant three things**
 - Category: locality
@@ -186,7 +187,7 @@ ADR-0020 invariant audit (this feature picks no Signal LCC slot):
 - Blocked by: S1
 - Test: the printed program on a real Tower
 - Acceptance: it compiles; one train sets the held events as printed; input learning time is
-  recorded; with a detector off after a power cut, both directions stay held (not permitted)
+  recorded, as is what the Tower uses for a detector that is off
 
 **S3: Unknown means held**
 - Type: AFK

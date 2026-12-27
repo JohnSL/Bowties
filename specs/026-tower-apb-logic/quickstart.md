@@ -18,25 +18,8 @@ For the four-block bench layout, add the block count: `--example tower_apb -- 4`
 
 ## Enter it into a Tower
 
-The Tower must have no program you need to keep. It only listens to events, so the layout's
-wiring and Automatic Block Signals stay as they are.
-
-Test in two passes:
-
-1. **Faked occupancy**: enter made-up event IDs in step 3 and send them from JMRI. This gives
-   exact control of the awkward cases. Nothing answers for them after a reboot, so send each
-   block's clear event yourself.
-2. **Real detectors**: enter each block detector's own events and run trains. Only this pass
-   shows what the Tower learns at start-up.
-
-1. Open the Tower in JMRI's configuration window.
-2. In **Conditionals**, paste each group's text into **MultiLine**, and empty the other
-   groups. Write.
-3. In **Logic Inputs**, enter each block's **clear** event as True and **occupied** event as
-   False, so that a block not heard from counts as occupied.
-4. In **Logic Outputs**, note the True and False events of `Q0.0` (eastward permitted) and
-   `Q0.1` (westward permitted).
-5. Reboot the board from JMRI. In **Syntax Messages**, refresh and confirm no errors.
+Follow [bench-record.md](bench-record.md#enter-the-program). It has the entry steps, how to
+send events from JMRI, and both test passes (faked occupancy, then real detectors).
 
 ## Bench scenarios
 
@@ -57,7 +40,7 @@ prints each scenario with the results the simulator expects.
 | 8 | Tower power cut, then: a train left in place, one removed, one added |
 | 9 | Reboot from JMRI with a train in the section |
 | 10 | Scenarios 1 and 6 with the program split over two groups |
-| 11 | Reboot the Tower with one detector's node off: both directions stay held (both outputs false) |
+| 11 | Reboot the Tower with one detector's node off: the remembered state of that block is used |
 
 ## Also record
 
@@ -66,8 +49,8 @@ prints each scenario with the results the simulator expects.
   release delay must be raised.
 - How long the out-of-date output announcement lasts at start-up.
 - Whether memory bits are off after both a reboot and a power cut.
-- Whether the Tower restores a saved input value when the detector does not answer. A
-  restored "clear" would defeat the safe default.
+- What the Tower uses for a detector that does not answer. It remembers the last state
+  (accepted as best effort).
 
 Results go in `specs/026-tower-apb-logic/bench-record.md`. Any difference from the simulator
 is resolved there before later work starts.

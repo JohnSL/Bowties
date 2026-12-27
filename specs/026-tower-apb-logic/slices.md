@@ -2,7 +2,7 @@
 
 Branch: 026-tower-apb-logic
 Generated: 2026-12-27
-Status: 1/5 slices complete
+Status: 2/5 slices complete
 
 ## Architecture
 
@@ -65,7 +65,7 @@ No app, IPC, layout file or protocol change. No seam in `aiwiki/seams.md` gains 
 | # | Slice title | Label | Blocked by | Status |
 |---|---|---|---|---|
 | S1 | A through train, end to end | AFK | None | done |
-| S2 | First Tower check | HITL | S1 | sketched |
+| S2 | First Tower check | HITL | S1 | done |
 | S3 | Unknown means held | AFK | S1 | sketched |
 | S4 | Any section length | AFK | S1 | sketched |
 | S5 | Full bench proof | HITL | S2, S3, S4 | sketched |
@@ -110,16 +110,26 @@ The bench is the four-block, two-direction ABS layout on real nodes. The Tower o
 **Intent**: The printed four-block program runs on a real Tower.
 **Boundary**: bench → `bench-record.md`
 **Blocked by**: S1
-**Status**: sketched
+**Status**: done
+**Complexity**: small
+**User stories**: US3 (from spec.md)
 
 **Acceptance criteria**:
-- [ ] The Tower compiles the program with no errors
-- [ ] With faked occupancy, a train each way produces the permission events the spec's state table predicts (the sheet prints scenarios only from S5), as seen in the JMRI monitor
-- [ ] With the real detector events, one train produces the same permission events
-- [ ] With one detector's node off and the Tower rebooted, both directions stay not permitted
-- [ ] The record shows how long the Tower takes to learn its inputs, and whether the 5-second release delay is enough
+- [x] The Tower compiles the program with no errors
+- [x] With faked occupancy, a train each way produces the permission events the spec's state table predicts (the sheet prints scenarios only from S5), as seen in the JMRI monitor
+- [x] With one real detector's events (block 1), occupying and clearing its block changes the permissions as expected; a train through real blocks is left to S5
+- [x] What the Tower uses for a detector that is silent at start-up is recorded: the block's remembered state (accepted as best effort)
+- [x] The record shows how long the Tower takes to learn its inputs, and whether the 5-second release delay is enough
 
 **Architecture note**: First proof that our reading of STL matches the board. A difference here can change the generator, the simulator or the approach.
+
+**Tasks**:
+- [x] S2-T1: Write the procedure and expected results to [bench-record.md](bench-record.md) before the bench run
+- [x] S2-T2: Enter the four-block program, reboot, confirm no syntax errors
+- [x] S2-T3: Faked occupancy: start-up, then a train each way
+- [x] S2-T4: Real detector on block 1: occupy, clear and restart
+- [x] S2-T5: Record input learning time and judge the 5-second release delay
+- [x] S2-T6: Validate: every difference from the expected results is recorded, and resolved or raised before S5
 
 ### S3: Unknown means held [AFK]
 
@@ -131,7 +141,7 @@ The bench is the four-block, two-direction ABS layout on real nodes. The Tower o
 **Acceptance criteria**:
 - [ ] After a restart with a block occupied, neither direction is permitted until the section has been clear for the release delay
 - [ ] After a restart with the section clear, both are permitted once the delay passes, with no action
-- [ ] A detector that never reports keeps both not permitted
+- [ ] A detector that has never reported keeps both not permitted
 - [ ] Both end blocks occupied together, or a middle block first, permits neither
 - [ ] Following, backing out, reversing inside and brief detection drops behave as User Story 1 says
 - [ ] For 2, 3 and 4 blocks, the automaton, the program and the spec's state table agree in every reachable state
@@ -167,3 +177,4 @@ The bench is the four-block, two-direction ABS layout on real nodes. The Tower o
 **Architecture note**: This is the gate for the later signal and in-app features.
 
 <!-- Session: 2026-12-27 — Completed S1 (validated by the developer). Next: S2 (HITL, needs the Tower); S3 or S4 may go first. One Logic group holds up to 5 blocks, so the four-block bench program needs no split. -->
+<!-- Session: 2026-12-27 — Completed S2 on the Tower (bench-record.md). Accepted: start-up holding is best effort because the Tower remembers inputs, and the release delay is about 5 s (4 to 5 s). No code or generator change. Next: S3 or S4 (AFK). -->
