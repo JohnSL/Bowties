@@ -1,0 +1,180 @@
+# Slices: Live Block and Signal State
+
+Branch: 025-live-block-signal-state
+Generated: 2026-12-27
+Status: 0/6 slices complete
+
+## Architecture
+
+### Before
+
+```mermaid
+flowchart LR
+    Bus[LCC bus] --> Router[events/router.rs]
+    Router -->|lcc-event-state| Orch[eventStateOrchestrator]
+    Orch --> Store[eventStateStore]
+    Route[+page.svelte] -->|resolve_channel_event_ids| Cmd[channel_events command]
+    Cmd --> Core[bowties-core channel_events]
+    Store --> Screens[Channels panel / Facilities]
+    Route -->|event IDs| Screens
+    Screens --> Derive[utils/channelState.ts derives the state]
+```
+
+### After
+
+```mermaid
+flowchart LR
+    Bus[LCC bus] <-->|ask producers, hear reports| Service[readings.rs service]
+    Held[Held and effective config trees] --> Core
+    Service --> Core[bowties-core readings<br/>targets, ledger, reasons]
+    Service -->|readings-changed, get_readings| Orch[readingsOrchestrator]
+    Orch --> Store[readings store]
+    Store --> Screens[Channels panel / Panel card /<br/>Block Signals editor, card, diagram]
+```
+
+### Patterns
+
+- **Single backend owner** — The backend decides every reading and every reason; screens only render them (ADR-0021).
+- **Mirrored snapshot** — The backend publishes the whole set of readings with a sequence number; the frontend replaces its store, keeps the highest and never merges.
+- **Pure rules, separate service** — `bowties-core` decides what to ask and what a report means; the Tauri service owns the bus, lifecycle and publishing.
+- **Ask producers only** — Only Identify Producer is sent, a narrower subset than JMRI sends.
+
+### Module Changes
+
+| Module | Today | After |
+|---|---|---|
+| `bowties-core/src/readings/` | Does not exist | Targets, ledger, readings and reasons |
+| `bowties-core/src/channel_events.rs` | Block event resolution; lamp mapping lives in TypeScript | One function for any channel's state events |
+| `bowties-core/src/signaling/`, `facility_check/` | Derives aspect events for the check | Shares saved signal to mast to aspect events |
+| `app/src-tauri/src/readings.rs` | Does not exist | Asks, listens, forgets, publishes |
+| `app/src-tauri/src/layout_access.rs` | One layout change emitter | Adds an in-backend subscription |
+| `app/src-tauri/src/live_values.rs` | Tracks live values | Also tells the readings service of offline and removal |
+| `app/src-tauri/src/connection_session.rs` | Connection lifecycle | Also starts and stops the service |
+| `app/src-tauri/src/events/router.rs` | Forwards event reports to the frontend | Forwarding removed |
+| `readings` API, store, orchestrator | Event state store and orchestrator | Replaces them |
+| `utils/channelState.ts` | Derives state from events | Turns a reading into a label |
+| `ChannelsPanel`, `PanelCard`, `Facilities/`, `BlockSignals/` | Render derived occupancy and lamps | Render readings, reasons and aspects |
+| `+page.svelte` | Resolves channel event IDs | Effect removed |
+
+### Behavior Summary
+
+| Slice | User-visible change | Demoable? |
+|---|---|---|
+| S1: The backend owns readings | Invariant preserved: blocks and lamps update as today | No (contract review) |
+| S2: Occupancy shows on connect | Blocks and lamps show state with nothing moving | Yes |
+| S3: Readings follow the boards | State stays right across restarts, losses and layout changes | Yes |
+| S4: Every gap says why | Each unavailable block or lamp shows its reason | Yes |
+| S5: Signal aspects in text | Each signal names its aspect or reason | Yes |
+| S6: Aspects on the track diagram | Signals are drawn with their lit lamps | Yes |
+
+---
+
+## Roadmap
+
+| # | Slice title | Label | Blocked by | Status |
+|---|---|---|---|---|
+| S1 | The backend owns readings | HITL | None | sketched |
+| S2 | Occupancy shows on connect | HITL | S1 | sketched |
+| S3 | Readings follow the boards | AFK | S2 | sketched |
+| S4 | Every gap says why | AFK | S3 | sketched |
+| S5 | Signal aspects in text | AFK | S4 | sketched |
+| S6 | Aspects on the track diagram | HITL | S5 | sketched |
+
+"All four screens" means the Channels panel, Panel card, Block Signals editor and Block Signals card.
+
+### S1: The backend owns readings [HITL]
+
+**Intent**: No visible change. Live state moves from the frontend to the backend, preserving what every screen shows today.
+**Boundary**: Component → Store → Orchestrator → API → Backend service → Backend domain
+**Blocked by**: None
+**Status**: sketched
+
+**Acceptance criteria**:
+- [ ] Block and lamp states update from event reports as they do today, on every screen that shows them
+- [ ] Reports received before the configuration was read still count
+- [ ] Closing, switching or resetting a layout leaves no old state, and the screens fill again afterward
+- [ ] The old frontend state path (event state store and orchestrator, `resolve_channel_event_ids`, `lcc-event-state`) is gone
+- [ ] Documents that name the old store are updated: the ADR-0011 invariant, the glossary (retire **Event State Store**), and `aiwiki/` owners, flows and seams (Lifecycle Reset, Railroad Channels Panel, Channel Event-ID Resolution)
+
+**Architecture note**: Creates the backend readings service and the snapshot contract ([contracts/readings.md](contracts/readings.md)) that every later slice uses (ADR-0021). Review the contract before build. Covers design findings F4, F6, F7.
+
+### S2: Occupancy shows on connect [HITL]
+
+**Intent**: Blocks and lamps show their state with nothing moving.
+**Boundary**: Backend domain → Backend service
+**Blocked by**: S1
+**Status**: sketched
+
+**Acceptance criteria**:
+- [ ] With one train standing and another block empty, connecting shows Occupied and Clear on all four screens
+- [ ] Lamps show lit or unlit
+- [ ] Bowties sends only Identify Producer, once per distinct event
+- [ ] 16 blocks show within 2 seconds of their board being found (SC-001)
+- [ ] Finding boards and reading configuration are not noticeably slower
+- [ ] If incoming reports are lost, Bowties drops what it holds and asks again
+
+**Architecture note**: First traffic this feature sends on the bus. Asking only producers is narrower than JMRI; record the difference in `aiwiki/architecture-health.md` (ADR-0019).
+
+### S3: Readings follow the boards [AFK]
+
+**Intent**: The screens stay right as boards and the layout change.
+**Boundary**: Backend domain → Backend service
+**Blocked by**: S2
+**Status**: sketched
+
+**Acceptance criteria**:
+- [ ] A board that joins or restarts is filled in without reconnecting
+- [ ] A restarted, offline or removed board leaves no earlier state, including state another node reported on its events (SC-003)
+- [ ] Disconnecting clears all state, and reconnecting asks the boards again
+- [ ] A channel or facility added or changed while connected fills in without reconnecting
+
+Triggers follow [research.md](research.md) R6. Covers design findings F1, F2, F3.
+
+### S4: Every gap says why [AFK]
+
+**Intent**: Each unavailable block or lamp shows its reason.
+**Boundary**: Backend domain → Component
+**Blocked by**: S3
+**Status**: sketched
+
+**Acceptance criteria**:
+- [ ] Each reason appears on screen for its cause: not connected, board not found, board offline, configuration not read, events not configured, changes not yet written, no answer, board doesn't know
+- [ ] When several apply, the first in the order in [data-model.md](data-model.md) is shown
+- [ ] The reason is visible on every screen that shows the unavailable state, without leaving that screen (SC-006)
+- [ ] A board that does not answer is not asked again
+
+### S5: Signal aspects in text [AFK]
+
+**Intent**: Each signal shows Stop, Approach, Clear or why it can't.
+**Boundary**: Backend domain → Backend service → Component
+**Blocked by**: S4
+**Status**: sketched
+
+**Acceptance criteria**:
+- [ ] The Channels panel and Block Signals card name each signal's aspect, after connecting and after a train moves
+- [ ] An unavailable signal shows its reason on both screens
+- [ ] A signal with no following signal is not blocked by a missing Approach event
+- [ ] Pending changes that leave the aspect events unchanged keep the aspect showing
+- [ ] An unwritten signal type change still names the aspect and marks the appearance not current
+- [ ] When a board reports one aspect and then another, the later one shows
+- [ ] App and user guide wording says the board has *selected* the aspect, never that lamps are lit or wired correctly (FR-015)
+- [ ] On the two-signal bench layout, every occupancy combination matches the physical signals (SC-002, [quickstart.md](quickstart.md))
+
+Covers design finding F5.
+
+### S6: Aspects on the track diagram [HITL]
+
+**Intent**: The Block Signals card draws each signal with its lit lamps.
+**Boundary**: Component
+**Blocked by**: S5
+**Status**: sketched
+
+**Acceptance criteria**:
+- [ ] Each signal has its signal type's shape, turned a quarter turn so its top is at the head end of its mast
+- [ ] The lamps for the aspect are lit, with the aspect named beside the signal and to screen readers
+- [ ] An unavailable signal, or one whose appearance is not current, keeps its shape with no lamps lit, and looks different from a signal showing an aspect
+- [ ] Eight signals over four blocks are readable without overlap, for every signal type
+- [ ] The editor's diagrams keep their current plain signals
+- [ ] The drawing and its screen reader description present the appearance expected for the aspect, not proof that lamps are lit
+
+**Architecture note**: The lamp drawing in `SignalHeadPreview.svelte` becomes a shared SVG piece used by the editor preview and `TrackDiagram.svelte` ([research.md](research.md) R7). Review the drawing.

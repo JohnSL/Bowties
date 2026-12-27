@@ -118,6 +118,10 @@ _Avoid_: event message (too vague), notification
 A session-scoped, transient frontend store that records every PCER event received from the LCC bus. Maintains a map from Event ID (hex) to last-seen timestamp. Channel-unaware — records all events regardless of whether they match a known channel. Channel state is derived at display time by joining the event ledger with resolved event IDs. See Spec 016.
 _Avoid_: event log (implies persistence), event monitor (that's a future UI), subscription store
 
+**Reading**:
+What the board last reported for a block, lamp or signal, or the reason Bowties has none. It is never saved and is gone after a disconnect (ADR-0021).
+_Avoid_: live state in code names, **Live value** (a board value that is not part of the layout)
+
 **Event Mapping**:
 Profile-declared mapping from a channel type's abstract states (e.g., occupied/clear) to specific CDI producer event leaf indices within the channel's hardware scope. Part of the `channelInputs` section in daughter board metadata. This is how the system knows which configured event ID means "occupied" vs "clear" for a given board model.
 _Avoid_: event binding, event wiring (that's bowtie creation)

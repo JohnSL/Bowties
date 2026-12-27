@@ -39,9 +39,11 @@ This story is useful on its own and should be deliverable first.
 
 - Blocks are filled in shortly after their detector board is found.
 - A board that joins or restarts later is filled in then, without reconnecting.
-- Later changes update the display as they do today.
+- Later changes update the display as they do today, from an event report sent by
+  anyone.
+- When Bowties asks for state, only the block's or signal's own board can answer.
 - A block whose board does not answer, or answers that it does not know, stays
-  unavailable. Bowties never guesses.
+  unavailable until an event report says otherwise. Bowties never guesses.
 - Disconnecting clears all live state. Reconnecting asks again.
 
 ### Story 2: See signal aspects on the track diagram (P2)
@@ -65,7 +67,10 @@ example after edits that have not been saved or written.
 - When Bowties can't match a board's report to the signal's current configuration, it
   shows the aspect as unavailable rather than a wrong one.
 - The modeler can find out why a block or signal is unavailable, such as offline,
-  board not found, no answer, or changes not yet written.
+  board not found, configuration not read, no answer, board doesn't know, or changes
+  not yet written.
+- A board that loses power without announcing it keeps its readings until Bowties
+  notices it is gone.
 
 ## What an Aspect Reading Means
 
@@ -73,6 +78,9 @@ It is the aspect the board has **selected**. It does not prove that the lamps ar
 lit, wired to the right pins or the right color. Wording in the app and user guide
 must not suggest otherwise, and a reading must never count as verification that the
 configuration was written correctly.
+
+An event report sent by another tool is shown too, so the reading can then differ
+from what the board has selected until the board next reports.
 
 ## Scope
 
@@ -102,22 +110,22 @@ configuration was written correctly.
   every combination of occupied and clear blocks, both after connecting and after a
   train moves.
 - Restarting a detector or signal board while connected leaves no stale reading.
-- No block or signal is ever shown with a state its board did not report.
+- No block or signal is ever shown with a state that was neither answered by its
+  board nor sent as an event report.
 - Connecting sends no events that could change the layout.
 
-## Questions for `speckit.clarify`
+## Questions and Answers
 
-1. **Unwritten changes**: should a signal with pending changes always show as
-   unavailable, or keep showing its aspect while the aspect events still match?
-   *Suggested: keep showing it while they match.*
-2. **Where aspects appear**: only on the facility card, or also in the editor's
-   diagrams and the Channels panel? *Suggested: the card and Channels panel. In the
-   editor, a live aspect beside unsaved choices could mislead.*
-3. **How an aspect is drawn**: a simple color in the existing signal symbol, or a
-   small version of the Spec 024 preview for the chosen signal type? *Suggested: a
-   simple symbol with a text label, because position lights don't use color.*
-4. **Panel lamps**: should lamp channels (lit or unlit) also be filled in on connect?
-   *Suggested: only when they come at no extra cost from a block's events.*
+1. **Unwritten changes**: a signal with pending changes keeps showing its aspect
+   while its aspect events still match.
+2. **Where aspects appear**: on the facility card and in the Channels panel, not in
+   the editor's diagrams.
+3. **How an aspect is drawn**: as the facility's signal type, with the lamps for the
+   aspect lit and the aspect named beside it.
+4. **Panel lamps**: filled in on connect only when that comes at no extra cost from
+   a block's events.
+5. **Whose reports count**: on asking, only the block's or signal's own board. Event
+   reports are trusted from any sender.
 
 ## Evidence
 
@@ -133,6 +141,8 @@ detector) and a Signal LCC (rev-C7c). Signal names, blocks and rules come from t
 | Bus power cycles | Signal LCCs query the detector for the blocks they use, then show the right aspects, even when a train moved while the power was off |
 | Signal LCC starts up | After its start-up queries, it reports Valid for each mast's current "aspect is set" event and Invalid for that mast's other configured rules |
 | Train moves while Bowties is connected | The Signal LCC sends an "aspect is set" event for each new aspect |
+| One board queries another's event | All 52 such queries in the capture were answered, including a Signal LCC's track circuit link and port line events |
+| Query each configured "aspect is set" event of signals 10 and 20 (JMRI, *Send Identify Producers*) | Each query answered. One Valid and two Invalid per signal: signal 10 Stop, signal 20 Clear |
 
 Reported state in the captures, which is consistent with the configured rules:
 
@@ -141,14 +151,15 @@ Reported state in the captures, which is consistent with the configured rules:
 | B1 | Stop | Clear |
 | B2 | Approach | Stop |
 
-**Not yet tested**: a direct query of a Signal LCC's "aspect is set" event. The
-captures show start-up announcements only. Test this before planning Story 2: in
-JMRI's Send Frame window, use *Send Identify Producers* with each mast's events.
+The direct aspect query was tested on the Signal LCC (rev-C7c), so aspects can be
+asked for on connect. Events queried on node 02.01.57.10.09.97: `15.21`, `15.24` and
+`15.27` (signal 10), and `15.41`, `15.44` and `15.47` (signal 20). `15.21` and `15.47`
+were Valid.
 
 ## Notes for Planning
 
 These are starting points from reading the code before Spec 024 was merged, not
-decisions.
+decisions. The decisions are in [research.md](research.md).
 
 ### How state is requested
 

@@ -1,0 +1,52 @@
+---
+status: accepted
+---
+
+# Readings of blocks, lamps and signals have one backend owner
+
+A **Reading** (what a block, lamp or signal's board last reported, or why
+Bowties has none) is derived in one place: pure rules in `bowties-core`, driven
+by one per-connection backend service that asks, listens and publishes a whole
+snapshot. The frontend mirrors the snapshot and derives nothing. Deciding a
+reading needs the held and pending configuration, board presence, restarts, the
+reporting node and frame order, all of which are in the backend, and layout
+logic run by Bowties may later need the same readings there (Spec 025).
+
+The service asks with Identify Producer only. JMRI sensors also ask consumers;
+Bowties sends that subset on purpose, because a consumer can hold an old value
+(ADR-0019).
+
+## Considered Options
+
+- **Extend the frontend event ledger.** Rejected: reasons, restarts, source
+  filtering and aspect events would be split across the router, IPC commands and
+  an orchestrator.
+- **Backend asks, frontend derives.** Rejected: two places decide what
+  "unavailable" means.
+- **Hold readings on `LiveNodeProxy`, beside Live values.** Rejected: a reading
+  is not one board's value. An event report from any node changes it, and the
+  configured events that give it meaning come from the layout.
+- **Identify Events addressed to each board.** Rejected: many unrelated events.
+
+## Consequences
+
+- Readings are not layout data. They are never a `LayoutState` layer (ADR-0015)
+  and never part of dirty state.
+- Events come from the held configuration (`config_tree`), not the effective
+  tree. This is deliberate: the board acts on what it holds. A difference in the
+  effective tree is reported instead of being used.
+- The service reads the connection's ordered broadcast. Restart and event
+  reports must be processed in arrival order. If the `lcc-rs` event router
+  planned in issue #23 is built, this fan-out can move into it.
+
+## Invariants
+
+- Only the `bowties-core` readings rules decide a Reading's state or reason; no
+  frontend module derives one from events. Audit: grep `app/src` for
+  `lcc-event-state`, `deriveChannelState` and event-ID ledgers.
+- One `bowties-core` function gives any channel's state events. Audit: grep for
+  state-to-leaf-index mappings outside it, including `app/src`.
+- The only bus traffic the readings service sends is Identify Producer, through
+  the queued `send`.
+- Forgetting a board's readings removes every report on the events its channels
+  own, whichever node sent it.
