@@ -47,7 +47,8 @@ subset. Record this in the new ADR.
 **Alternatives considered**: Identify Events addressed to each board returns many
 unrelated events and the clarification rules it out as a fallback.
 
-No `lcc-rs` change is needed: `GridConnectFrame::from_mti` builds the query.
+`GridConnectFrame::from_mti` builds the query. The one `lcc-rs` addition is an alias
+snapshot on `TransportHandle`, used to recover from stream lag (2026-12-27).
 
 ## R3. Reading the replies
 

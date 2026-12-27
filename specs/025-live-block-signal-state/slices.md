@@ -2,7 +2,7 @@
 
 Branch: 025-live-block-signal-state
 Generated: 2026-12-27
-Status: 1/6 slices complete
+Status: 2/6 slices complete
 
 ## Architecture
 
@@ -74,7 +74,7 @@ flowchart LR
 | # | Slice title | Label | Blocked by | Status |
 |---|---|---|---|---|
 | S1 | The backend owns readings | HITL | None | done |
-| S2 | Occupancy shows on connect | HITL | S1 | sketched |
+| S2 | Occupancy shows on connect | HITL | S1 | done |
 | S3 | Readings follow the boards | AFK | S2 | sketched |
 | S4 | Every gap says why | AFK | S3 | sketched |
 | S5 | Signal aspects in text | AFK | S4 | sketched |
@@ -119,21 +119,37 @@ flowchart LR
 ### S2: Occupancy shows on connect [HITL]
 
 **Intent**: Blocks and lamps show their state with nothing moving.
-**Boundary**: Backend domain → Backend service
+**Boundary**: Protocol library → Backend domain → Backend service
 **Blocked by**: S1
-**Status**: sketched
+**Status**: done
+**Complexity**: medium
+**User stories**: US1
 
 **Acceptance criteria**:
-- [ ] With one train standing and another block empty, connecting shows Occupied and Clear on all four screens
-- [ ] Lamps show lit or unlit
-- [ ] Bowties sends only Identify Producer, once per distinct event
-- [ ] 16 blocks show within 2 seconds of their board being found (SC-001)
-- [ ] Finding boards and reading configuration are not noticeably slower
-- [ ] If incoming reports are lost, Bowties drops what it holds and asks again
+- [x] With one train standing and another block empty, connecting shows Occupied and Clear on all four screens
+- [x] Lamps show lit or unlit
+- [x] Bowties sends only Identify Producer, once per distinct event
+- [x] 16 blocks show within 2 seconds of their board being found (SC-001)
+- [x] Finding boards and reading configuration are not noticeably slower
+- [x] If incoming reports are lost, Bowties drops what it holds and asks again
 
 **From S1**: the service already subscribes before the router and maps aliases to node IDs. It records event reports only, so this slice adds the report-or-answer kind to the ledger (data-model.md) and handles stream lag, which is ignored today.
 
 **Architecture note**: First traffic this feature sends on the bus. Asking only producers is narrower than JMRI; record the difference in `aiwiki/architecture-health.md` (ADR-0019).
+
+**Decisions (approved 2026-12-27)**:
+- D1: the ledger remembers when each event was last asked and when each board was found. An event is due if never asked, or asked before its owner was found. One query covers every board present. Initialization Complete counts as a new arrival; a repeated Verified Node does not.
+- D2: stream lag clears reports and asked marks, reloads board identity from the transport's alias map, and asks again once caught up. This adds an alias snapshot to `lcc-rs`.
+
+**Tasks**:
+- [x] S2-T1: Integration test: found boards are asked and their answers published as occupied/clear and lit/unlit
+- [x] S2-T2: `lcc-rs`: `TransportHandle` gives an alias snapshot, learned from Alias Map Definition, Verified Node and Initialization Complete, and updated before the frame is broadcast
+- [x] S2-T3: `bowties-core`: the ledger records Valid, Invalid and Unknown answers; answers count only from the owner (any node for lamps)
+- [x] S2-T4: `bowties-core`: the next event due (D1), never the all-zero event; lag reset
+- [x] S2-T5: Service: paced Identify Producer through the queued `send` without stalling receive; a failed send is retried after a pause
+- [x] S2-T6: Service: lag recovery (D2), one ask pass however many lags
+- [x] S2-T7: Records: ADR-0021 extension, `aiwiki/` owners, flows and architecture health (JMRI difference)
+- [x] S2-T8: Validate: `cargo test`, Vitest and diagnostics pass
 
 ### S3: Readings follow the boards [AFK]
 
@@ -200,3 +216,4 @@ Covers design finding F5.
 **Architecture note**: The lamp drawing in `SignalHeadPreview.svelte` becomes a shared SVG piece used by the editor preview and `TrackDiagram.svelte` ([research.md](research.md) R7). Review the drawing.
 
 <!-- Session: 2026-12-27 — Completed S1 (automated tests pass; validated by the user in the app). Next: S2 (HITL). -->
+<!-- Session: 2026-12-27 — Completed S2 (4107 tests pass; validated by the user on the bench). Next: S3 (AFK). -->

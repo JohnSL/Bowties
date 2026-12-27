@@ -27,15 +27,20 @@ records what the bus said, and only the current targets are published.
 | `kind` | event report or query answer, which count differently |
 | `sequence` | arrival order; the highest `current` wins |
 
-It also holds the set of `(owner, event)` pairs already asked.
+It also records when each event was last asked and when each board was found, in the same
+arrival order. An event is due when a usable target uses it, the target's owner is found,
+and it was never asked or was asked before that owner was found. Initialization Complete
+finds a board anew; a repeated Verified Node does not. The all-zero event is never asked.
 
 Transitions:
 
 - report: set status and sequence, whether or not a target uses the event yet;
-- layout opened, closed or replaced: recompute targets; keep entries and asked marks;
+- layout opened, closed or replaced: recompute targets; keep entries and ask times;
 - board restart, loss or not responding: remove every entry for its channels' events,
-  whichever node sent it, and its asked marks;
-- stream lag or disconnect: clear everything.
+  whichever node sent it, and its ask times;
+- stream lag: clear reports and asked marks, reload board identity from the transport's
+  alias map, and ask again once caught up;
+- disconnect: clear everything.
 
 ## ChannelReading (published)
 

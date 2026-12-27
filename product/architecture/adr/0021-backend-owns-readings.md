@@ -52,3 +52,18 @@ Bowties sends that subset on purpose, because a consumer can hold an old value
   the queued `send`.
 - Forgetting a board's readings removes every report on the events its channels
   own, whichever node sent it.
+
+## 2026-12-27 extension: asking, and recovering from lost frames
+
+One Identify Producer covers every board present. The readings rules record when
+each event was last asked and when each board was found, so an event is due again
+only when a board that uses it arrives or restarts afterwards. A stored set of
+asked (board, event) pairs was rejected: shared events and restarts leave stale
+marks.
+
+When the ordered broadcast lags, the service drops reports and ask times but not
+board identity, which asking cannot restore. It reloads identity from the
+transport's alias map (`TransportHandle::alias_map_snapshot`, updated before each
+frame is broadcast) and asks again once caught up. Keeping only the service's own
+alias list was rejected: a gap could leave it incomplete or credit an answer to
+the wrong board.

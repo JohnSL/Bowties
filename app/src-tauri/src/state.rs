@@ -304,7 +304,7 @@ impl AppState {
         // before anything can probe the bus and hears every reply.
         let readings_opt = handle
             .as_ref()
-            .map(|h| ReadingsService::start(h.subscribe_all(), our_alias, self));
+            .map(|h| ReadingsService::start(h.clone(), our_alias, self));
 
         // Start event router
         let mut router_opt = None;

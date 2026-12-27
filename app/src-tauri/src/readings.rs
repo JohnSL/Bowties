@@ -4,17 +4,21 @@
 //! broadcast and the layout's change announcements, lets the pure rules in
 //! `bowties_core::readings` decide each reading, and publishes the whole
 //! snapshot through the app-wide [`ReadingsBoard`] as `readings-changed`.
-//! It sends nothing on the bus.
+//! It asks the boards it finds about their events, sending only Identify
+//! Producer.
 
 use std::collections::HashMap;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bowties_core::layout::state::LayoutState;
 use bowties_core::readings::{
-    channel_readings, derive_targets, ChannelReading, ReadingTarget, ReportLedger,
+    channel_readings, derive_targets, ChannelReading, ProducerState, ReadingLedger, ReadingTarget,
 };
-use lcc_rs::{GridConnectFrame, NodeID, ReceivedMessage, MTI};
+use bowties_core::node_key::NodeKey;
+use lcc_rs::{GridConnectFrame, NodeID, ReceivedMessage, TransportHandle, MTI};
 use serde::Serialize;
 use tokio::sync::{broadcast, watch, RwLock};
 use tokio::task::JoinHandle;
@@ -24,6 +28,12 @@ use crate::state::AppState;
 
 /// How long changes are gathered before one snapshot is published.
 const PUBLISH_WINDOW: Duration = Duration::from_millis(50);
+
+/// The gap between one query and the next.
+const ASK_SPACING: Duration = Duration::from_millis(5);
+
+/// How long to wait before asking again after a query could not be sent.
+const ASK_RETRY_PAUSE: Duration = Duration::from_secs(1);
 
 /// Every reading there is, numbered so the frontend can keep the latest.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -98,16 +108,28 @@ impl ReadingsBoard {
 struct BusListener {
     our_alias: u16,
     aliases: HashMap<u16, NodeID>,
-    ledger: ReportLedger,
+    ledger: ReadingLedger,
 }
 
 impl BusListener {
     fn new(our_alias: u16) -> Self {
-        Self { our_alias, aliases: HashMap::new(), ledger: ReportLedger::default() }
+        Self { our_alias, aliases: HashMap::new(), ledger: ReadingLedger::default() }
     }
 
-    /// Take in one frame. `Some` when it recorded an event report, holding the
-    /// sender's node ID if its alias has been mapped to one.
+    /// Recover from lost frames: take `aliases` as who is on the bus, and drop
+    /// what was heard and asked.
+    fn recover(&mut self, aliases: HashMap<u16, [u8; 6]>) {
+        self.aliases = aliases
+            .into_iter()
+            .filter(|(alias, _)| *alias != self.our_alias)
+            .map(|(alias, id)| (alias, NodeID::new(id)))
+            .collect();
+        let boards = self.aliases.values().map(|id| NodeKey::from_node_id(*id));
+        self.ledger.reset_after_lag(boards);
+    }
+
+    /// Take in one frame. `Some` when it recorded something said about an
+    /// event, holding the sender's node ID if its alias has been mapped to one.
     fn hear(&mut self, frame: &GridConnectFrame) -> Option<Option<NodeID>> {
         let (mti, alias) = frame.get_mti().ok()?;
         if alias == self.our_alias {
@@ -115,8 +137,14 @@ impl BusListener {
         }
         match mti {
             MTI::AliasMapDefinition | MTI::VerifiedNode | MTI::InitializationComplete => {
-                let node_id = frame.data.get(..6)?.try_into().ok()?;
-                self.aliases.insert(alias, NodeID::new(node_id));
+                let node_id = NodeID::new(frame.data.get(..6)?.try_into().ok()?);
+                self.aliases.insert(alias, node_id);
+                let board = NodeKey::from_node_id(node_id);
+                if mti == MTI::InitializationComplete {
+                    self.ledger.board_restarted(board);
+                } else {
+                    self.ledger.board_found(board);
+                }
                 None
             }
             MTI::AliasMapReset => {
@@ -129,8 +157,84 @@ impl BusListener {
                 self.ledger.record_event_report(event_id, source);
                 Some(source)
             }
+            MTI::ProducerIdentifiedValid => self.hear_answer(frame, alias, ProducerState::Valid),
+            MTI::ProducerIdentifiedInvalid => {
+                self.hear_answer(frame, alias, ProducerState::Invalid)
+            }
+            MTI::ProducerIdentifiedUnknown => {
+                self.hear_answer(frame, alias, ProducerState::Unknown)
+            }
             _ => None,
         }
+    }
+
+    fn hear_answer(
+        &mut self,
+        frame: &GridConnectFrame,
+        alias: u16,
+        state: ProducerState,
+    ) -> Option<Option<NodeID>> {
+        let event_id = frame.data.get(..8)?.try_into().ok()?;
+        let source = self.aliases.get(&alias).copied();
+        self.ledger.record_producer_identified(event_id, source, state);
+        Some(source)
+    }
+}
+
+/// A query on its way out, resolving to its event and whether it was queued.
+type Query = Pin<Box<dyn Future<Output = ([u8; 8], bool)> + Send>>;
+
+/// Sends Identify Producer, paced, with at most one query on its way.
+struct Asker {
+    transport: TransportHandle,
+    our_alias: u16,
+    pending: Option<Query>,
+    /// The next query is sent no sooner than this.
+    not_before: Instant,
+}
+
+impl Asker {
+    fn new(transport: TransportHandle, our_alias: u16) -> Self {
+        Self { transport, our_alias, pending: None, not_before: Instant::now() }
+    }
+
+    fn is_idle(&self) -> bool {
+        self.pending.is_none()
+    }
+
+    /// Put a query for `event_id` on its way.
+    fn ask(&mut self, event_id: [u8; 8]) {
+        let transport = self.transport.clone();
+        let (our_alias, not_before) = (self.our_alias, self.not_before);
+        self.pending = Some(Box::pin(async move {
+            tokio::time::sleep_until(not_before).await;
+            let sent = match GridConnectFrame::from_mti(
+                MTI::IdentifyProducers,
+                our_alias,
+                event_id.to_vec(),
+            ) {
+                Ok(frame) => transport.send(&frame).await.is_ok(),
+                Err(_) => false,
+            };
+            (event_id, sent)
+        }));
+    }
+
+    /// Drop the query on its way, if it has not been sent.
+    fn cancel(&mut self) {
+        self.pending = None;
+    }
+
+    /// Wait for the query on its way to leave: its event, or `None` if it could
+    /// not be queued. Never resolves when idle. Safe to drop and call again.
+    async fn left(&mut self) -> Option<[u8; 8]> {
+        let Some(query) = self.pending.as_mut() else {
+            return std::future::pending().await;
+        };
+        let (event_id, sent) = query.await;
+        self.pending = None;
+        self.not_before = Instant::now() + if sent { ASK_SPACING } else { ASK_RETRY_PAUSE };
+        sent.then_some(event_id)
     }
 }
 
@@ -144,6 +248,7 @@ async fn targets_of(layout: &RwLock<Option<LayoutState>>) -> Vec<ReadingTarget> 
 }
 
 async fn run(
+    transport: TransportHandle,
     mut bus: broadcast::Receiver<ReceivedMessage>,
     mut listener: BusListener,
     layout: Arc<RwLock<Option<LayoutState>>>,
@@ -152,21 +257,41 @@ async fn run(
 ) {
     let mut targets = Vec::new();
     let mut targets_stale = true;
-    let mut bus_open = true;
     let mut publish_at = Some(Instant::now());
+    let mut asker = Asker::new(transport.clone(), listener.our_alias);
+    // Set by lost frames: nothing is asked until the backlog has been heard.
+    let mut catching_up = false;
 
     loop {
+        catching_up &= !bus.is_empty();
+        if asker.is_idle() && !catching_up {
+            if let Some(event_id) = listener.ledger.next_due_event(&targets) {
+                asker.ask(event_id);
+            }
+        }
         tokio::select! {
-            received = bus.recv(), if bus_open => match received {
+            received = bus.recv() => match received {
                 Ok(msg) => {
                     if listener.hear(&msg.frame).is_some() {
                         publish_at.get_or_insert_with(|| Instant::now() + PUBLISH_WINDOW);
                     }
                 }
-                // Recovering the lost frames is Spec 025 S2.
-                Err(broadcast::error::RecvError::Lagged(_)) => {}
-                Err(broadcast::error::RecvError::Closed) => bus_open = false,
+                // What is still queued is newer than the loss, and is heard next.
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    // A query not yet sent is dropped, so it is never marked asked.
+                    asker.cancel();
+                    listener.recover(transport.alias_map_snapshot().await);
+                    board.publish(channel_readings(&targets, &listener.ledger));
+                    catching_up = true;
+                }
+                Err(broadcast::error::RecvError::Closed) => break,
             },
+            // Waited for here, so that a full send queue never stops listening.
+            queued = asker.left() => {
+                if let Some(event_id) = queued {
+                    listener.ledger.mark_asked(event_id);
+                }
+            }
             changed = layout_changes.changed() => {
                 if changed.is_err() {
                     break;
@@ -195,14 +320,12 @@ pub struct ReadingsService {
 }
 
 impl ReadingsService {
-    /// Start listening. `bus` must be the connection's `subscribe_all` stream,
-    /// subscribed before anything could answer on it.
-    pub fn start(
-        bus: broadcast::Receiver<ReceivedMessage>,
-        our_alias: u16,
-        state: &AppState,
-    ) -> Self {
+    /// Start listening. The connection's ordered broadcast is subscribed before
+    /// this returns, so call it before anything could answer on the bus.
+    pub fn start(transport: TransportHandle, our_alias: u16, state: &AppState) -> Self {
+        let bus = transport.subscribe_all();
         let task = tokio::spawn(run(
+            transport,
             bus,
             BusListener::new(our_alias),
             state.layout_state.clone(),
@@ -232,6 +355,7 @@ impl Drop for ReadingsService {
 pub(crate) mod tests {
     use super::*;
     use crate::state::AppState;
+    use tokio::sync::mpsc;
     use bowties_core::layout::channels::{
         ChannelBinding, ChannelOwnership, ChannelRole, ChannelsDocument, InformationChannel,
     };
@@ -243,6 +367,7 @@ pub(crate) mod tests {
     };
     use bowties_core::readings::{ReadingState, ReadingValue};
     use lcc_rs::cdi::{parser::parse_cdi, EventRole};
+    use lcc_rs::transport::mock::MockTransport;
     use std::collections::HashMap;
 
     const BOARD: &str = "050101010100";
@@ -278,16 +403,43 @@ pub(crate) mod tests {
         frame(MTI::ProducerConsumerEventReport, ALIAS, &event)
     }
 
+    /// A fake connection: inbound frames are injected on the sender, and what is
+    /// sent is read from the receiver, which holds `queue` frames.
+    pub(crate) fn fake_bus(
+        queue: usize,
+    ) -> (broadcast::Sender<ReceivedMessage>, mpsc::Receiver<GridConnectFrame>, TransportHandle)
+    {
+        let (tx, sent) = mpsc::channel(queue);
+        let (bus, _) = broadcast::channel(256);
+        (bus.clone(), sent, TransportHandle::from_parts(tx, bus, Default::default()))
+    }
+
     /// A layout with one direct-lamp channel and the board's held tree.
     fn layout() -> LayoutState {
-        let lamp = InformationChannel {
-            id: "lamp".into(),
+        lamp_layout(1)
+    }
+
+    /// The events of lamp row `row` (from 0): on, then off.
+    fn lamp_events(row: u8) -> [[u8; 8]; 2] {
+        [LIT, UNLIT].map(|mut event| {
+            event[6] += row;
+            event
+        })
+    }
+
+    /// A layout with a channel on each of the board's `rows` lamp rows.
+    fn lamp_layout(rows: u8) -> LayoutState {
+        let lamps = (0..rows).map(|row| InformationChannel {
+            id: if row == 0 { "lamp".into() } else { format!("lamp{row}") },
             name: "lamp".into(),
             role: ChannelRole::LampIndicator,
             style: "single-led-direct-lamp".into(),
             ownership: ChannelOwnership::HardwareOwned,
-            binding: ChannelBinding::LampRow { node_key: BOARD.into(), row_ordinal: 1 },
-        };
+            binding: ChannelBinding::LampRow {
+                node_key: BOARD.into(),
+                row_ordinal: u32::from(row) + 1,
+            },
+        });
         let mut layout = LayoutState::from_loaded(
             std::env::temp_dir().join("bowties_readings"),
             LayoutDirectoryReadData {
@@ -298,7 +450,7 @@ pub(crate) mod tests {
                 recovery_occurred: false,
                 channels: ChannelsDocument {
                     schema_version: ChannelsDocument::SCHEMA_VERSION.into(),
-                    channels: vec![lamp],
+                    channels: lamps.collect(),
                 },
                 facilities: Default::default(),
                 load_warnings: vec![],
@@ -307,11 +459,11 @@ pub(crate) mod tests {
             HashMap::new(),
             HashMap::new(),
         );
-        layout.set_config_tree(crate::node_key::NodeKey::parse(BOARD).unwrap(), tree());
+        layout.set_config_tree(crate::node_key::NodeKey::parse(BOARD).unwrap(), tree(rows));
         layout
     }
 
-    fn tree() -> NodeConfigTree {
+    fn tree(rows: u8) -> NodeConfigTree {
         fn set_events(children: &mut [ConfigNode], events: &mut impl Iterator<Item = [u8; 8]>) {
             for child in children {
                 match child {
@@ -327,19 +479,20 @@ pub(crate) mod tests {
                 }
             }
         }
-        let cdi = parse_cdi(
+        let cdi = parse_cdi(&format!(
             r#"<cdi><segment space="253" origin="0">
                 <name>Direct Lamp Control</name>
-                <group replication="2">
+                <group replication="{}">
                     <name>Lamp</name><repname>Lamp</repname>
                     <eventid><name>Lamp On</name></eventid>
                     <eventid><name>Lamp Off</name></eventid>
                 </group>
             </segment></cdi>"#,
-        )
+            rows.max(2),
+        ))
         .expect("CDI parse");
         let mut tree = build_node_config_tree("05.01.01.01.01.00", &cdi);
-        set_events(&mut tree.segments[0].children, &mut [LIT, UNLIT].into_iter());
+        set_events(&mut tree.segments[0].children, &mut (0..rows).flat_map(lamp_events));
         tree
     }
 
@@ -359,8 +512,8 @@ pub(crate) mod tests {
         let state = AppState::new();
         let recorder = Arc::new(Recorder::default());
         state.readings.set_emitter(recorder.clone());
-        let (bus, rx) = broadcast::channel(64);
-        let _service = ReadingsService::start(rx, OUR_ALIAS, &state);
+        let (bus, _sent, transport) = fake_bus(64);
+        let _service = ReadingsService::start(transport, OUR_ALIAS, &state);
 
         // Heard before any configuration names the event.
         bus.send(report(LIT)).unwrap();
@@ -406,6 +559,139 @@ pub(crate) mod tests {
                 "readings": [{ "channelId": "lamp", "state": "unlit", "appearanceCurrent": true }],
             }),
         );
+    }
+
+    /// The event of the next query sent, which must be an Identify Producer.
+    async fn asked(sent: &mut mpsc::Receiver<GridConnectFrame>) -> [u8; 8] {
+        let frame = tokio::time::timeout(Duration::from_secs(1), sent.recv())
+            .await
+            .expect("a query is sent")
+            .unwrap();
+        assert_eq!(frame.get_mti().unwrap(), (MTI::IdentifyProducers, OUR_ALIAS));
+        frame.data.try_into().unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_found_boards_events_are_asked_and_its_answers_published() {
+        const ROWS: u8 = 16;
+        let events: Vec<_> = (0..ROWS).flat_map(lamp_events).collect();
+        let state = AppState::new();
+        let (bus, mut sent, transport) = fake_bus(64);
+        let _service = ReadingsService::start(transport, OUR_ALIAS, &state);
+
+        // The board is heard before the layout is opened.
+        bus.send(frame(MTI::VerifiedNode, ALIAS, &BOARD_ID)).unwrap();
+        settle().await;
+        assert!(sent.try_recv().is_err());
+
+        let started = Instant::now();
+        *state.layout_write().await = Some(lamp_layout(ROWS));
+        let mut queried = Vec::new();
+        for _ in &events {
+            let event = asked(&mut sent).await;
+            queried.push(event);
+            let answer = match events.iter().position(|e| *e == event).unwrap() % 2 {
+                0 => MTI::ProducerIdentifiedValid,
+                _ => MTI::ProducerIdentifiedInvalid,
+            };
+            bus.send(frame(answer, ALIAS, &event)).unwrap();
+        }
+        assert_eq!(queried, events);
+        settle().await;
+        let lit = ReadingValue::State(ReadingState::Lit);
+        assert_eq!(lamp_states(&state.readings.current()), vec![lit; ROWS.into()]);
+        assert!(started.elapsed() < Duration::from_secs(2));
+
+        // Seeing the board again asks nothing; a restart asks everything anew.
+        bus.send(frame(MTI::AliasMapDefinition, ALIAS, &BOARD_ID)).unwrap();
+        settle().await;
+        assert!(sent.try_recv().is_err());
+        bus.send(frame(MTI::InitializationComplete, ALIAS, &BOARD_ID)).unwrap();
+        for event in &events {
+            assert_eq!(asked(&mut sent).await, *event);
+        }
+        settle().await;
+        assert!(sent.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn a_query_waiting_for_the_send_queue_does_not_stop_listening() {
+        let state = AppState::new();
+        *state.layout_write().await = Some(layout());
+        let (bus, mut sent, transport) = fake_bus(1);
+        let _service = ReadingsService::start(transport, OUR_ALIAS, &state);
+        bus.send(frame(MTI::AliasMapDefinition, ALIAS, &BOARD_ID)).unwrap();
+        settle().await;
+
+        // The first query fills the queue, so the second cannot be sent yet.
+        bus.send(report(LIT)).unwrap();
+        settle().await;
+        let lit = ReadingValue::State(ReadingState::Lit);
+        assert_eq!(lamp_states(&state.readings.current()), vec![lit]);
+
+        assert_eq!(asked(&mut sent).await, LIT);
+        assert_eq!(asked(&mut sent).await, UNLIT);
+    }
+
+    /// The events of the Identify Producers sent since the first `skip` frames.
+    fn queried(transport: &MockTransport, skip: usize) -> Vec<[u8; 8]> {
+        transport.get_sent_frames()[skip..]
+            .iter()
+            .map(|text| {
+                let frame = GridConnectFrame::parse(text).unwrap();
+                assert_eq!(frame.get_mti().unwrap(), (MTI::IdentifyProducers, OUR_ALIAS));
+                frame.data.try_into().unwrap()
+            })
+            .collect()
+    }
+
+    /// Keep the service busy reloading targets while `arrives` reaches the
+    /// transport, then overrun the broadcast so the service never receives it.
+    async fn lose_frames(state: &AppState, handle: &TransportHandle, arrives: impl FnOnce()) {
+        // Announce a change, then take the lock before the service reloads.
+        *state.layout_write().await = Some(layout());
+        let guard = state.layout_write().await;
+        settle().await;
+        arrives();
+        settle().await;
+        for _ in 0..3000 {
+            let filler = frame(MTI::ProducerConsumerEventReport, OUR_ALIAS, &LIT);
+            let _ = handle.all_tx_clone().send(filler);
+        }
+        drop(guard);
+        settle().await;
+    }
+
+    #[tokio::test]
+    async fn lost_frames_empty_the_readings_and_every_known_board_is_asked_again() {
+        let mut transport = MockTransport::new();
+        let mut actor = lcc_rs::TransportActor::new(Box::new(transport.clone()));
+        let handle = actor.handle();
+        let state = AppState::new();
+        *state.layout_write().await = Some(layout());
+        let recorder = Arc::new(Recorder::default());
+        state.readings.set_emitter(recorder.clone());
+        let _service = ReadingsService::start(handle.clone(), OUR_ALIAS, &state);
+        settle().await;
+        let unheard = state.readings.current().readings;
+
+        // The board's only identity frame is lost in the gap.
+        let identity = frame(MTI::AliasMapDefinition, ALIAS, &BOARD_ID).frame.to_string();
+        lose_frames(&state, &handle, || transport.add_receive_frame(identity)).await;
+        assert_eq!(queried(&transport, 0), vec![LIT, UNLIT]);
+
+        transport.add_receive_frame(report(LIT).frame.to_string());
+        settle().await;
+        let heard = state.readings.current().readings;
+        assert_ne!(heard, unheard);
+
+        // Losing frames drops what was heard and asks once more.
+        let published = recorder.seen().len();
+        lose_frames(&state, &handle, || {}).await;
+        assert_eq!(recorder.seen()[published].readings, unheard);
+        assert_eq!(queried(&transport, 2), vec![LIT, UNLIT]);
+
+        actor.shutdown().await;
     }
 
     #[test]

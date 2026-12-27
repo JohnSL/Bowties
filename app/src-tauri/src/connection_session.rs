@@ -314,7 +314,7 @@ mod tests {
 
     #[tokio::test]
     async fn ending_a_connection_publishes_empty_readings_and_nothing_after() {
-        use crate::readings::tests::{frame, settle, Recorder};
+        use crate::readings::tests::{fake_bus, frame, settle, Recorder};
         use crate::readings::ReadingsService;
         use bowties_core::readings::{ChannelReading, ReadingState, ReadingValue};
 
@@ -322,9 +322,9 @@ mod tests {
             let state = crate::state::AppState::new();
             let recorder = Arc::new(Recorder::default());
             state.readings.set_emitter(recorder.clone());
-            let (bus, rx) = tokio::sync::broadcast::channel(8);
+            let (bus, _sent, transport) = fake_bus(8);
             let (mut session, fail_handle) = build_session().await;
-            session.attach_readings(ReadingsService::start(rx, 0xAAA, &state));
+            session.attach_readings(ReadingsService::start(transport, 0xAAA, &state));
             state.readings.publish(vec![ChannelReading {
                 channel_id: "lamp".into(),
                 value: ReadingValue::State(ReadingState::Lit),

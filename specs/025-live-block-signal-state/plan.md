@@ -79,7 +79,7 @@ app/src/lib/
 
 **Structure Decision**: rules in `bowties-core`, bus work and lifecycle in the Tauri
 backend, rendering in the frontend, per
-`product/architecture/code-placement-and-ownership.md`. `lcc-rs` is unchanged.
+`product/architecture/code-placement-and-ownership.md`. `lcc-rs` gains only an alias snapshot for lag recovery (S2).
 
 ## Delivery
 
@@ -189,10 +189,10 @@ the service learns about changes and forgets old readings.
 
 **S2: Occupancy shows on connect**
 - Type: HITL
-- Layers: backend domain, backend service
+- Layers: protocol library, backend domain, backend service
 - Blocked by: S1
 - Test: a board found with a held tree is sent one Identify Producer per distinct event, and Valid answers from that board fill the reading.
-- Acceptance: blocks and lamps show state with nothing moving; nothing but Identify Producer is sent; stream lag drops everything and asks again. Adds the JMRI difference to `aiwiki/architecture-health.md`. SC-001.
+- Acceptance: blocks and lamps show state with nothing moving; nothing but Identify Producer is sent; stream lag drops reports and asked marks, reloads board identity and asks again. Adds the JMRI difference to `aiwiki/architecture-health.md`. SC-001.
 
 **S3: Readings follow the boards**
 - Type: AFK

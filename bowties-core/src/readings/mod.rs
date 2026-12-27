@@ -2,18 +2,19 @@
 //!
 //! Pure rules with no screen or IPC concerns: [`derive_targets`] turns the
 //! layout's channels and the held configuration trees into what can be heard,
-//! [`ReportLedger`] records what the bus said, and [`channel_readings`] joins
+//! [`ReadingLedger`] records what the bus said, and [`channel_readings`] joins
 //! the two.
 
-use std::collections::HashMap;
-
-use lcc_rs::NodeID;
 use serde::Serialize;
 
 use crate::channel_events::{channel_state_events, has_unread_state_events};
 use crate::layout::channels::{ChannelBinding, ChannelRole, InformationChannel};
 use crate::node_key::NodeKey;
 use crate::node_tree::{parse_event_id_hex, NodeConfigTree};
+
+mod ledger;
+
+pub use ledger::{ProducerState, ReadingLedger};
 
 /// The state a channel can be read as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -57,6 +58,9 @@ pub struct ReadingTarget {
     /// The board the channel is bound to.
     pub owner: NodeKey,
     pub events: Vec<TargetEvent>,
+    /// Set for lamps, which other nodes drive: a Valid answer from any node
+    /// counts, not only one from `owner`.
+    pub any_answer: bool,
     /// Set when the channel cannot be asked; it then never shows a state.
     pub blocked: Option<ReadingReason>,
 }
@@ -71,36 +75,6 @@ pub struct ChannelReading {
     pub value: ReadingValue,
     /// Whether the channel's appearance matches what the board will show.
     pub appearance_current: bool,
-}
-
-/// Every event report heard on this connection, by event and source node.
-///
-/// It records what the bus said, so a change of layout or targets never clears
-/// it; only the current targets are published.
-#[derive(Debug, Default)]
-pub struct ReportLedger {
-    /// Arrival order of the latest report, per event and then source.
-    reports: HashMap<[u8; 8], HashMap<Option<NodeID>, u64>>,
-    last_sequence: u64,
-}
-
-impl ReportLedger {
-    /// Record an event report, whether or not any target uses the event yet.
-    /// Call in arrival order; `source` is `None` when the sender is unknown.
-    pub fn record_event_report(&mut self, event_id: [u8; 8], source: Option<NodeID>) {
-        self.last_sequence += 1;
-        self.reports.entry(event_id).or_default().insert(source, self.last_sequence);
-    }
-
-    /// Forget everything, as on disconnect.
-    pub fn clear(&mut self) {
-        self.reports.clear();
-    }
-
-    /// Arrival order of the latest report of an event from any node.
-    fn latest(&self, event_id: &[u8; 8]) -> Option<u64> {
-        self.reports.get(event_id)?.values().copied().max()
-    }
 }
 
 /// The block and lamp channels, with the events held configuration gives them.
@@ -141,15 +115,21 @@ pub fn derive_targets<'a>(
                 }
                 _ => Some(ReadingReason::ConfigNotRead),
             };
-            Some(ReadingTarget { channel_id: channel.id.clone(), owner, events, blocked })
+            Some(ReadingTarget {
+                channel_id: channel.id.clone(),
+                owner,
+                events,
+                any_answer: channel.role == ChannelRole::LampIndicator,
+                blocked,
+            })
         })
         .collect()
 }
 
 /// The readings of the targets: the reason for a blocked one, else the state of
-/// its most recently reported event. A usable channel with nothing heard has no
+/// its most recently current event. A usable channel with no current event has no
 /// entry.
-pub fn channel_readings(targets: &[ReadingTarget], ledger: &ReportLedger) -> Vec<ChannelReading> {
+pub fn channel_readings(targets: &[ReadingTarget], ledger: &ReadingLedger) -> Vec<ChannelReading> {
     targets
         .iter()
         .filter_map(|target| {
@@ -159,7 +139,14 @@ pub fn channel_readings(targets: &[ReadingTarget], ledger: &ReportLedger) -> Vec
                     let (_, state) = target
                         .events
                         .iter()
-                        .filter_map(|e| Some((ledger.latest(&e.event_id)?, e.state)))
+                        .filter_map(|e| {
+                            let since = ledger.current_since(
+                                &e.event_id,
+                                &target.owner,
+                                target.any_answer,
+                            )?;
+                            Some((since, e.state))
+                        })
                         .max_by_key(|(sequence, _)| *sequence)?;
                     ReadingValue::State(state)
                 }
@@ -177,6 +164,7 @@ pub fn channel_readings(targets: &[ReadingTarget], ledger: &ReportLedger) -> Vec
 mod tests {
     use super::*;
     use crate::layout::channels::ChannelOwnership;
+    use lcc_rs::NodeID;
     use crate::node_tree::{
         build_node_config_tree, replication_instances, ConfigNode, ConfigValue, ConnectorProfile,
         ConnectorSlot, LeafType,
@@ -300,7 +288,7 @@ mod tests {
         ]
     }
 
-    fn states(targets: &[ReadingTarget], ledger: &ReportLedger) -> Vec<(String, ReadingState)> {
+    fn states(targets: &[ReadingTarget], ledger: &ReadingLedger) -> Vec<(String, ReadingState)> {
         channel_readings(targets, ledger)
             .into_iter()
             .map(|r| match r.value {
@@ -320,7 +308,7 @@ mod tests {
         let channels = all_channels();
         let board = Some(NodeID::new([5, 1, 1, 1, 1, 0]));
         let other = Some(NodeID::new([2, 1, 0x57, 0, 0, 1]));
-        let mut ledger = ReportLedger::default();
+        let mut ledger = ReadingLedger::default();
 
         // Heard before any configuration names the event.
         ledger.record_event_report(OCCUPIED, board);
@@ -362,9 +350,9 @@ mod tests {
         use serde_json::json;
 
         let channels = all_channels();
-        let mut ledger = ReportLedger::default();
+        let mut ledger = ReadingLedger::default();
         ledger.record_event_report(OCCUPIED, None);
-        let publish = |tree: Option<&NodeConfigTree>, ledger: &ReportLedger| {
+        let publish = |tree: Option<&NodeConfigTree>, ledger: &ReadingLedger| {
             let targets = derive_targets(&channels, |_| tree);
             serde_json::to_value(channel_readings(&targets, ledger)).unwrap()
         };
@@ -403,5 +391,124 @@ mod tests {
                 { "channelId": "lamp", "state": "unlit", "appearanceCurrent": true },
             ]),
         );
+    }
+
+    #[test]
+    fn only_an_event_report_or_a_valid_answer_that_counts_makes_an_event_current() {
+        use ProducerState::{Invalid, Unknown, Valid};
+        use ReadingState::{Clear, Lit, Occupied, Unlit};
+
+        let tree = configured_tree();
+        let targets = derive_targets(&all_channels(), |_| Some(&tree));
+        let board = Some(NodeID::new([5, 1, 1, 1, 1, 0]));
+        let other = Some(NodeID::new([2, 1, 0x57, 0, 0, 1]));
+        let mut ledger = ReadingLedger::default();
+        let block = |state| [entry("block", state)];
+
+        ledger.record_producer_identified(OCCUPIED, board, Valid);
+        assert_eq!(states(&targets, &ledger), block(Occupied));
+        // A block takes answers from its own board only.
+        ledger.record_producer_identified(CLEAR, other, Valid);
+        ledger.record_producer_identified(CLEAR, None, Valid);
+        assert_eq!(states(&targets, &ledger), block(Occupied));
+        // Another node's report counts, and its later answer does not undo it.
+        ledger.record_event_report(CLEAR, other);
+        ledger.record_producer_identified(CLEAR, other, Valid);
+        assert_eq!(states(&targets, &ledger), block(Clear));
+        // Invalid and Unknown replace only what that source said.
+        ledger.record_producer_identified(CLEAR, board, Invalid);
+        assert_eq!(states(&targets, &ledger), block(Clear));
+        ledger.record_producer_identified(CLEAR, other, Unknown);
+        assert_eq!(states(&targets, &ledger), block(Occupied));
+        // Nor do they imply the opposite state.
+        ledger.record_producer_identified(OCCUPIED, board, Invalid);
+        assert!(states(&targets, &ledger).is_empty());
+
+        // A lamp takes answers from any node, known or not.
+        ledger.record_producer_identified(LIT, None, Valid);
+        assert_eq!(states(&targets, &ledger), [entry("lamp", Lit)]);
+        ledger.record_producer_identified(UNLIT, other, Valid);
+        assert_eq!(states(&targets, &ledger), [entry("lamp", Unlit)]);
+    }
+
+    fn due_target(board: u8, events: &[[u8; 8]], blocked: Option<ReadingReason>) -> ReadingTarget {
+        ReadingTarget {
+            channel_id: format!("board-{board}"),
+            owner: NodeKey::from_node_id(NodeID::new([5, 1, 1, 1, 1, board])),
+            events: events
+                .iter()
+                .map(|&event_id| TargetEvent { state: ReadingState::Occupied, event_id })
+                .collect(),
+            any_answer: false,
+            blocked,
+        }
+    }
+
+    /// Ask everything due, as the service does one event at a time.
+    fn ask_all(ledger: &mut ReadingLedger, targets: &[ReadingTarget]) -> Vec<[u8; 8]> {
+        std::iter::from_fn(|| {
+            let event_id = ledger.next_due_event(targets)?;
+            ledger.mark_asked(event_id);
+            Some(event_id)
+        })
+        .take(10)
+        .collect()
+    }
+
+    #[test]
+    fn an_event_is_due_once_each_time_a_board_that_uses_it_is_found() {
+        let first = due_target(0, &[[0; 8], OCCUPIED, CLEAR], None);
+        let second = due_target(1, &[OCCUPIED], None);
+        let blocked = due_target(0, &[LIT], Some(ReadingReason::ConfigNotRead));
+        let targets = [first.clone(), second.clone(), blocked];
+        let (one, two) = (first.owner, second.owner);
+        let mut ledger = ReadingLedger::default();
+        let none: [[u8; 8]; 0] = [];
+
+        // Nothing is asked before its board is found.
+        assert_eq!(ask_all(&mut ledger, &targets), none);
+        // Never the all-zero event or a blocked target's.
+        ledger.board_found(one);
+        assert_eq!(ask_all(&mut ledger, &targets), [OCCUPIED, CLEAR]);
+        // Seeing the board again does not find it anew.
+        ledger.board_found(one);
+        assert_eq!(ask_all(&mut ledger, &targets), none);
+        // A second board found later gives one more ask of the shared event.
+        ledger.board_found(two);
+        assert_eq!(ask_all(&mut ledger, &targets), [OCCUPIED]);
+        // A channel added for a board found before the ask shares that answer.
+        let added = [first.clone(), second.clone(), due_target(0, &[CLEAR], None)];
+        assert_eq!(ask_all(&mut ledger, &added), none);
+        // A restart always finds the board anew, known or not.
+        ledger.board_restarted(one);
+        assert_eq!(ask_all(&mut ledger, &targets), [OCCUPIED, CLEAR]);
+        ledger.board_restarted(NodeKey::from_node_id(NodeID::new([5, 1, 1, 1, 1, 2])));
+        assert_eq!(ask_all(&mut ledger, &[due_target(2, &[UNLIT], None)]), [UNLIT]);
+        // Two boards found before the ask share it.
+        ledger.board_restarted(one);
+        ledger.board_restarted(two);
+        assert_eq!(ask_all(&mut ledger, &[first, second]), [OCCUPIED, CLEAR]);
+        // Disconnect forgets the boards.
+        ledger.clear();
+        assert_eq!(ask_all(&mut ledger, &targets), none);
+    }
+
+    #[test]
+    fn a_lag_reset_drops_what_was_heard_and_makes_the_supplied_boards_due_again() {
+        let first = due_target(0, &[OCCUPIED], None);
+        let second = due_target(1, &[CLEAR], None);
+        let third = due_target(2, &[LIT], None);
+        let targets = [first.clone(), second.clone(), third.clone()];
+        let mut ledger = ReadingLedger::default();
+        ledger.board_found(first.owner);
+        ledger.board_found(second.owner);
+        ledger.record_event_report(OCCUPIED, None);
+        assert_eq!(ask_all(&mut ledger, &targets), [OCCUPIED, CLEAR]);
+
+        ledger.reset_after_lag([first.owner, third.owner]);
+
+        assert!(channel_readings(&targets, &ledger).is_empty());
+        // The second board is no longer there; the third now is.
+        assert_eq!(ask_all(&mut ledger, &targets), [OCCUPIED, LIT]);
     }
 }
