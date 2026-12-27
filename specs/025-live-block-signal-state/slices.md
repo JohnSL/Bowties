@@ -73,7 +73,7 @@ flowchart LR
 
 | # | Slice title | Label | Blocked by | Status |
 |---|---|---|---|---|
-| S1 | The backend owns readings | HITL | None | sketched |
+| S1 | The backend owns readings | HITL | None | tasked |
 | S2 | Occupancy shows on connect | HITL | S1 | sketched |
 | S3 | Readings follow the boards | AFK | S2 | sketched |
 | S4 | Every gap says why | AFK | S3 | sketched |
@@ -87,7 +87,9 @@ flowchart LR
 **Intent**: No visible change. Live state moves from the frontend to the backend, preserving what every screen shows today.
 **Boundary**: Component → Store → Orchestrator → API → Backend service → Backend domain
 **Blocked by**: None
-**Status**: sketched
+**Status**: tasked
+**Complexity**: large
+**User stories**: groundwork for US1; no user-visible change
 
 **Acceptance criteria**:
 - [ ] Block and lamp states update from event reports as they do today, on every screen that shows them
@@ -97,6 +99,22 @@ flowchart LR
 - [ ] Documents that name the old store are updated: the ADR-0011 invariant, the glossary (retire **Event State Store**), and `aiwiki/` owners, flows and seams (Lifecycle Reset, Railroad Channels Panel, Channel Event-ID Resolution)
 
 **Architecture note**: Creates the backend readings service and the snapshot contract ([contracts/readings.md](contracts/readings.md)) that every later slice uses (ADR-0021). Review the contract before build. Covers design findings F4, F6, F7.
+
+**Decisions (approved 2026-12-27)**:
+- D1: a missing entry means "no reading yet"; a channel that can't be asked carries `configNotRead` or `eventsNotConfigured`, both shown as "No config" until S4. A core test covers unheard channels. Accepted: after disconnect a "No config" row reads "Unknown".
+- D2: the ledger lasts as long as the connection; a layout change only replaces the targets.
+
+**Tasks**:
+- [ ] S1-T1: Integration tests: event reports fed to the backend service publish occupied/clear and lit/unlit readings; a published snapshot shows on the Channels panel and Panel card, and the screen stays filled across a layout reset
+- [ ] S1-T2: `bowties-core` channel events: one function gives any channel's state events (block and lamp); `signaling/detection.rs` uses it
+- [ ] S1-T3: `bowties-core` readings: targets from effective channels and held trees, the report ledger, and the snapshot with its sequence number
+- [ ] S1-T4: Backend: in-process layout change subscription beside the frontend announcement
+- [ ] S1-T5: Backend `readings.rs`: per-connection service reading the ordered bus stream from before the router starts, publishing `readings-changed`, empty on disconnect; `get_readings`
+- [ ] S1-T6: Frontend: `api/readings.ts`, readings store (highest sequence wins) and orchestrator (fetch after a layout reset), registered with the lifecycle
+- [ ] S1-T7: Screens render readings: Channels panel, Panel card, Facilities and Block Signals occupancy; `channelState.ts` keeps labels only
+- [ ] S1-T8: Remove the old path: event state store and orchestrator, `resolve_channel_event_ids`, `lcc-event-state`, the route effect and unused style event mappings
+- [ ] S1-T9: Records: ADR-0011 invariant, glossary, `aiwiki/` owners, flows and seams (including the stale effective-tree wording under Channel Event-ID Resolution)
+- [ ] S1-T10: Validate: `cargo test`, Vitest and diagnostics pass; no remaining reference to the removed names
 
 ### S2: Occupancy shows on connect [HITL]
 

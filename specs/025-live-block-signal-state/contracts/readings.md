@@ -4,7 +4,12 @@
 
 Sent when any reading changes, coalescing bursts. It is the whole snapshot, so the
 frontend replaces its store and never merges. `sequence` only increases; the frontend
-keeps the highest, and fetches again after a layout reset.
+keeps the highest, and fetches again after a layout reset. The counter spans the whole
+app, not one connection, and a fetch after a reset accepts an equal number.
+
+A channel with no entry has no reading yet; screens show it as Unknown. A channel that
+can't be asked has an entry with its reason (`configNotRead` when no tree is held,
+`eventsNotConfigured` when neither of its events resolves).
 
 ```json
 {

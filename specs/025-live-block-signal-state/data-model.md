@@ -18,11 +18,13 @@ What can be asked about, derived from the layout and held trees.
 
 ## ReadingLedger (`bowties-core`)
 
-Per connection. Keyed by event ID and source node.
+Per connection. Keyed by event ID and source node. A layout change never clears it: it
+records what the bus said, and only the current targets are published.
 
 | Field | Meaning |
 |---|---|
 | `status` | `current`, `notCurrent` or `unknown` |
+| `kind` | event report or query answer, which count differently |
 | `sequence` | arrival order; the highest `current` wins |
 
 It also holds the set of `(owner, event)` pairs already asked.
@@ -30,6 +32,7 @@ It also holds the set of `(owner, event)` pairs already asked.
 Transitions:
 
 - report: set status and sequence, whether or not a target uses the event yet;
+- layout opened, closed or replaced: recompute targets; keep entries and asked marks;
 - board restart, loss or not responding: remove every entry for its channels' events,
   whichever node sent it, and its asked marks;
 - stream lag or disconnect: clear everything.
