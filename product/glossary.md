@@ -173,7 +173,7 @@ A declaration on a **Style** describing how its **Channel**s manage the CDI fiel
 _Avoid_: validity rules (the renderer mechanism; the contract is the source declaration), restrictions, locks, schema
 
 **Automatic Block Signals**:
-A **Facility** (Spec 020) that signals one or more existing detected blocks entered in travel order. Each block gets one entrance **Signal**. Its guided steps are Blocks, Aspects, Appearance and Wiring; Done on Wiring saves it (a Review step is deferred). The facility compiles to Signal LCC configuration (mast, Rule to Aspect, conditionals) staged as **Pending Change**s. Code and older specs also call one instance a "Line".
+A **Facility** (Spec 020) that signals one or more existing detected blocks entered in travel order. Each block, or set of joined blocks, gets one entrance **Signal** per direction signaled (one or both). Its guided steps are Blocks, Aspects, Appearance and Wiring; Done on Wiring saves it (a Review step is deferred). The facility compiles to Signal LCC configuration (mast, Rule to Aspect, conditionals) staged as **Pending Change**s. Code and older specs also call one instance a "Line".
 _Avoid_: Signal Line (pre-S2R name), ABS system, signal wizard
 
 **Signal**:

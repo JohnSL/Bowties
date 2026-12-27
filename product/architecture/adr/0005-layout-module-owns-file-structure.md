@@ -192,6 +192,10 @@ three-lamp signal as a two-LED one and could write that to a board. So
 `LAYOUT_SCHEMA_VERSION` becomes 7, the facilities document becomes "4.0" and the
 channels document becomes "3.0". Versions 4 to 7 open; 8 is refused.
 
+Each signal record also saves `run`, whether it follows the block list or runs
+against it (Spec 024 S7, under the same version 7). A missing `run` reads as with
+the list.
+
 A missing `signalType` reads as `searchlightTwoLed`, so an older layout opens
 unchanged and with nothing to save. An edit now stamps the current version on a
 channels document that already has an older one; before, only a document with no

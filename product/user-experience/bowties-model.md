@@ -142,14 +142,17 @@ created until **Done** on Wiring; Cancel or close discards the editor's work.
   is no reading).
 - **Aspects.** The three-indication policy (Stop, Approach, Clear) and the
   rules each signal follows, from the backend preview.
-- **Appearance.** One RG searchlight head, always lit.
-- **Wiring.** For each signal, the Signal LCC it runs on and its red and green
-  pins. Pins used by Bowties for something else cannot be chosen; pins used
+- **Appearance.** One always-lit head per signal. One signal type applies to the
+  whole facility: two- or three-LED searchlight, color light, position light or
+  color position light. The type can be changed on a saved facility.
+- **Wiring.** For each signal, the Signal LCC it runs on and a pin for each lamp,
+  picked one at a time or by header (H1 to H4).
+  Pins used by Bowties for something else cannot be chosen; pins used
   outside Bowties can be released by name. A check (no writes) reports
   choices needing attention, per signal and for the facility.
 
 Choices outside this release (APB, more aspects, approach
-lighting, other appearances, Plants at the ends) are shown but disabled.
+lighting, blinking and other disabled settings, Plants at the ends) are shown but disabled.
 A Review step is deferred.
 
 **Done** stages the facility, one `signal-indication` channel per signal and

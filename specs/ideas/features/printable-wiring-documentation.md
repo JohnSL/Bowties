@@ -21,7 +21,7 @@ On 2026-11-25 the Railroad tab's facility card moved to a read-only track diagra
 
 ### Data that already exists
 
-- Each signal's channel records its board and red and green outputs (`signalLccRgOutputs` binding); `FacilityCard.svelte` already formats pin labels with `signalOutputLabel`.
+- Each signal's channel records its board (`signalLccOutputs` binding), and `signaling::signal_lamps` reads the lamps' pins from the mast configuration; `FacilityCard.svelte` already formats pin labels with `signalOutputLabel`.
 - The Wiring step's pin grid already classifies every pin on a board as this signal's, another facility's, or in use outside Bowties, so the "outside Bowties" list has an existing source.
 
 ### Open questions

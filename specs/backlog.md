@@ -121,9 +121,9 @@
     3. Test against the first real multi-binding scenario.
     3. When designed, restore an appropriate user-facing affordance (picker, row tooltip, and/or slot state) driven by the chosen mechanism.
 * Signaling UX — glossary gap in [product/glossary.md](../product/glossary.md)
-  * Root cause: **head**, **section**, and **signalling system** are load-bearing terms in the [signaling UX charter](proposals/signaling-ux/goals-and-constraints.md) and [proposal](proposals/signaling-ux/signaling-ux-proposal.md) but have no glossary entries yet. (**Aspect** and **Indication** were added by Spec 020, and **Signal Type** and **Lamp** by Spec 024; **head** appears only as an _Avoid_ term under **Signal**.)
+  * Root cause: **section** and **signalling system** are load-bearing terms in the [signaling UX charter](proposals/signaling-ux/goals-and-constraints.md) and [proposal](proposals/signaling-ux/signaling-ux-proposal.md) but have no glossary entries yet. (**Aspect** and **Indication** were added by Spec 020, and **Signal Type**, **Lamp**, **Head** and **Header** by Spec 024.)
   * Follow-up:
-    1. Add glossary entries for the three remaining terms before the proposal is treated as settled.
+    1. Add glossary entries for the two remaining terms before the proposal is treated as settled.
     2. Cross-reference the proposal §4 (system-level terms).
 * Signaling UX — extract the Signal-LCC manual's ABS/APB worked examples
   * Root cause: the manual's section 9, pages 35–47, contains worked ABS and APB configuration examples that were skipped in `profile-extractions/signal-lcc/recipes.yaml`. This is the highest-value gap in the current Signal-LCC profile extraction.
@@ -136,10 +136,11 @@
 * Railroad editor walk-through tests time out under full-suite load
   * In full `npx vitest run`, `RailroadPanel.panel.integration.test.ts` "creates a Wired panel with three lamp channels…" and `RailroadPanel.integration.test.ts` "shows the rules of a joined block with a turnout on Aspects" exceed the 5 s default timeout (≈5.0–5.5 s); both pass alone in under 2 s. Seen 2026-11-26 after the shared `SignalLcc/PinGrid` landed.
   * Approach: follow the aiwiki/owners.md guidance — seed saved state (`railroadPanelTestSupport.seedSavedBlockSignals`-style) instead of walking every editor step, or split the walks; raise a per-test timeout only as a stopgap. The Panel create walk already carries a 15 s stopgap timeout (Spec 021 / S2); remove it once the walk is shortened. Spec 021 S4 added five more Panel walks (edit, same-board move, block removal, Cancel, Release) with the same 15 s stopgap.
+  * Seen again during Spec 024 (2026-12-26/27): the same 5 s timeouts in `RailroadPanel.integration.test.ts`, including "shows the rules of a joined block with a turnout on Aspects" (5.07 s in the full run; 1.9 s alone, file 18/18). This one fails the pre-merge runner intermittently. Spec 024 also added 20 s and 30 s per-test stopgaps in `RailroadPanel.edit.integration.test.ts` and `RailroadPanel.integration.test.ts`.
 * Facility removal sequencing lives in `FacilitiesSection.svelte`
   * `startRemoval` / `confirmRemoval` (Spec 021 S4) sequence preview → dialog → `removeFacility` → re-preview on `planChanged` inside the component. Move that sequencing behind one `facilityOrchestrator` (or a small removal-dialog store) action so the component only renders the dialog state and emits confirm/cancel.
-* Removing an Automatic Block Signals facility with board Logic placement has no backend test
-  * `compose_facility_removal` (Spec 021 S4) carries over the Logic-placement filter of the old ABS removal verbatim, but no Rust test removes a facility whose groups appear in `logicPlacement`. Add one in `app/src-tauri/src/signaling/compose.rs`.
+* Removing an Automatic Block Signals facility: no test asserts its Logic placement groups are gone
+  * `editing_or_removing_one_facility_leaves_the_other_and_the_panel_untouched` in `app/src-tauri/src/signaling/compose.rs` removes facilities with saved `logicPlacement`, but checks only the other facility's groups. Also assert that the returned placement has none of the removed facility's groups.
 * Config sidebar tree semantics (accessibility)
   * Since Spec 022 S1, `NodeEntry` rows are `role="treeitem"` (with `aria-expanded` and `aria-selected`), but their container is `<nav aria-label="Discovered nodes">` in `ConfigSidebar.svelte`, the segment lists use `role="list"`, and `SegmentEntry` rows are not treeitems. Screen readers therefore see treeitems with no tree.
   * Approach: keep the nav landmark and put `role="tree"` on an inner list. Make each node's segment list a `role="group"`, make the segment rows treeitems with `aria-level`, and move focus with Up/Down across nodes and segments. Left and Right already collapse and expand node rows.

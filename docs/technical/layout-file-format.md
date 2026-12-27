@@ -43,7 +43,7 @@ camelCase. Facilities without an Automatic Block Signals record omit the
 
 | Manifest version | Change |
 |------------------|--------|
-| 7 | Automatic Block Signals settings carry `signalType`, and channels may use the `three-lamp-signal` style; the signal binding kind `signalLccRgOutputs` is written as `signalLccOutputs`, and the old name still opens; `facilities.yaml` `schemaVersion` "4.0" and `channels.yaml` "3.0" (Spec 024 S2) |
+| 7 | Automatic Block Signals settings carry `signalType`, and channels may use the `three-lamp-signal` style; the signal binding kind `signalLccRgOutputs` is written as `signalLccOutputs`, and the old name still opens; `facilities.yaml` `schemaVersion` "4.0" and `channels.yaml` "3.0" (Spec 024 S2); each signal record also saves `run` (with or against the block list), and a missing `run` reads as with the list (Spec 024 S7) |
 | 6 | Facilities may carry a Panel record; `facilities.yaml` `schemaVersion` "3.0" (Spec 021 S1) |
 | 5 | Facilities may carry an Automatic Block Signals record; `facilities.yaml` `schemaVersion` "2.0" (Spec 020 E1a) |
 | 4 | Oldest version this build opens |
