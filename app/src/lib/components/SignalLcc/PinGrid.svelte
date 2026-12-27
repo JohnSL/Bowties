@@ -19,7 +19,7 @@
   export interface PinGridHeaderView {
     ariaLabel: string;
     pressed: boolean;
-    /** Why the header cannot be picked: the button stays focusable, does nothing and shows this. */
+    /** Why the header cannot be picked: the button stays focusable, does nothing and shows this in a tooltip. */
     reason?: string | null;
   }
 </script>
@@ -67,15 +67,20 @@
   {#each rows as row (row.header)}
     {@const head = headerViews.get(row.header)}
     {#if head}
-      <button
-        type="button"
-        class="pin-header"
-        aria-label={head.ariaLabel}
-        aria-pressed={head.pressed}
-        aria-disabled={head.reason ? 'true' : undefined}
-        aria-describedby={head.reason ? reasonId(row.header) : undefined}
-        onclick={() => { if (!head.reason) onHeaderClick?.(row.header); }}
-      >{row.header}</button>
+      <span class="pin-header-slot">
+        <button
+          type="button"
+          class="pin-header"
+          aria-label={head.ariaLabel}
+          aria-pressed={head.pressed}
+          aria-disabled={head.reason ? 'true' : undefined}
+          aria-describedby={head.reason ? reasonId(row.header) : undefined}
+          onclick={() => { if (!head.reason) onHeaderClick?.(row.header); }}
+        >{row.header}</button>
+        {#if head.reason}
+          <span class="header-reason" role="tooltip" id={reasonId(row.header)}>{head.reason}</span>
+        {/if}
+      </span>
     {:else}
       <span class="pin-header">{row.header}</span>
     {/if}
@@ -100,11 +105,6 @@
     {/each}
   {/each}
 </div>
-{#each [...headerViews] as [header, head] (header)}
-  {#if head?.reason}
-    <p class="header-reason" id={reasonId(header)}>{head.reason}</p>
-  {/if}
-{/each}
 <div class="pin-key" aria-hidden="true">
   {#each legend as entry (entry.state)}
     <span><i class={entry.state}></i>{entry.text}</span>
@@ -114,14 +114,20 @@
 <style>
   .pin-grid { display: grid; grid-template-columns: auto repeat(var(--pin-columns, 4), minmax(0, 1fr)); gap: 4px; align-items: stretch; margin-top: 8px; font-size: 12px; }
   .pin-header { display: flex; align-items: center; padding: 0 8px; color: var(--abs-brand, var(--pe-brand, #0f6cbd)); font-size: 12px; font-weight: 700; }
+  .pin-header-slot { position: relative; display: flex; }
   button.pin-header {
-    justify-content: center; border: 1px solid var(--abs-border, var(--pe-border, #d1d1d1)); border-radius: 4px; background: #fff;
+    flex: 1; justify-content: center; border: 1px solid var(--abs-border, var(--pe-border, #d1d1d1)); border-radius: 4px; background: #fff;
     font: inherit; font-size: 12px; font-weight: 700; cursor: pointer;
   }
   button.pin-header:hover:not([aria-disabled='true']) { border-color: var(--abs-brand, var(--pe-brand, #0f6cbd)); }
   button.pin-header[aria-pressed='true'] { border-color: var(--abs-brand, var(--pe-brand, #0f6cbd)); background: var(--abs-selected, var(--pe-selected, #ebf3fc)); }
   button.pin-header[aria-disabled='true'] { color: var(--abs-muted, var(--pe-muted, #616161)); cursor: not-allowed; }
-  .header-reason { margin: 4px 0 0; font-size: 11px; color: var(--abs-muted, var(--pe-muted, #616161)); }
+  /* Hidden until its header is pointed at or keyboard-focused; still read as the header's description. */
+  .header-reason {
+    position: absolute; top: 100%; left: 0; z-index: 2; visibility: hidden; width: max-content; max-width: 320px; padding: 4px 8px;
+    border-radius: 4px; background: #242424; color: #fff; font-size: 11px; font-weight: 400; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+  }
+  button.pin-header:hover + .header-reason, button.pin-header:focus-visible + .header-reason, .header-reason:hover { visibility: visible; }
   .pin {
     display: flex; flex-direction: column; align-items: center; gap: 1px; min-width: 0; padding: 4px 2px;
     border: 1px solid var(--abs-border, var(--pe-border, #d1d1d1)); border-radius: 4px; background: #fff; color: var(--abs-text, var(--pe-text, #242424));

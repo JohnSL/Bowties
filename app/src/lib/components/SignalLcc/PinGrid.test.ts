@@ -105,7 +105,9 @@ describe('PinGrid', () => {
     expect(blocked).toHaveAttribute('aria-disabled', 'true');
     expect(blocked).toBeEnabled();
     expect(blocked).toHaveAccessibleDescription(reason);
-    expect(screen.getByText(reason)).toBeVisible();
+    // A tooltip beside its header, not a line under the grid.
+    expect(screen.getByRole('tooltip', { hidden: true })).toHaveTextContent(reason);
+    expect(blocked.nextElementSibling).toHaveTextContent(reason);
     await fireEvent.click(blocked);
     expect(onHeaderClick).toHaveBeenCalledTimes(1);
   });

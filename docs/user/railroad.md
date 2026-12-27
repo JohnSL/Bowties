@@ -16,7 +16,7 @@ For opening layouts, connecting, reading configuration, and Save/Sync, start wit
 
 Railroad displays **Facilities** above **Channels**. Channels show their board context and where they are used. Facilities and their channel bindings are saved with the layout.
 
-<!-- Screenshot needed: populated Railroad overview with a Panel, Automatic Block Signals, and Channels/Used by. -->
+The screenshots on this page show one example: four detected blocks, B1 to B4, with color light signals in both directions and a Panel.
 
 ![Railroad overview with Panels, Automatic Block Signals, and channel usage](../images/railroad-overview.png)
 
@@ -56,8 +56,6 @@ The detected-block list is grouped by board.
 
 A block already on this panel is marked **on panel** rather than added again.
 
-<!-- Screenshot needed: Panel Blocks page with detected blocks, Add all, and reordered panel rows. -->
-
 ![Panel Blocks page with detected blocks, Add all, and reorder controls](../images/panel-blocks.png)
 
 ### Wiring
@@ -75,9 +73,7 @@ The pin display distinguishes available pins from resources already in use. A pi
 
 You can finish a panel with unwired blocks. Bowties marks it **Incomplete** and identifies blocks still needing a lamp. Complete the wiring later with **Edit**.
 
-<!-- Screenshot needed: Panel Wiring page with a selected block, pin grid, Lit when, and an incomplete row. -->
-
-![Panel Wiring page with lamp pins, Lit when, and a block without a lamp](../images/panel-wiring.png)
+![Panel Wiring page with four wired blocks, the pin map, and Lit when](../images/panel-wiring.png)
 
 ### Done, Cancel, and Save
 
@@ -130,9 +126,7 @@ Choose **One direction** (the usual choice) or **Both directions**. See [Signal 
 
 While connected, block dots show **Occupied** or **Clear** as detection events arrive. A dashed dot means no reading is available, including while offline or before a detector has reported.
 
-<!-- Screenshot needed: signal Blocks page with travel order, a joined section, end controls, and live occupancy. -->
-
-![Automatic Block Signals blocks in travel order with a joined section and occupancy indicators](../images/block-signals-blocks.png)
+![Automatic Block Signals Blocks page with Both directions chosen, signals on each side of blocks B1 to B4, and live occupancy](../images/block-signals-blocks.png)
 
 ### Aspects: review the rules
 
@@ -170,39 +164,33 @@ If you switch the type and switch back before **Done**, the earlier pins return,
 
 Disabled choices indicate arrangements not currently supported, rather than settings you can apply.
 
-<!-- Screenshots needed: Aspects rules, and a new Appearance image with the two- and three-LED choices. -->
-
-![Automatic Block Signals Appearance page with supported and disabled choices](../images/block-signals-appearance.png)
+![Automatic Block Signals Appearance page with five signal types, Color light selected, and its Stop, Approach and Clear previews](../images/block-signals-appearance.png)
 
 ### Wiring: assign signal outputs
 
 For each signal:
 
 1. Choose its Signal-LCC.
-2. Choose the pins wired to its lamps. To place a whole head at once, pick its header, **H1** to **H4**, beside its row of the pin map: the first lamp in the table above takes the header's R pin, the second Y and the third G. A two-LED searchlight uses R and G. The lunar (L) pin stays free. To place or move one lamp, pick the lamp and then a pin. A header that holds a pin in use elsewhere is unavailable and says what holds it. Bowties never picks a pin for you, and **Done** stays unavailable until every lamp has one.
+2. Choose the pins wired to its lamps. To place a whole head at once, pick its header, **H1** to **H4**, beside its row of the pin map: the first lamp in the table above takes the header's R pin, the second Y and the third G. A two-LED searchlight uses R and G. The lunar (L) pin stays free. To place or move one lamp, pick the lamp and then a pin. A header that holds a pin in use elsewhere is unavailable; point at it, or tab to it, to see what holds it. Bowties never picks a pin for you, and **Done** stays unavailable until every lamp has one.
 3. Check the resource information and any reported problems.
 
 Pins already assigned to another facility cannot simply be reused. If outside configuration holds a resource, inspect the release proposal before accepting it. Bowties needs readable board configuration to assess those resources.
 
 Resolve all blocking wiring or composition issues before Done. A facility can span several Signal-LCC boards. Bowties allocates the necessary Logic lines on each board and does not move another facility's.
 
-<!-- Screenshot needed: signal Wiring page with board selection, lamp pins, and validation/resource information. -->
-
-![Automatic Block Signals Wiring page with board selection, red and green pins, and resource information](../images/block-signals-wiring.png)
+![Automatic Block Signals Wiring page with a color light signal's red, yellow and green lamps on header H1](../images/block-signals-wiring.png)
 
 ## Save and check the result
 
 After **Done**, the facility appears on Railroad and contributes to your unsaved changes.
 
-**Save** records the layout first and, while connected, attempts its configuration writes. The signal facility card shows **Waiting** while settings remain unapplied, with information for each affected board. Offline work is applied through Sync after reconnecting.
+**Save** records the layout first and, while connected, attempts its configuration writes. A facility card, for signals or a Panel, shows **Waiting** while its settings remain unapplied, with the number of changes not yet written to each affected board. Offline work is applied through Sync after reconnecting.
 
 Check write failures and pending changes. Successful writes are not an independent read-back verification: Bowties does not yet reread all facility settings to confirm them.
 
 The card also shows the track diagram and available live occupancy. Occupancy reports are not proof that all signal configuration has been written successfully.
 
-<!-- Screenshot needed: saved signal facility card with per-board Waiting/write outcome. -->
-
-![Automatic Block Signals facility card showing Waiting and per-board write information](../images/block-signals-waiting.png)
+![Panel and Automatic Block Signals cards showing Waiting, with the changes not yet written to each board](../images/block-signals-waiting.png)
 
 ## Edit or remove Automatic Block Signals
 

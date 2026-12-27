@@ -224,7 +224,7 @@ S4 waits for S3 because the Story 1 bench and the user guide use headers.
 
 **Choices where the spec is silent**:
 - Missing pins are one attention item per head, so they count as one to resolve.
-- A blocked header's reason is visible under the pin map and is the button's accessible description.
+- A blocked header's reason is the button's accessible description, shown as a tooltip on hover or keyboard focus. (Changed 2026-12-27 from lines under the pin map, which read as errors when several headers were taken.)
 - Only a pin held by another signal, another facility or something outside Bowties blocks a header. Pins of the same signal never do, including contested and mixed ones.
 - The header the head is already on shows as pressed, and picking it again changes nothing.
 - A header without every pin the lamps need has no button.
