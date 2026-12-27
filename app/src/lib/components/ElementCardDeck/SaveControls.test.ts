@@ -477,7 +477,7 @@ describe('SaveControls.svelte', () => {
       ];
 
       const mockSave = vi.fn().mockResolvedValue(true);
-      render(SaveControls, { props: { onSave: mockSave, onSaveAs: vi.fn() } });
+      render(SaveControls, { props: { onSave: mockSave } });
 
       const saveBtn = await waitFor(() => screen.getByRole('button', { name: /^save$/i }));
       await fireEvent.click(saveBtn);
@@ -494,7 +494,7 @@ describe('SaveControls.svelte', () => {
       offlineRef.draftCount = 1;
       offlineRef.draftRows = [{ status: 'pending', nodeId: 'n1' }];
 
-      render(SaveControls, { props: { onSave: vi.fn(), onSaveAs: vi.fn() } });
+      render(SaveControls, { props: { onSave: vi.fn() } });
 
       await waitFor(() => {
         expect(screen.getByText('1 configuration change')).toBeInTheDocument();
@@ -512,7 +512,7 @@ describe('SaveControls.svelte', () => {
         { status: 'pending', nodeId: 'n2' },
       ];
 
-      render(SaveControls, { props: { onSave: vi.fn(), onSaveAs: vi.fn() } });
+      render(SaveControls, { props: { onSave: vi.fn() } });
 
       await waitFor(() => {
         expect(screen.getByText('3 configuration changes')).toBeInTheDocument();
@@ -531,7 +531,7 @@ describe('SaveControls.svelte', () => {
       offlineRef.draftRows = [{ status: 'pending', nodeId: 'n1' }];
 
       const mockSave = vi.fn().mockResolvedValue(true);
-      render(SaveControls, { props: { onSave: mockSave, onSaveAs: vi.fn() } });
+      render(SaveControls, { props: { onSave: mockSave } });
 
       const saveBtn = await waitFor(() => screen.getByRole('button', { name: /^save$/i }));
       await fireEvent.click(saveBtn);
@@ -551,7 +551,7 @@ describe('SaveControls.svelte', () => {
       offlineRef.draftRows = [{ status: 'pending', nodeId: 'n1' }];
 
       const mockSave = vi.fn().mockResolvedValue(true);
-      render(SaveControls, { props: { onSave: mockSave, onSaveAs: vi.fn() } });
+      render(SaveControls, { props: { onSave: mockSave } });
 
       const saveBtn = await waitFor(() => screen.getByRole('button', { name: /^save$/i }));
       await fireEvent.click(saveBtn);
@@ -571,7 +571,7 @@ describe('SaveControls.svelte', () => {
       offlineRef.draftRows = [{ status: 'pending', nodeId: 'n1' }];
 
       const mockSave = vi.fn().mockResolvedValue(false);
-      render(SaveControls, { props: { onSave: mockSave, onSaveAs: vi.fn() } });
+      render(SaveControls, { props: { onSave: mockSave } });
 
       const saveBtn = await waitFor(() => screen.getByRole('button', { name: /^save$/i }));
       await fireEvent.click(saveBtn);
@@ -599,7 +599,7 @@ describe('SaveControls.svelte', () => {
         status: 'pending',
       }];
 
-      render(SaveControls, { props: { onSave: vi.fn(), onSaveAs: vi.fn() } });
+      render(SaveControls, { props: { onSave: vi.fn() } });
 
       expect(screen.queryByText(/unsaved edit/i)).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /^save$/i })).not.toBeInTheDocument();
@@ -611,7 +611,7 @@ describe('SaveControls.svelte', () => {
       layoutRef.hasLayoutFile = true;
       offlineRef.pendingCount = 2;
 
-      render(SaveControls, { props: { onSave: vi.fn(), onSaveAs: vi.fn() } });
+      render(SaveControls, { props: { onSave: vi.fn() } });
 
       await waitFor(() => {
         expect(screen.getByText('2 waiting to be written to the board')).toBeInTheDocument();
@@ -627,7 +627,7 @@ describe('SaveControls.svelte', () => {
       offlineRef.pendingCount = 1;
       syncReviewRequestStore.clear();
 
-      render(SaveControls, { props: { onSave: vi.fn(), onSaveAs: vi.fn() } });
+      render(SaveControls, { props: { onSave: vi.fn() } });
 
       const button = await screen.findByRole('button', { name: 'Review in Sync Panel' });
       await fireEvent.click(button);
@@ -641,7 +641,7 @@ describe('SaveControls.svelte', () => {
       layoutRef.hasLayoutFile = true;
       offlineRef.pendingCount = 1;
 
-      render(SaveControls, { props: { onSave: vi.fn(), onSaveAs: vi.fn() } });
+      render(SaveControls, { props: { onSave: vi.fn() } });
 
       await screen.findByText('1 waiting to be written to the board');
       expect(screen.queryByRole('button', { name: 'Review in Sync Panel' })).not.toBeInTheDocument();
@@ -653,7 +653,7 @@ describe('SaveControls.svelte', () => {
       configChangesRef.draftCount = 1;
       offlineRef.pendingCount = 1;
 
-      render(SaveControls, { props: { onSave: vi.fn(), onSaveAs: vi.fn() } });
+      render(SaveControls, { props: { onSave: vi.fn() } });
 
       await waitFor(() => {
         expect(screen.getByText('1 configuration change')).toBeInTheDocument();
@@ -667,7 +667,7 @@ describe('SaveControls.svelte', () => {
       layoutRef.isDirty = true;
       offlineRef.draftCount = 0;
 
-      render(SaveControls, { props: { onSave: vi.fn(), onSaveAs: vi.fn() } });
+      render(SaveControls, { props: { onSave: vi.fn() } });
 
       await waitFor(() => {
         expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
@@ -697,7 +697,7 @@ describe('SaveControls.svelte', () => {
         status: 'pending',
       }];
 
-      render(SaveControls, { props: { onSave: vi.fn(), onSaveAs: vi.fn() } });
+      render(SaveControls, { props: { onSave: vi.fn() } });
 
       await fireEvent.click(await waitFor(() => screen.getByRole('button', { name: /discard/i })));
       await fireEvent.click(await waitFor(() => screen.getByRole('button', { name: /revert/i })));
@@ -716,7 +716,7 @@ describe('SaveControls.svelte', () => {
       treesRef.map.set('node1', makeDirtyTree(2));
 
       const mockSave = vi.fn().mockResolvedValue(true);
-      render(SaveControls, { props: { onSave: mockSave, onSaveAs: vi.fn() } });
+      render(SaveControls, { props: { onSave: mockSave } });
 
       const saveBtn = await waitFor(() => screen.getByRole('button', { name: /^save$/i }));
       await fireEvent.click(saveBtn);
@@ -791,7 +791,7 @@ describe('SaveControls.svelte', () => {
       treesRef.map.set('node1', makeDirtyTree(1));
 
       const mockOfflineSave = vi.fn().mockResolvedValue(true);
-      render(SaveControls, { props: { onSave: mockOfflineSave, onSaveAs: vi.fn() } });
+      render(SaveControls, { props: { onSave: mockOfflineSave } });
 
       const saveBtn = await waitFor(() => screen.getByRole('button', { name: /^save$/i }));
       await fireEvent.click(saveBtn);
@@ -823,7 +823,7 @@ describe('SaveControls.svelte', () => {
       treesRef.map.set('node1', makeDirtyTree(1));
 
       const mockSave = vi.fn().mockResolvedValue(true);
-      render(SaveControls, { props: { onSave: mockSave, onSaveAs: vi.fn() } });
+      render(SaveControls, { props: { onSave: mockSave } });
 
       const saveBtn = await waitFor(() => screen.getByRole('button', { name: /^save$/i }));
       await fireEvent.click(saveBtn);
@@ -838,7 +838,7 @@ describe('SaveControls.svelte', () => {
       treesRef.map.set('node1', makeDirtyTree(1));
 
       const mockSave = vi.fn().mockResolvedValue(false);
-      render(SaveControls, { props: { onSave: mockSave, onSaveAs: vi.fn() } });
+      render(SaveControls, { props: { onSave: mockSave } });
 
       const saveBtn = await waitFor(() => screen.getByRole('button', { name: /^save$/i }));
       await fireEvent.click(saveBtn);
@@ -856,7 +856,7 @@ describe('SaveControls.svelte', () => {
       metaRef.editCount = 1;
 
       const mockSave = vi.fn().mockResolvedValue(true);
-      render(SaveControls, { props: { onSave: mockSave, onSaveAs: vi.fn() } });
+      render(SaveControls, { props: { onSave: mockSave } });
 
       const saveBtn = await waitFor(() => screen.getByRole('button', { name: /^save$/i }));
       await fireEvent.click(saveBtn);
@@ -879,7 +879,7 @@ describe('SaveControls.svelte', () => {
       offlineRef.draftCount = 0;
       layoutRef.isDirty = true;
 
-      render(SaveControls, { props: { onSave: vi.fn(), onSaveAs: vi.fn() } });
+      render(SaveControls, { props: { onSave: vi.fn() } });
 
       await waitFor(() => {
         expect(screen.getByRole('button', { name: /^save$/i })).toBeInTheDocument();
@@ -891,7 +891,7 @@ describe('SaveControls.svelte', () => {
       offlineRef.draftCount = 0;
       layoutRef.isDirty = false;
 
-      render(SaveControls, { props: { onSave: vi.fn(), onSaveAs: vi.fn() } });
+      render(SaveControls, { props: { onSave: vi.fn() } });
 
       await waitFor(() => {
         expect(screen.queryByRole('button', { name: /^save$/i })).not.toBeInTheDocument();
@@ -904,7 +904,7 @@ describe('SaveControls.svelte', () => {
       offlineRef.draftCount = 0;
       layoutRef.isDirty = true;
 
-      render(SaveControls, { props: { onSave: mockSave, onSaveAs: vi.fn() } });
+      render(SaveControls, { props: { onSave: mockSave } });
 
       const saveBtn = await waitFor(() => screen.getByRole('button', { name: /^save$/i }));
       await fireEvent.click(saveBtn);
@@ -922,7 +922,7 @@ describe('SaveControls.svelte', () => {
       offlineRef.draftCount = 0;
       layoutRef.isDirty = true;
 
-      render(SaveControls, { props: { onSave: mockSave, onSaveAs: vi.fn() } });
+      render(SaveControls, { props: { onSave: mockSave } });
 
       const saveBtn = await waitFor(() => screen.getByRole('button', { name: /^save$/i }));
       await fireEvent.click(saveBtn);
@@ -940,7 +940,7 @@ describe('SaveControls.svelte', () => {
       offlineRef.draftCount = 0;
       layoutRef.isDirty = true;
 
-      render(SaveControls, { props: { onSave: vi.fn(), onSaveAs: vi.fn() } });
+      render(SaveControls, { props: { onSave: vi.fn() } });
 
       await waitFor(() => {
         expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
@@ -954,7 +954,7 @@ describe('SaveControls.svelte', () => {
       configChangesRef.draftCount = 3;
       layoutRef.isDirty = true;
 
-      render(SaveControls, { props: { onSave: vi.fn(), onSaveAs: vi.fn() } });
+      render(SaveControls, { props: { onSave: vi.fn() } });
 
       await waitFor(() => {
         expect(screen.getByText('3 configuration changes + other edits')).toBeInTheDocument();
@@ -992,7 +992,7 @@ describe('SaveControls.svelte', () => {
       // therefore flip the derived isDirty.
 
       const mockSave = vi.fn().mockResolvedValue(true);
-      render(SaveControls, { props: { onSave: mockSave, onSaveAs: vi.fn() } });
+      render(SaveControls, { props: { onSave: mockSave } });
 
       const saveBtn = await waitFor(() => screen.getByRole('button', { name: /^save$/i }));
       expect(saveBtn).not.toBeDisabled();
@@ -1014,7 +1014,7 @@ describe('SaveControls.svelte', () => {
         layoutRef.isOfflineMode = offline;
         layoutRef.hasLayoutFile = offline;
         const mockSave = vi.fn().mockResolvedValue(true);
-        const { unmount } = render(SaveControls, { props: { onSave: mockSave, onSaveAs: vi.fn() } });
+        const { unmount } = render(SaveControls, { props: { onSave: mockSave } });
         const saveBtn = await waitFor(() => screen.getByRole('button', { name: /^save$/i }));
         await fireEvent.click(saveBtn);
         await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1));
@@ -1040,7 +1040,7 @@ describe('SaveControls.svelte', () => {
       layoutRef.isDirty = true;
 
       const mockSave = vi.fn().mockResolvedValue(true);
-      render(SaveControls, { props: { onSave: mockSave, onSaveAs: vi.fn() } });
+      render(SaveControls, { props: { onSave: mockSave } });
       const saveBtn = await waitFor(() => screen.getByRole('button', { name: /^save$/i }));
       await fireEvent.click(saveBtn);
 

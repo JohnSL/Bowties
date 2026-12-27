@@ -45,7 +45,7 @@
   import { sidebarWidthStore } from '$lib/stores/sidebarWidth';
   import { probeNodes as probeNodesApi, querySnip, queryPip, registerNode, refreshAllNodes } from '$lib/api/tauri';
   import { buildBowtieCatalog, clearRecentLayout, getRecentLayout } from '$lib/api/bowties';
-  import { closeLayout, saveLayoutDirectory, saveLayoutWithBusWrites, openLayoutDirectory, buildOfflineNodeTree, createNewLayoutCapture, getNodeTree } from '$lib/api/layout';
+  import { closeLayout, saveLayoutDirectory, saveLayoutWithBusWrites, switchToLayoutCopy, openLayoutDirectory, buildOfflineNodeTree, createNewLayoutCapture, getNodeTree } from '$lib/api/layout';
   import type { OfflineNodeSnapshot } from '$lib/api/layout';
   import { getKnownLayouts, addKnownLayout, removeKnownLayout } from '$lib/api/startup';
   import { knownLayoutsStore } from '$lib/stores/knownLayouts.svelte';
@@ -76,6 +76,7 @@
   import CdiRedownloadDialog from '$lib/components/CdiRedownloadDialog.svelte';
   import BoardWriteDialog from '$lib/components/BoardWrite/BoardWriteDialog.svelte';
   import { boardWriteOrchestrator } from '$lib/orchestration/boardWriteOrchestrator';
+  import { boardWriteStore } from '$lib/stores/boardWrite.svelte';
   import ErrorDialog from '$lib/components/ErrorDialog.svelte';
   import SaveProgressDialog from '$lib/components/SaveProgressDialog.svelte';
   import AddBoardDialog from '$lib/components/AddBoardDialog.svelte';
@@ -120,11 +121,13 @@
   } from '$lib/orchestration/syncSessionOrchestrator.svelte';
   import { installMenuShortcuts } from '../lib/keyboard/menuShortcuts';
   import { registerMenuListeners } from '$lib/orchestration/menuListeners';
-  import { computeMenuEnableState } from '$lib/utils/menuEnableState';
+  import { canSaveLayoutAs, computeMenuEnableState } from '$lib/utils/menuEnableState';
+  import NewLayoutDialog from '$lib/components/LayoutPicker/NewLayoutDialog.svelte';
+  import { saveLayoutAs } from '$lib/orchestration/saveLayoutAsOrchestrator';
   import SyncPanel from '$lib/components/Sync/SyncPanel.svelte';
   import { syncPanelStore } from '$lib/stores/syncPanel.svelte';
   import OfflineBanner from '$lib/components/Layout/OfflineBanner.svelte';
-  import { saveLayoutOrchestrated, type SaveLayoutOrchestratedArgs } from '$lib/orchestration/saveLayoutOrchestrator';
+  import { saveLayoutOrchestrated, type SaveLayoutOrchestratedArgs, type SaveLayoutOrchestratedResult } from '$lib/orchestration/saveLayoutOrchestrator';
   import { stageConfigDraftsAsPendingChanges } from '$lib/orchestration/configDraftOrchestrator';
   import { normalizeLayoutTitle } from '$lib/utils/layoutPath';
   import { formatNodeId, nodeIdStringToBytes, normalizeNodeId } from '$lib/utils/nodeId';
@@ -191,6 +194,9 @@ import { layoutNodeSnapshotsStore } from '$lib/stores/layoutNodeSnapshots.svelte
   // "Add Placeholder Board…" menu item; closed on cancel or after a
   // successful add.
   let showAddBoardDialog = $state(false);
+
+  // File > Save Layout As…: asks for the copy's name and location.
+  let showSaveAsDialog = $state(false);
 
   // Spec 014 / S8.5 / T11: pending "Delete Placeholder Board" confirmation.
   // Holds the NodeKey to delete while the user confirms; cleared on
@@ -260,11 +266,24 @@ import { layoutNodeSnapshotsStore } from '$lib/stores/layoutNodeSnapshots.svelte
   }
 
   function runSaveLayoutAsAction(): void {
-    void saveControlsRef?.triggerSaveAs();
+    // The native menu event reaches here without a guard of its own.
+    if (canSaveLayoutAsAction()) showSaveAsDialog = true;
   }
 
   function canSaveLayoutAsAction(): boolean {
-    return !isMenuBusy();
+    return canSaveLayoutAs({
+      busy: isMenuBusy(),
+      hasActiveLayout: !!layoutSession.activeContext,
+      hasLayoutFile: layoutSession.hasLayoutFile,
+      layoutFolderInUse: isLayoutFolderInUse(),
+    });
+  }
+
+  function isLayoutFolderInUse(): boolean {
+    return saveProgressStore.isActive
+      || syncPanelStore.isLoading
+      || syncPanelStore.isApplying
+      || boardWriteStore.isOpen;
   }
 
   // T041: Switch to bowties tab when a config-first connection request is pending
@@ -274,9 +293,12 @@ import { layoutNodeSnapshotsStore } from '$lib/stores/layoutNodeSnapshots.svelte
     }
   });
 
-  // Both inventories come from the canonical backend aggregate.
+  // Both inventories come from the canonical backend aggregate. Load them when
+  // a layout becomes active, not when the active one changes: a reload drops
+  // unsaved channel and facility edits, which Save As carries into the copy.
+  let hasActiveLayout = $derived(!!layoutSession.activeContext);
   $effect(() => {
-    if (!layoutSession.activeContext) return;
+    if (!hasActiveLayout) return;
     void (async () => {
       await Promise.all([
         channelsLoadChannels(),
@@ -657,109 +679,141 @@ import { layoutNodeSnapshotsStore } from '$lib/stores/layoutNodeSnapshots.svelte
     });
   }
 
-  async function saveCurrentCaptureToFile(forceSaveAs = false): Promise<boolean> {
+  async function saveCurrentCaptureToFile(): Promise<boolean> {
+    let targetPath = layoutSession.activeContext?.mode === 'offline_file'
+      ? layoutSession.activeContext.rootPath
+      : '';
+    if (!targetPath) {
+      const selected = await open({
+        title: 'Choose Layout Folder',
+        directory: true,
+        multiple: false,
+      });
+      if (!selected || typeof selected !== 'string') return false;
+      targetPath = selected;
+    }
+
+    await runWithSaveProgress(() => saveLayoutToPath(targetPath, layoutSession.isConnected));
+    return true;
+  }
+
+  /** Drive the save-progress modal (Spec 013 / S3) around one save. */
+  async function runWithSaveProgress(run: () => Promise<SaveLayoutOrchestratedResult>): Promise<void> {
+    // For the online path the backend emits `save-progress` events that
+    // overwrite the phase as they arrive; for the offline path this is the
+    // sole phase driver.
+    saveProgressStore.begin();
     try {
-      let targetPath = layoutSession.activeContext?.mode === 'offline_file'
-        ? layoutSession.activeContext.rootPath
-        : '';
-      if (forceSaveAs || !targetPath) {
-        const selected = await open({
-          title: 'Choose Layout Folder',
-          directory: true,
-          multiple: false,
-        });
-        if (!selected || typeof selected !== 'string') return false;
-        targetPath = selected;
-      }
+      const result = await run();
+      saveProgressStore.finish(result.writeOutcome);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      // The SaveProgressDialog owns the user-visible failure surface.
+      saveProgressStore.fail(`Save failed: ${msg}`);
+      console.error('[Page] save failed:', msg);
+      throw err;
+    }
+  }
 
-      const deltas = collectAllSaveDeltas();
+  /** Save every unsaved edit into the layout at `path`. */
+  async function saveLayoutToPath(path: string, writeToBoards: boolean): Promise<SaveLayoutOrchestratedResult> {
+    const deltas = collectAllSaveDeltas();
 
-      // Every Save (offline or connected) promotes config drafts into Pending
-      // Change rows before the orchestrator runs (E3b D1). The component
-      // (SaveControls) no longer reaches into draft state — it just calls
-      // `onSave()` and trusts the page/orchestrator to do the right thing.
-      stageConfigDraftsAsPendingChanges();
+    // Every Save (offline or connected) promotes config drafts into Pending
+    // Change rows before the orchestrator runs (E3b D1). The component
+    // (SaveControls) no longer reaches into draft state — it just calls
+    // `onSave()` and trusts the page/orchestrator to do the right thing.
+    stageConfigDraftsAsPendingChanges();
 
-      const sharedOrchestratorArgs = {
-        clearMetadata: () => {
-          metadataClearAll();
-          connectorsHydrateBaseline();
-        },
-        markClean: () => layoutMarkClean(),
-        hydrateLayout: (layout: import('$lib/types/bowtie').LayoutFile) =>
-          layoutHydrateFromBackend(layout),
-        recordPending: () => pendingRecordDraftsToBackend(),
-        setActiveContext: (ctx: import('$lib/layout').ActiveLayoutContext) =>
-          layoutSetActiveContext(ctx),
-        updatePartialCaptureNodes: (warnings: string[]) => {
-          partialCaptureNodesStore.replace(warnings);
-        },
-        getPendingChangeCount: () => pendingChangesView.pendingCount,
-        // ADR-0004 (S2c): drop config drafts that are now persisted on disk so
-        // the effective read model never observes a stale draft after the
-        // catalog has been rebuilt from the saved layout.
-        clearPersistedDrafts: () => configClearAllDrafts(),
-        path: targetPath,
-        deltas,
-        // S8.11: unified set of in-memory node keys (real + placeholder)
-        // that are not yet in the saved layout roster.
-        inMemorySnapshotKeys: effectiveNodeStore.unsavedInMemoryNodeIds,
-        // Bug 3: placeholders the user removed from a persisted layout —
-        // emitted as `removeNode` deltas so the backend drops them and
-        // prunes their snapshot files.
-        inMemoryRemovedKeys: effectiveNodeStore.unsavedRemovedNodeIds,
-        clearPersistedPlaceholders: (nodeKeys: string[]) => {
-          nodeRoster.markPlaceholdersPersisted(nodeKeys);
-        },
-        clearPersistedRemovals: () => nodeRoster.clearPersistedRemovals(),
-        // The backend rewrites pending changes during the save (applied rows
-        // removed, refused / failed / conflict rows with a reason), so the
-        // frontend mirror is re-pulled before the UI settles.
-        reloadPendingChanges: async () => { await pendingReloadFromBackend(); },
-        // The write committed values in the backend trees; reload them before
-        // the drafts clear so the fields keep showing the written values.
-        reloadNodeTrees: async (nodeIds: string[]) => {
-          await Promise.all(nodeIds.map((id) => nodeTreeStore.refreshTree(id)));
-        },
+    const sharedOrchestratorArgs = {
+      clearMetadata: () => {
+        metadataClearAll();
+        connectorsHydrateBaseline();
+      },
+      markClean: () => layoutMarkClean(),
+      hydrateLayout: (layout: import('$lib/types/bowtie').LayoutFile) =>
+        layoutHydrateFromBackend(layout),
+      recordPending: () => pendingRecordDraftsToBackend(),
+      setActiveContext: (ctx: import('$lib/layout').ActiveLayoutContext) =>
+        layoutSetActiveContext(ctx),
+      updatePartialCaptureNodes: (warnings: string[]) => {
+        partialCaptureNodesStore.replace(warnings);
+      },
+      getPendingChangeCount: () => pendingChangesView.pendingCount,
+      // ADR-0004 (S2c): drop config drafts that are now persisted on disk so
+      // the effective read model never observes a stale draft after the
+      // catalog has been rebuilt from the saved layout.
+      clearPersistedDrafts: () => configClearAllDrafts(),
+      path,
+      deltas,
+      // S8.11: unified set of in-memory node keys (real + placeholder)
+      // that are not yet in the saved layout roster.
+      inMemorySnapshotKeys: effectiveNodeStore.unsavedInMemoryNodeIds,
+      // Bug 3: placeholders the user removed from a persisted layout —
+      // emitted as `removeNode` deltas so the backend drops them and
+      // prunes their snapshot files.
+      inMemoryRemovedKeys: effectiveNodeStore.unsavedRemovedNodeIds,
+      clearPersistedPlaceholders: (nodeKeys: string[]) => {
+        nodeRoster.markPlaceholdersPersisted(nodeKeys);
+      },
+      clearPersistedRemovals: () => nodeRoster.clearPersistedRemovals(),
+      // The backend rewrites pending changes during the save (applied rows
+      // removed, refused / failed / conflict rows with a reason), so the
+      // frontend mirror is re-pulled before the UI settles.
+      reloadPendingChanges: async () => { await pendingReloadFromBackend(); },
+      // The write committed values in the backend trees; reload them before
+      // the drafts clear so the fields keep showing the written values.
+      reloadNodeTrees: async (nodeIds: string[]) => {
+        await Promise.all(nodeIds.map((id) => nodeTreeStore.refreshTree(id)));
+      },
+    };
+    const orchestratorArgs: SaveLayoutOrchestratedArgs = writeToBoards
+      ? {
+          ...sharedOrchestratorArgs,
+          saveWithBusWrites: (p, d, ids) => saveLayoutWithBusWrites(p, d, ids, true),
+        }
+      : {
+          ...sharedOrchestratorArgs,
+          saveFile: (p, d) => saveLayoutDirectory(p, true, d),
+          rebuildCatalog: buildBowtieCatalog,
+          setCatalog: (catalog) => catalogSetCatalog(catalog),
+        };
+    const saveResult = await saveLayoutOrchestrated(orchestratorArgs);
+
+    // Post-save re-hydration. Every channel / facility edit rode through
+    // `saveLayoutDirectory` as a `LayoutEditDelta`; re-read authoritative
+    // state so the baseline matches disk and pending buckets clear.
+    await channelsLoadChannels();
+    await facilitiesLoadFacilities();
+    return saveResult;
+  }
+
+  // ── Save Layout As ──────────────────────────────────────────────────────
+
+  async function handleSaveAsConfirm(args: { name: string; path: string }): Promise<void> {
+    showSaveAsDialog = false;
+    // Another operation can start while the dialog is open.
+    if (!canSaveLayoutAsAction()) {
+      errorDialog = {
+        title: 'Cannot Save As Now',
+        message: 'Another operation is using the layout. Try again when it finishes.',
       };
-      const orchestratorArgs: SaveLayoutOrchestratedArgs = layoutSession.isConnected
-        ? {
-            ...sharedOrchestratorArgs,
-            saveWithBusWrites: (p, d, ids) => saveLayoutWithBusWrites(p, d, ids, true),
-          }
-        : {
-            ...sharedOrchestratorArgs,
-            saveFile: (p, d) => saveLayoutDirectory(p, true, d),
-            rebuildCatalog: buildBowtieCatalog,
-            setCatalog: (catalog) => catalogSetCatalog(catalog),
-          };
-      // S3: drive the save-progress modal. For the online path the backend
-      // emits `save-progress` events that overwrite the phase as they arrive;
-      // for the offline path this is the sole phase driver.
-      saveProgressStore.begin();
-      try {
-        const saveResult = await saveLayoutOrchestrated(orchestratorArgs);
-
-        // Post-save re-hydration. Every channel / facility edit rode through
-        // `saveLayoutDirectory` as a `LayoutEditDelta`; re-read authoritative
-        // state so the baseline matches disk and pending buckets clear.
-        await channelsLoadChannels();
-        await facilitiesLoadFacilities();
-
-        saveProgressStore.finish(saveResult.writeOutcome);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        saveProgressStore.fail(`Save failed: ${msg}`);
-        throw err;
-      }
-
-      return true;
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      // The SaveProgressDialog (driven by `saveProgressStore.fail(msg)` above)
-      // owns the user-visible failure surface; no separate banner needed.
-      console.error('[Page] saveCurrentCaptureToFile failed:', msg);
-      throw e;
+      return;
+    }
+    try {
+      await runWithSaveProgress(() => saveLayoutAs({
+        name: args.name,
+        path: args.path,
+        switchToCopy: switchToLayoutCopy,
+        setActiveContext: (ctx) => layoutSetActiveContext(ctx),
+        api: { addKnownLayout },
+        store: knownLayoutsStore,
+        // Save As never writes to the boards: unsaved configuration edits
+        // become Pending Changes in the copy.
+        save: (path) => saveLayoutToPath(path, false),
+      }));
+    } catch {
+      // Already shown by the save-progress modal.
     }
   }
 
@@ -1399,6 +1453,7 @@ import { layoutNodeSnapshotsStore } from '$lib/stores/layoutNodeSnapshots.svelte
       hasLayoutFile: layoutSession.hasLayoutFile,
       hasInMemoryEdits: effectiveNodeStore.isDirty,
       pendingSyncCount: pendingChangesView.pendingCount,
+      layoutFolderInUse: isLayoutFolderInUse(),
     });
 
     syncMenuState(
@@ -1597,7 +1652,7 @@ import { layoutNodeSnapshotsStore } from '$lib/stores/layoutNodeSnapshots.svelte
             <span>{configAcquisition.readingRemaining ? 'Reading…' : `Read Remaining (${unreadCount})`}</span>
           </button>
         {/if}
-        <SaveControls toolbar={true} bind:this={saveControlsRef} onSave={() => saveCurrentCaptureToFile(false)} onSaveAs={() => saveCurrentCaptureToFile(true)} />
+        <SaveControls toolbar={true} bind:this={saveControlsRef} onSave={saveCurrentCaptureToFile} />
       </div>
       <div class="toolbar-right">
         {#if layoutSession.isConnected}
@@ -1829,6 +1884,14 @@ import { layoutNodeSnapshotsStore } from '$lib/stores/layoutNodeSnapshots.svelte
     onClose={() => cdiInspection.closeRedownload()}
   />
 {/if}
+
+<NewLayoutDialog
+  visible={showSaveAsDialog}
+  title="Save Layout As"
+  confirmLabel="Save As"
+  onCancel={() => { showSaveAsDialog = false; }}
+  onCreate={handleSaveAsConfirm}
+/>
 
 <!-- Write Layout to Boards (Spec 023) — renders only while boardWriteStore is open -->
 <BoardWriteDialog layoutName={activeLayoutLabel ?? ''} />

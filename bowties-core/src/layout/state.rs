@@ -235,6 +235,15 @@ impl LayoutState {
         &self.root
     }
 
+    /// Point this open layout at another folder holding a copy of it (Save As,
+    /// see [`crate::layout::copy_layout`]). Only the folder and the manifest's
+    /// `layoutId` change; drafts, pending changes and everything else stay.
+    pub fn relocate(&mut self, root: PathBuf, layout_id: String) {
+        self.touch();
+        self.root = root;
+        self.manifest.layout_id = layout_id;
+    }
+
     /// On-disk manifest.
     pub fn manifest(&self) -> &LayoutManifest {
         &self.manifest
@@ -1173,6 +1182,34 @@ mod tests {
                 panel: None,
             },
         }
+    }
+
+    #[test]
+    fn relocate_moves_root_and_layout_id_and_keeps_everything_else() {
+        let mut state = LayoutState::from_loaded(
+            PathBuf::from("/tmp/original"),
+            loaded_with(vec![live_snapshot("0201570002D9")]),
+            HashMap::new(),
+            HashMap::new(),
+        );
+        state
+            .sync_drafts(&[add_facility_delta("fac-1", "Block 5")])
+            .expect("sync");
+        let before = state.clone();
+
+        state.relocate(PathBuf::from("/tmp/renamed"), "renamed".to_string());
+
+        assert_eq!(state.root(), Path::new("/tmp/renamed"));
+        assert_eq!(state.manifest().layout_id, "renamed");
+        assert!(state.revision() > before.revision());
+        assert_eq!(state.instance_id(), before.instance_id());
+
+        // With root, layoutId and revision put back, nothing else differs.
+        let mut undone = state.clone();
+        undone.root = before.root.clone();
+        undone.manifest.layout_id = before.manifest.layout_id.clone();
+        undone.revision = before.revision;
+        assert_eq!(format!("{undone:?}"), format!("{before:?}"));
     }
 
     #[test]

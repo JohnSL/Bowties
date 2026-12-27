@@ -44,11 +44,6 @@ pub(crate) const MARKER_FILE: &str = ".save-in-progress";
 /// of pre-existing targets for the duration of a save.
 pub(crate) const RESTORE_DIR: &str = ".restore";
 
-/// Legacy directory suffixes from the staging-swap scheme (ADR-0006
-/// supersedes). Cleaned up opportunistically at the start of every save.
-const LEGACY_STAGING_SUFFIX: &str = ".staging";
-const LEGACY_BACKUP_SUFFIX: &str = ".backup";
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum WriteOp {
@@ -119,20 +114,16 @@ thread_local! {
 ///
 /// Steps:
 ///
-/// 1. Clean up legacy staging/backup directories from the pre-S2e scheme.
-/// 2. Ensure the companion directory exists and is empty of any prior
+/// 1. Ensure the companion directory exists and is empty of any prior
 ///    marker (recovering it first if necessary).
-/// 3. Build the list of targets and their pre-existence flags.
-/// 4. Write the marker with `phase: preparing`.
-/// 5. Copy pre-existing targets to `.restore/`.
-/// 6. Flip the marker to `phase: writing`.
-/// 7. Overwrite targets in place and delete pruned files.
-/// 8. Delete the marker and `.restore/`.
+/// 2. Build the list of targets and their pre-existence flags.
+/// 3. Write the marker with `phase: preparing`.
+/// 4. Copy pre-existing targets to `.restore/`.
+/// 5. Flip the marker to `phase: writing`.
+/// 6. Overwrite targets in place and delete pruned files.
+/// 7. Delete the marker and `.restore/`.
 pub(crate) fn execute(plan: SavePlan) -> Result<(), String> {
-    // 1. Clean up legacy staging/backup directories (best-effort).
-    cleanup_legacy_dirs(&plan.layout_dir);
-
-    // 2. Make sure the layout directory exists. Recover any prior
+    // 1. Make sure the layout directory exists. Recover any prior
     //    interrupted save before we touch it.
     std::fs::create_dir_all(&plan.layout_dir).map_err(|e| {
         format!(
@@ -298,11 +289,7 @@ pub(crate) fn recover_if_needed(layout_dir: &Path) -> Result<bool, String> {
     if !layout_dir.exists() {
         return Ok(false);
     }
-    let recovered = recover_layout_dir(layout_dir)?;
-    if recovered {
-        cleanup_legacy_dirs(layout_dir);
-    }
-    Ok(recovered)
+    recover_layout_dir(layout_dir)
 }
 
 fn recover_layout_dir(companion_dir: &Path) -> Result<bool, String> {
@@ -377,20 +364,6 @@ fn recover_layout_dir(companion_dir: &Path) -> Result<bool, String> {
     })?;
     fsync_dir(companion_dir);
     Ok(true)
-}
-
-fn cleanup_legacy_dirs(companion_dir: &Path) {
-    // Companion dir name is e.g. "<base>.layout.d". Old scheme produced
-    // sibling "<base>.layout.d.staging" and "<base>.layout.d.backup"
-    // directories. Remove them best-effort; never fail the save here.
-    let Some(parent) = companion_dir.parent() else { return };
-    let Some(name) = companion_dir.file_name().and_then(|n| n.to_str()) else { return };
-    for suffix in [LEGACY_STAGING_SUFFIX, LEGACY_BACKUP_SUFFIX] {
-        let p = parent.join(format!("{}{}", name, suffix));
-        if p.exists() {
-            let _ = std::fs::remove_dir_all(&p);
-        }
-    }
 }
 
 fn write_marker(path: &Path, marker: &Marker) -> Result<(), String> {
@@ -640,25 +613,27 @@ mod tests {
     }
 
     #[test]
-    fn legacy_staging_and_backup_dirs_are_cleaned_up() {
-        let root = fresh_dir("bowties_journal_legacy_cleanup");
-        let companion = root.join("layout.layout.d");
-        std::fs::create_dir_all(&companion).unwrap();
-        let staging = root.join("layout.layout.d.staging");
-        let backup = root.join("layout.layout.d.backup");
-        std::fs::create_dir_all(&staging).unwrap();
-        std::fs::create_dir_all(&backup).unwrap();
-        std::fs::write(staging.join("x"), b"x").unwrap();
-        std::fs::write(backup.join("y"), b"y").unwrap();
+    fn save_and_recovery_leave_sibling_folders_alone() {
+        let root = fresh_dir("bowties_journal_siblings");
+        let layout = root.join("layout");
+        std::fs::create_dir_all(&layout).unwrap();
+        let siblings = [root.join("layout.staging"), root.join("layout.backup")];
+        for sibling in &siblings {
+            std::fs::create_dir_all(sibling).unwrap();
+            std::fs::write(sibling.join("theirs.txt"), b"keep").unwrap();
+        }
+        let target = layout.join("z.yaml");
 
-        execute(make_plan(
-            &companion,
-            vec![(companion.join("z.yaml"), b"z")],
-        ))
-        .unwrap();
+        execute(make_plan(&layout, vec![(target.clone(), b"z")])).unwrap();
 
-        assert!(!staging.exists());
-        assert!(!backup.exists());
+        FAIL_MID_WRITES.with(|f| f.set(true));
+        let _ = execute(make_plan(&layout, vec![(target, b"new")]));
+        FAIL_MID_WRITES.with(|f| f.set(false));
+        assert!(recover_if_needed(&layout).unwrap(), "a save was interrupted");
+
+        for sibling in &siblings {
+            assert!(sibling.join("theirs.txt").is_file(), "{}", sibling.display());
+        }
 
         let _ = std::fs::remove_dir_all(&root);
     }

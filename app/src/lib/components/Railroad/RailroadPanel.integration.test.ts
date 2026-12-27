@@ -126,7 +126,8 @@ describe('RailroadPanel (Spec 018 / S3 — hardware-organised Channels panel)', 
     });
   });
 
-  describe('Automatic Block Signals editor (S2R)', () => {
+  // These tests walk the whole editor and pass the 5 s default under full-suite load.
+  describe('Automatic Block Signals editor (S2R)', { timeout: 20000 }, () => {
     // the editor store outlives a render; close it so each test starts clean
     beforeEach(() => cancelBlockSignalsEditor());
 
@@ -317,7 +318,7 @@ describe('RailroadPanel (Spec 018 / S3 — hardware-organised Channels panel)', 
         expect(screen.queryByRole('group', { name: 'Configuration save controls' })).not.toBeInTheDocument();
       });
 
-      it('creates a three-LED searchlight only once red, yellow and green are placed, and Discard removes it', { timeout: 20000 }, async () => {
+      it('creates a three-LED searchlight only once red, yellow and green are placed, and Discard removes it', async () => {
         const editor = await openEditor('Cedar Hill — Eastward', undefined, {
           ...ipc,
           // the layout check reads the new signal's three lamps from its board
@@ -412,7 +413,7 @@ describe('RailroadPanel (Spec 018 / S3 — hardware-organised Channels panel)', 
         expect(channelsStore.channels.map((c) => c.role)).not.toContain('signal-indication');
       });
 
-      it('creates a position light: previews it, names its rows on Wiring and needs all three pins', { timeout: 20000 }, async () => {
+      it('creates a position light: previews it, names its rows on Wiring and needs all three pins', async () => {
         const editor = await openEditor('Cedar Hill — Eastward', undefined, ipc);
         const centerNote = 'The center lamp is wired to stay lit and does not use a pin.';
         await addBlock('Cedar Hill');
