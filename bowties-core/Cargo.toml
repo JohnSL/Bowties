@@ -18,3 +18,7 @@ thiserror = "1.0"
 
 [dev-dependencies]
 tokio = { version = "1.41", features = ["full", "test-util"] }
+
+[[example]]
+name = "tower_apb"
+test = true

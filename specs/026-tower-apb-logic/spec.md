@@ -126,12 +126,13 @@ simulation predicted.
 generator does. Only a real Tower can show that the program is right, and no later work
 should start until it has.
 
-**Independent Test**: On a bench Tower with three block inputs, run the agreed scenarios and
+**Independent Test**: With a Tower listening to the block detector events of a four-block
+layout, run the agreed scenarios and
 compare the events seen on the bus with the simulated results.
 
 **Acceptance Scenarios**:
 
-1. **Given** the program for a three-block section entered into a Tower, **When** the board
+1. **Given** the program for a four-block section entered into a Tower, **When** the board
    reboots, **Then** it reports that the program compiled without errors.
 2. **Given** the running program, **When** a train passes in each direction, follows another,
    backs out, and enters at both ends, **Then** the held events match the simulation.
@@ -269,8 +270,8 @@ Not planned here:
 
 ## Dependencies
 
-- A Tower LCC+Q (the earlier bench test used v1.15), JMRI, and three detector inputs for the
-  bench proof.
+- A Tower LCC+Q (the earlier bench test used v1.15), JMRI, and a layout with four detected
+  blocks on real nodes for the bench proof. The Tower needs no detector wiring of its own.
 - Spec 025 (live block and signal state) is not needed.
 - Spec 024 (two-direction Automatic Block Signals) is already merged; the later signal work
   builds on it.

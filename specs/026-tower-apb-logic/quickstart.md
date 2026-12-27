@@ -14,9 +14,20 @@ cargo test --manifest-path bowties-core/Cargo.toml
 cargo run --manifest-path bowties-core/Cargo.toml --example tower_apb
 ```
 
+For the four-block bench layout, add the block count: `--example tower_apb -- 4`.
+
 ## Enter it into a Tower
 
-The Tower must have no program you need to keep.
+The Tower must have no program you need to keep. It only listens to events, so the layout's
+wiring and Automatic Block Signals stay as they are.
+
+Test in two passes:
+
+1. **Faked occupancy**: enter made-up event IDs in step 3 and send them from JMRI. This gives
+   exact control of the awkward cases. Nothing answers for them after a reboot, so send each
+   block's clear event yourself.
+2. **Real detectors**: enter each block detector's own events and run trains. Only this pass
+   shows what the Tower learns at start-up.
 
 1. Open the Tower in JMRI's configuration window.
 2. In **Conditionals**, paste each group's text into **MultiLine**, and empty the other
@@ -29,23 +40,24 @@ The Tower must have no program you need to keep.
 
 ## Bench scenarios
 
-Record a timestamped JMRI monitor log. Blocks are 1 (west), 2 and 3 (east). Wait longer
+Record a timestamped JMRI monitor log. Blocks are numbered from 1 (west) to N (east); N is 4
+on the bench layout. Wait longer
 than the release delay between scenarios. E and W are the permission outputs; false means held. The entry sheet
 prints each scenario with the results the simulator expects.
 
 | # | Scenario |
 |---|---|
-| 1 | Eastbound train: 1, 1+2, 2, 2+3, 3, clear |
-| 2 | Westbound train: 3, 3+2, 2, 2+1, 1, clear |
-| 3 | Following train: a second train enters block 1 while the first is in 3 |
+| 1 | Eastbound train: 1, 1+2, 2, and so on to N, clear |
+| 2 | Westbound train: N, N+(N−1), N−1, and so on to 1, clear |
+| 3 | Following train: a second train enters block 1 while the first is in N |
 | 4 | Backing out: 1, 1+2, 1, clear |
 | 5 | Reversing inside: 1, 2, then back to 1 |
-| 6 | Both ends together; and block 2 first |
+| 6 | Both ends together; and a middle block first |
 | 7 | All clear for less than the delay, then occupied again |
-| 8 | Power cut, then: a train left in place, one removed, one added |
+| 8 | Tower power cut, then: a train left in place, one removed, one added |
 | 9 | Reboot from JMRI with a train in the section |
 | 10 | Scenarios 1 and 6 with the program split over two groups |
-| 11 | Power up with one detector's board off: both directions stay held (both outputs false) |
+| 11 | Reboot the Tower with one detector's node off: both directions stay held (both outputs false) |
 
 ## Also record
 
