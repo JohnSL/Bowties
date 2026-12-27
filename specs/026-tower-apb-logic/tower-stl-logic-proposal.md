@@ -7,6 +7,10 @@ that changes Automatic Block Signals (stages 3 and 4).
 Part of: [Layout Logic: One Model, Several Places to Run](layout-logic-direction.md), as its
 first step.
 
+This is the input to the spec. Where it differs from [plan.md](plan.md), the plan wins: the
+"logic model" is now the **automaton**, APB inputs mean "block clear" (not occupied), the
+outputs are "permitted" (not "held"), and the example program below is superseded.
+
 ## Purpose
 
 Let Bowties generate logic for the Tower LCC+Q, so that signaling the Signal LCC can't
@@ -35,7 +39,7 @@ Signal LCC conditionals.
 
 A modeler who signals both directions chooses **Coordinate traffic through the
 single-track section**, the option already described in the
-[signaling design decisions](signaling-ux/design-decisions.md) (2026-11-01). They pick the
+[signaling design decisions](../proposals/signaling-ux/design-decisions.md) (2026-11-01). They pick the
 Tower LCC+Q that will run the logic. Bowties does the rest.
 
 - A train entering a clear section sets the direction. Opposing signals show Stop.
@@ -286,6 +290,18 @@ in the repository. It has no timestamps.
 | Start-up order | The Tower announces its saved outputs before the program corrects them, so the first announcement can be out of date |
 
 The memory result comes from one power cycle.
+
+### Another simulator
+
+The [Q STL Debugger](https://qdebugger.layoutcommand.store/) is a web simulator for the Tower
+LCC+Q's STL. Its code was read, not run, on 2026-12-27.
+
+- It was written independently, so it can show mistakes our generator and simulator share.
+- It applies `S` and `R` on every cycle where the condition is true, which disagrees with the
+  rev-d manual below.
+- Its help gives two different program size limits.
+- Nothing was found in it about events, saved outputs or start-up order.
+- No license was found for its own code, so none of it is copied.
 
 ### Documentation
 

@@ -192,6 +192,26 @@ _Avoid_: direction (the drawn eastward or westward), side
 Which Signal LCC Logic conditional slots each Bowties Logic group occupies on one board. A group is a run of consecutive slots ending in `Last (Single)`; one per-board planner keeps placed groups where they are, puts new groups in the lowest free run, and moves the fewest slots when a group must grow (ADR-0020). Moving another facility's group is part of placement, not a separate edit.
 _Avoid_: slot allocation, conditional numbering
 
+**Automaton**:
+The shared, target-independent description of behavior: named inputs and outputs, stored states, timers and the ordered steps that set them. It holds no board addresses, event IDs or STL. A **Facility** can produce one, and each place that runs it (a Tower LCC+Q today) translates it.
+_Avoid_: logic model, logic (the boards' own settings), state machine, behavior model (see **Behavior Template**)
+
+**Logic program**:
+The STL text a Tower LCC+Q runs, held in up to 16 **Logic groups**. A Tower Logic group is unrelated to a Signal LCC `Logic` conditional or its **Logic Placement**.
+_Avoid_: automaton (the description the program is generated from)
+
+**Section**:
+The detected blocks of single track between two sidings, in west-to-east order, coordinated by APB. The first and last are its end blocks.
+_Avoid_: Run, signal block
+
+**Held**:
+The state of one direction of a **Section** whose signals must show Stop. "Not held" leaves the Automatic Block Signals rules to decide. It is published as the opposite, **permitted**, so that false is the restrictive value.
+_Avoid_: locked, blocked
+
+**Release delay**:
+How long every block of a **Section** must stay clear before its direction is released.
+_Avoid_: timeout, debounce
+
 **Track Diagram**:
 The drawing of a facility's blocks in travel order, with joins, turnouts, the entrance and exit ends and each **Signal** at its position. The editor's Blocks, Aspects and Wiring steps draw it interactively; the **Railroad Tab** facility card draws the same diagram read-only, with live occupancy.
 _Avoid_: track plan, schematic
