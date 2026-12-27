@@ -9,6 +9,7 @@
 //! bus operation.
 
 mod chain;
+pub(crate) use chain::signal_blocks;
 pub mod compiler;
 pub mod detection;
 pub mod emit;
@@ -19,7 +20,7 @@ pub mod outputs;
 pub mod signal_lamps;
 pub mod slots;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use crate::layout::channels::{ChannelBinding, ChannelRole};
@@ -194,17 +195,31 @@ pub struct BlockSignalsRequest {
     /// channels in S2.
     #[serde(default)]
     pub bindings: Vec<SignalBindingSelection>,
-    /// Signals already saved for this facility, filled by the backend from the
-    /// layout. A derived signal whose protected block matches one keeps its
-    /// saved signal ID, so names and channels stay attached across edits.
+}
+
+/// What the layout knows that signal derivation reads. It is gathered from the
+/// effective layout ([`crate::facility_check::layout_signal_facts`]), never
+/// sent by a caller. A caller with no layout passes the empty value.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LayoutSignalFacts {
+    /// Signals already saved for this facility. A derived signal that matches
+    /// one by run and block keeps its saved signal ID, so names and channels
+    /// stay attached across edits.
     #[serde(default)]
     pub saved_signals: Vec<SavedSignalIdentity>,
-    /// The saved signals' masts and lamp pins as the board holds them, filled
-    /// by the backend from the layout. The check reads a mixed lamp from here,
-    /// and the preview's own-mast rule (a pin held only by the facility's own
-    /// masts is free to it) uses the masts.
+    /// The saved signals' masts and lamp pins as the board holds them. The
+    /// check reads a mixed lamp from here, and the preview's own-mast rule (a
+    /// pin held only by the facility's own masts is free to it) uses the masts.
     #[serde(default)]
     pub signal_boards: Vec<SavedSignalBoard>,
+    /// The current name of each detected block, by block ID.
+    #[serde(default)]
+    pub block_names: BTreeMap<String, String>,
+    /// Signal names other parts of the layout hold: other facilities' saved
+    /// signals and signal channels. A default name never repeats one.
+    #[serde(default)]
+    pub signal_names_in_use: BTreeSet<String>,
 }
 
 /// One saved signal's mast and its lamps' pins on the board.
@@ -236,12 +251,22 @@ impl SignalLampRecord {
     }
 }
 
-/// The identity of one saved signal: its ID and the block it protects.
+/// The identity of one saved signal: its ID, its run and its blocks.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SavedSignalIdentity {
     pub signal_id: String,
     pub protected_block: String,
+    #[serde(default)]
+    pub run: SignalRun,
+    /// The blocks of its signal block as saved, the protected block among
+    /// them. Lets the signal stay on the rest when its protected block is
+    /// removed.
+    #[serde(default)]
+    pub signal_block: Vec<String>,
+    /// Its saved name, kept when the request sends none. Empty = none saved.
+    #[serde(default)]
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
@@ -251,9 +276,10 @@ pub enum Observation {
 }
 
 /// Whether a signal governs movement in list order or against it.
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum SignalRun {
+    #[default]
     WithList,
     AgainstList,
 }
@@ -681,28 +707,29 @@ pub struct BlockSignalsPreview {
 /// earlier pure policy API useful for callers that intentionally have no
 /// hardware evidence.
 pub fn preview_block_signals(request: BlockSignalsRequest) -> BlockSignalsPreview {
-    preview_block_signals_with_hardware(request, SignalHardwareFacts::default())
+    preview_block_signals_with_hardware(request, &LayoutSignalFacts::default(), SignalHardwareFacts::default())
 }
 
 /// The signals a Line derives, in chain order, with no hardware facts or
 /// proposal issues. The saved-facility compile reads each signal's protected
 /// blocks and successor from it.
-pub fn derive_line_signals(request: &BlockSignalsRequest) -> Vec<SignalPreview> {
-    chain::derive_signals(request, &mut Vec::new())
+pub fn derive_line_signals(request: &BlockSignalsRequest, layout: &LayoutSignalFacts) -> Vec<SignalPreview> {
+    chain::derive_signals(request, layout, &mut Vec::new())
 }
 
 /// Derive a preview from supplied, read-only hardware facts without allocating
 /// a resource, mutating configuration, or changing state.
 pub fn preview_block_signals_with_hardware(
     request: BlockSignalsRequest,
+    layout: &LayoutSignalFacts,
     hardware: SignalHardwareFacts,
 ) -> BlockSignalsPreview {
     let mut issues = Vec::new();
-    let mut signals = chain::derive_signals(&request, &mut issues);
+    let mut signals = chain::derive_signals(&request, layout, &mut issues);
 
     let mut unbound = false;
     for signal in &mut signals {
-        signal.lamps = request
+        signal.lamps = layout
             .signal_boards
             .iter()
             .find(|board| board.signal_id == signal.signal_id)
@@ -717,7 +744,7 @@ pub fn preview_block_signals_with_hardware(
                 // The facility's own saved masts on the chosen board never
                 // contest its pins, exactly as the compose treats them.
                 let own_masts: Vec<u32> = match &binding.binding {
-                    ChannelBinding::SignalLccOutputs { node_key } => request
+                    ChannelBinding::SignalLccOutputs { node_key } => layout
                         .signal_boards
                         .iter()
                         .filter(|board| canonical_node_key(&board.node_key) == canonical_node_key(node_key))

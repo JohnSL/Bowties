@@ -4,7 +4,7 @@ use bowties_core::layout::facilities::{
 use bowties_core::signaling::compiler::*;
 use bowties_core::signaling::lamp_set::{SignalLamp, SignalType, THREE_LAMP_STYLE, TWO_DRIVER_RG_STYLE};
 use bowties_core::signaling::{
-    BlockSignalsRequest, SignalOutputOwner, SelectedBlock, SignalHardwareEvidence,
+    BlockSignalsRequest, LayoutSignalFacts, SignalOutputOwner, SelectedBlock, SignalHardwareEvidence,
     SignalHardwareFacts, SignalHardwareHost, SignalOutput,
 };
 
@@ -78,6 +78,7 @@ fn input() -> CompileInput {
     let id = signal_id(&line);
     line.signal_names.insert(id, "Main signal".into());
     CompileInput {
+        layout: Default::default(),
         wiring: vec![SignalWiring {
             signal_id: signal_id(&line),
             node_key: NODE.into(),
@@ -697,6 +698,7 @@ fn two_block_input() -> CompileInput {
         .map(|i| TrackCircuitFact { index: i, in_use: false, claimed: false, link_address: None })
         .collect();
     CompileInput {
+        layout: Default::default(),
         wiring: vec![
             SignalWiring { signal_id: first, node_key: NODE.into(), pins: [(SignalLamp::Stop, 10), (SignalLamp::Clear, 9)].into() },
             SignalWiring { signal_id: second, node_key: NODE.into(), pins: [(SignalLamp::Stop, 12), (SignalLamp::Clear, 11)].into() },
@@ -1134,6 +1136,10 @@ fn blocks_line(ids: &[&str]) -> BlockSignalsRequest {
     line
 }
 
+fn ids_with(line: &BlockSignalsRequest, layout: &LayoutSignalFacts) -> Vec<String> {
+    bowties_core::signaling::derive_line_signals(line, layout).into_iter().map(|s| s.signal_id).collect()
+}
+
 fn ids_of(line: &BlockSignalsRequest) -> Vec<String> {
     bowties_core::signaling::preview_block_signals(line.clone()).signals.into_iter().map(|s| s.signal_id).collect()
 }
@@ -1179,6 +1185,7 @@ fn dropped_middle_input() -> CompileInput {
         pins: [(SignalLamp::Stop, red), (SignalLamp::Clear, green)].into(),
     };
     let mut c = CompileInput {
+        layout: Default::default(),
         wiring: vec![wire(&new[0], 12, 11), wire(&new[1], 10, 9), wire(&new[2], 14, 13)],
         line,
         hardware: SignalHardwareFacts { hosts: vec![host()] },
@@ -1445,17 +1452,21 @@ fn value_at(c: &CompiledBlockSignals, path: &str) -> Option<EditValue> {
 /// masts 1.., circuits 1.. for all but the last, consecutive Logic groups) edited
 /// to `line`, whose signals enter at `entrances`. A block new to the facility is
 /// wired to pins 15 and 16.
-fn saved_edit(saved: &[&str], mut line: BlockSignalsRequest, entrances: &[&str]) -> (CompileInput, Vec<String>) {
+fn saved_edit(saved: &[&str], line: BlockSignalsRequest, entrances: &[&str]) -> (CompileInput, Vec<String>) {
     let saved_ids = ids_of(&blocks_line(saved));
-    line.saved_signals = saved_ids
+    let saved_signals = saved_ids
         .iter()
         .zip(saved)
         .map(|(id, b)| bowties_core::signaling::SavedSignalIdentity {
             signal_id: id.clone(),
             protected_block: format!("block:{b}"),
+            run: Default::default(),
+            signal_block: vec![],
+            name: String::new(),
         })
         .collect();
-    let new_ids = ids_of(&line);
+    let layout = LayoutSignalFacts { saved_signals, ..Default::default() };
+    let new_ids = ids_with(&line, &layout);
     let n = saved.len() as u32;
     let mut node = free_node();
     for (i, m) in node.masts.iter_mut().enumerate() {
@@ -1498,6 +1509,7 @@ fn saved_edit(saved: &[&str], mut line: BlockSignalsRequest, entrances: &[&str])
     let mut c = CompileInput {
         wiring,
         line,
+        layout,
         hardware: SignalHardwareFacts { hosts: vec![host()] },
         nodes: vec![node],
         occupancy,
@@ -1523,7 +1535,7 @@ fn reordering_a_saved_facility_keeps_ids_masts_and_circuits_and_relinks_to_the_n
     // Passed on first run (bench-proven).
     let (c, saved) = saved_edit(&["a", "b", "c"], blocks_line(&["c", "a", "b"]), &["c", "a", "b"]);
     let (a, b, cc) = (&saved[0], &saved[1], &saved[2]);
-    assert_eq!(ids_of(&c.line), vec![cc.clone(), a.clone(), b.clone()]);
+    assert_eq!(ids_with(&c.line, &c.layout), vec![cc.clone(), a.clone(), b.clone()]);
     let result = compile_block_signals(&c);
     assert_eq!(result.issues, vec![]);
 
@@ -1547,7 +1559,7 @@ fn prepending_a_block_to_a_saved_facility_leaves_the_saved_signals_untouched() {
     let (a, b) = (&saved[0], &saved[1]);
     let result = compile_block_signals(&c);
     assert_eq!(result.issues, vec![]);
-    let x = &ids_of(&c.line)[0];
+    let x = &ids_with(&c.line, &c.layout)[0];
 
     assert_eq!(resources_of(&result, a), &SignalResources { node_key: NODE.into(), mast: 1, track_circuits: vec![1] });
     assert_eq!(resources_of(&result, b), &SignalResources { node_key: NODE.into(), mast: 2, track_circuits: vec![] });
@@ -1597,7 +1609,7 @@ fn a_saved_group_grows_from_two_rungs_to_three_when_the_next_block_is_joined() {
     line.blocks[1].joined_to_previous = true;
     let (c, saved) = saved_edit(&["a", "b", "c"], line, &["a", "c"]);
     let (a, b, cc) = (&saved[0], &saved[1], &saved[2]);
-    assert_eq!(ids_of(&c.line), vec![a.clone(), cc.clone()]);
+    assert_eq!(ids_with(&c.line, &c.layout), vec![a.clone(), cc.clone()]);
     let result = compile_block_signals(&c);
     assert_eq!(result.issues, vec![]);
 

@@ -112,6 +112,7 @@ class BlockSignalsEditorOrchestrator {
         signals: store.preview.signals.map((signal) => ({
           signalId: signal.signalId,
           name: signal.name,
+          run: signal.run,
           protectedBlock: signal.protectedBlockIds[0],
         })),
       });

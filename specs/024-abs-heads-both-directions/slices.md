@@ -2,7 +2,7 @@
 
 Branch: 024-abs-heads-both-directions
 Generated: 2026-12-25
-Status: 8/10 slices complete
+Status: 9/10 slices complete
 
 Source: [plan.md](plan.md) (Architecture Assessment), [spec.md](spec.md), [data-model.md](data-model.md), [contracts/tauri-ipc.md](contracts/tauri-ipc.md). Bench steps are in [quickstart.md](quickstart.md).
 
@@ -98,7 +98,7 @@ flowchart LR
 | S5 | Change a saved facility's signal type | AFK, then bench | S2 + S4 | done |
 | F2 | Name every signal facility that uses a block | BUGFIX | S5 | done |
 | S6 | Prove two facilities sharing blocks | HITL (bench) | F2 | done |
-| S7 | Recognize a signal by run and block | HITL | S2 | sketched |
+| S7 | Recognize a signal by run and block | HITL | S2 | done |
 | S8 | Signal both directions in one facility | AFK, then bench | S7 | sketched |
 
 F1 is a bug found while validating S2. It comes before S3 because both change what Wiring does.
@@ -366,16 +366,35 @@ S4 waits for S3 because the Story 1 bench and the user guide use headers.
 **Intent**: Block edits never merge two signals or swap their names or wiring.
 **Boundary**: Core → Backend command → API → Orchestrator → Component
 **Blocked by**: S2
-**Status**: sketched
+**Status**: done (decisions approved 2026-12-26; validated by the user, 2026-12-27)
+**Complexity**: large
+**User stories**: groundwork for US4
 
 **Acceptance criteria**:
-- [ ] Join two blocks, reorder, save, then separate them: Wiring shows two distinct signals, and the saved one keeps its name, board and pins
-- [ ] After a reorder, join, separate, add or remove, each remaining signal keeps its own name, board and pins on the card, in the channels panel and in Wiring
-- [ ] A new signal whose default name is taken anywhere in the layout, including by another facility, gets a number, such as "B1 East 2"; saved and typed names don't change
-- [ ] Changing between eastward and westward changes only the drawing
-- [ ] Facilities saved before this slice open with the same signals and no unsaved changes
+- [x] Join two blocks, reorder, save, then separate them: Wiring shows two distinct signals, and the saved one keeps its name, board and pins
+- [x] After a reorder, join, separate, add or remove, each remaining signal keeps its own name, board and pins on the card, in the channels panel and in Wiring
+- [x] A new signal whose default name is taken anywhere in the layout, including by another facility, gets a number, such as "B1 East 2"; saved and typed names don't change
+- [x] Changing between eastward and westward changes only the drawing
+- [x] Facilities saved before this slice open with the same signals and no unsaved changes
 
 **Architecture note** *(HITL, seam change)*: Changes signal identity from block alone to run plus block, and replaces that rule in the Automatic Block Signals entry of `aiwiki/seams.md`. Names, wiring, channels, masts and Logic are all keyed by this ID. `run` shares layout version 7 with S2; if S2 has already been released, raise the versions again.
+
+**Decisions** *(approved 2026-12-26)*:
+- **D1**: When saved signals are joined, the one at the joined block's entrance survives: take the group's blocks in the run's travel order and use the first with an unclaimed saved signal of that run.
+- **D2**: Core takes the layout's facts (saved signals, their boards, block names, names in use) as a separate typed input, gathered by one function. `savedSignals` and `signalBoards` leave the request. Preview, compose and the saved check pass it, so preview and compose can't disagree on names.
+- **D3**: A saved signal whose entrance block was removed from a joined group stays with the rest of that group. This is a second matching pass, over the saved record's joined blocks, after all protected-block matches.
+- **D4**: Turned-off boundaries on the track diagram say only "off". The frontend no longer predicts default names.
+- **D5**: A default name is taken if any saved signal or signal channel in the layout has it, or a typed or default name in this request does.
+
+**Tasks**:
+- [x] S7-T1: Core integration test: join, reorder, save and separate two blocks leaves two signals with distinct IDs; the saved one keeps its name and pins
+- [x] S7-T2: Core: `run` on saved identity and `SignalRecord` (missing reads `withList`, always written); match by run and block (D1, D3); new IDs from the run, numbered when taken
+- [x] S7-T3: Core and backend: layout facts input (D2) and layout-wide unique default names (D5)
+- [x] S7-T4: Frontend: `run` reaches the saved record through Done; ghost labels say "off" (D4)
+- [x] S7-T5: Docs: ADR-0012 extension, glossary (run), `aiwiki/seams.md`, `owners.md`, data-model and contracts
+- [x] S7-T6: Validate: complete test runner, `npm run check`, running-app check
+
+**Automated checks (2026-12-26)**: The complete test runner passes (exit 0; Vitest 2,531, app backend 223, bowties-core and `lcc-rs` all) and `npm run check` reports 0 errors. The user then validated the slice in the running app (2026-12-27).
 
 ### S8: Signal both directions in one facility [AFK]
 
@@ -383,6 +402,7 @@ S4 waits for S3 because the Story 1 bench and the user guide use headers.
 **Boundary**: Component → Store → Core
 **Blocked by**: S7
 **Status**: sketched
+**From S7**: Core already matches saved signals by run and block, numbers colliding IDs and default names across both runs, and saves `run` through Done. What remains for both directions is the three blocks in research section 9, the editor choice, and the bench.
 
 **Acceptance criteria**:
 - [ ] Blocks offers One direction (the default) or Both directions, and says that opposing movements are not coordinated
@@ -406,3 +426,5 @@ S4 waits for S3 because the Story 1 bench and the user guide use headers.
 <!-- Session: 2026-12-26 — Completed S5, validated by the user, and committed. Next: S6 (HITL, bench). -->
 
 <!-- Session: 2026-12-26 — Completed F2 and S6, validated by the user, and committed. Next: S7 (HITL). -->
+
+<!-- Session: 2026-12-27 — Completed S7, validated by the user, and committed. Next: S8 (AFK, then bench). -->

@@ -184,6 +184,10 @@ _Avoid_: mast (the Signal LCC CDI structure that realises a signal), head (one l
 A detected block a **Signal** watches: the block it enters plus any blocks joined to it in the facility's block list. Any protected block occupied means the signal shows Stop.
 _Avoid_: governed block, signal block (the signal's whole run, which may include protected blocks on another board)
 
+**Run**:
+Whether a **Signal** faces traffic moving with its facility's block list or against it. With the **Protected Block**, it identifies the signal. Eastward and westward only say how the list is drawn.
+_Avoid_: direction (the drawn eastward or westward), side
+
 **Logic Placement**:
 Which Signal LCC Logic conditional slots each Bowties Logic group occupies on one board. A group is a run of consecutive slots ending in `Last (Single)`; one per-board planner keeps placed groups where they are, puts new groups in the lowest free run, and moves the fewest slots when a group must grow (ADR-0020). Moving another facility's group is part of placement, not a separate edit.
 _Avoid_: slot allocation, conditional numbering

@@ -413,6 +413,7 @@ mod tests {
             signals: vec![SignalRecord {
                 signal_id: "sig-1".into(),
                 name: "Signal".into(),
+                run: crate::signaling::SignalRun::WithList,
                 protected_block: "blk".into(),
                 channel_id: "ch".into(),
                 resources: SignalResources { node_key: node_key.to_string(), mast, track_circuits: vec![] },

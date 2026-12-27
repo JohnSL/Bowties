@@ -76,6 +76,7 @@ fn abs_facility() -> Facility {
             signals: vec![SignalRecord {
                 signal_id: "sig-0".into(),
                 name: "Signal 1".into(),
+                run: bowties_core::signaling::SignalRun::WithList,
                 protected_block: "blk-1".into(),
                 channel_id: "ch-sig-1".into(),
                 resources: SignalResources {
@@ -440,4 +441,16 @@ fn a_three_led_facility_saved_and_reopened_compiles_the_same_and_version_8_is_re
     rewrite(&dir, "manifest.yaml", "schemaVersion: 7", "schemaVersion: 8");
     let err = read_layout_capture(&dir).unwrap_err();
     assert!(err.contains("newer version of Bowties"), "{err}");
+}
+
+#[test]
+fn a_signal_records_its_run_and_a_record_without_one_reads_as_with_list() {
+    let old = "signalId: sig-0\nname: Signal 1\nprotectedBlock: blk-1\nchannelId: ch-sig-1\nresources:\n  nodeKey: n\n  mast: 1\n";
+    let record: SignalRecord = serde_yaml_ng::from_str(old).unwrap();
+    let written = serde_yaml_ng::to_string(&record).unwrap();
+    assert!(written.contains("run: withList"), "{written}");
+
+    let against: SignalRecord = serde_yaml_ng::from_str(&format!("{old}run: againstList\n")).unwrap();
+    let written = serde_yaml_ng::to_string(&against).unwrap();
+    assert!(written.contains("run: againstList"), "{written}");
 }

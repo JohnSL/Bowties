@@ -19,6 +19,7 @@ import {
   type ComposeIssue,
   type ReleasedOwner,
   type RemovalEdit,
+  type SignalRun,
   type SignalWiring,
 } from '$lib/api/signaling';
 import { composeFacilityRemoval, type BlockSignalsRecord, type Facility, type FacilityRemovalClaim, type FacilityRemovalResponse, type NodeLogicPlacement, type PanelRecord } from '$lib/api/facilities';
@@ -129,7 +130,7 @@ export interface CreateBlockSignalsFacilityArgs {
   /** Untracked owners released for this facility; their reset edits are staged with the recipe's. */
   release?: ReleasedOwner[];
   /** The facility's signals in order; channel IDs are assigned here. */
-  signals: { signalId: string; name: string; protectedBlock: string }[];
+  signals: { signalId: string; name: string; run: SignalRun; protectedBlock: string }[];
 }
 
 export type CreateBlockSignalsFacilityResult =

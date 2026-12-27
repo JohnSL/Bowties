@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::behavior_templates;
 use crate::signaling::{
-    EntranceEnd, ExitEnd, FacilitySignalSettings, Movements, SelectedBlock, TravelDirection,
+    EntranceEnd, ExitEnd, FacilitySignalSettings, Movements, SelectedBlock, SignalRun, TravelDirection,
 };
 
 /// A single facility persisted in `facilities.yaml`.
@@ -102,6 +102,10 @@ pub struct BlockSignalsRecord {
 pub struct SignalRecord {
     pub signal_id: String,
     pub name: String,
+    /// Which way along the block list the signal governs. Files written before
+    /// it was recorded had one direction, so it reads as with the list.
+    #[serde(default)]
+    pub run: SignalRun,
     pub protected_block: String,
     pub channel_id: String,
     /// The board resources this signal's generated configuration uses.
@@ -1149,6 +1153,7 @@ facilities: []
                 .map(|(i, ch)| SignalRecord {
                     signal_id: format!("sig-{i}"),
                     name: format!("Signal {i}"),
+                    run: crate::signaling::SignalRun::WithList,
                     protected_block: "blk-1".to_string(),
                     channel_id: ch.to_string(),
                     resources: SignalResources {

@@ -144,12 +144,15 @@ export type RuleCondition =
   | { kind: 'clearNextAtApproach' }
   | { kind: 'clearNextPermissive' };
 
+/** Which way along the block list a signal governs. */
+export type SignalRun = 'withList' | 'againstList';
+
 export interface SignalPreview {
   signalId: string;
   name: string;
   /** The geographic direction of the movements this signal governs. */
   governs: TravelDirection;
-  run: 'withList' | 'againstList';
+  run: SignalRun;
   entranceBlockId: string;
   /** The blocks in this signal's signal block, in its direction of travel. */
   protectedBlockIds: string[];

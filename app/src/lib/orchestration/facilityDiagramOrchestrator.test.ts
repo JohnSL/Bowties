@@ -27,7 +27,7 @@ function record(signalName = 'East'): BlockSignalsRecord {
     blocks: [{ blockId: 'block:a', name: 'A', joinedToPrevious: false, turnouts: [] }],
     settings: { aspects: 3, turnoutNotLined: 'stop', approachLighting: 'alwaysLit', signalType: 'searchlightTwoLed' },
     signals: [{
-      signalId: 'sig-1', name: signalName, protectedBlock: 'block:a', channelId: 'ch-1',
+      signalId: 'sig-1', name: signalName, run: 'withList', protectedBlock: 'block:a', channelId: 'ch-1',
       resources: { nodeKey: '020157000001', mast: 1, trackCircuits: [] },
     }],
   };

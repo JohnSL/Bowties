@@ -830,6 +830,7 @@ mod tests {
                 .collect(),
         };
         let compiled = compile_block_signals(&CompileInput {
+            layout: Default::default(),
             line,
             wiring: vec![SignalWiring { signal_id, node_key: NODE.into(), pins: [(SignalLamp::Stop, 3), (SignalLamp::Clear, 1)].into() }],
             hardware: SignalHardwareFacts { hosts: vec![host] },
@@ -867,6 +868,7 @@ mod tests {
         record.signals.push(SignalRecord {
             signal_id: "s".into(),
             name: "S".into(),
+            run: crate::signaling::SignalRun::WithList,
             protected_block: "b".into(),
             channel_id: "c".into(),
             resources: SignalResources { node_key: NODE.into(), mast, track_circuits: vec![] },

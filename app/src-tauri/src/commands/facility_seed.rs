@@ -210,6 +210,7 @@ mod tests {
                 signals: vec![SignalRecord {
                     signal_id: "sig-a".into(),
                     name: "Main 1 West".into(),
+                    run: bowties_core::signaling::SignalRun::WithList,
                     protected_block: "blk-1".into(),
                     channel_id: "ch-sig-a".into(),
                     resources: SignalResources { node_key: BOARD.into(), mast: 1, track_circuits: vec![] },

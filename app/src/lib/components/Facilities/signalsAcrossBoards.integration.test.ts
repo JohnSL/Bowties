@@ -83,8 +83,8 @@ async function stageTwoBoardFacility() {
       { signalId: 's2', nodeKey: EAST, pins: { stop: 1, clear: 2 } },
     ],
     signals: [
-      { signalId: 's1', name: 'Signal West', protectedBlock: 'b1' },
-      { signalId: 's2', name: 'Signal East', protectedBlock: 'b2' },
+      { signalId: 's1', name: 'Signal West', run: 'withList', protectedBlock: 'b1' },
+      { signalId: 's2', name: 'Signal East', run: 'withList', protectedBlock: 'b2' },
     ],
   });
   expect(result).toEqual({ ok: true });

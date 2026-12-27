@@ -87,7 +87,7 @@ const SAVED_RECORD = {
   blocks: SAVED_BLOCKS,
   settings: { aspects: 3, turnoutNotLined: 'stop', approachLighting: 'alwaysLit', signalType: 'searchlightTwoLed' },
   signals: [{
-    signalId: 's1', name: 'Cedar East', protectedBlock: 'b1', channelId: 'ch-sig-1',
+    signalId: 's1', name: 'Cedar East', run: 'withList', protectedBlock: 'b1', channelId: 'ch-sig-1',
     resources: { nodeKey: HOST, mast: 1, trackCircuits: [] },
   }],
 };

@@ -71,3 +71,12 @@ describe('TrackDiagram signals mode warning marker', () => {
     expect(container.querySelector('.signal-warning')).toBeNull();
   });
 });
+
+describe('TrackDiagram turned-off boundary', () => {
+  it('labels each ghost signal only "off", without predicting a signal name', () => {
+    render(TrackDiagram, { input: { ...input, mode: 'blocks', movements: 'bothDirections', signals: [] } });
+
+    const ghost = screen.getByRole('button', { name: /Signals between Cedar Hill and Mill curve are off/ });
+    expect([...ghost.querySelectorAll('text')].map((text) => text.textContent)).toEqual(['off', 'off']);
+  });
+});

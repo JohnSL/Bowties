@@ -172,7 +172,7 @@ function absArgs(): Parameters<typeof orch.createBlockSignalsFacility>[0] {
     name: 'Main line',
     line: { facilityId: 'abs-1', facilityName: 'Main line' } as never,
     wiring: [{ signalId: 's1', nodeKey: ABS_NODE, pins: { stop: 1, clear: 2 } }],
-    signals: [{ signalId: 's1', name: 'Signal A', protectedBlock: 'b1' }],
+    signals: [{ signalId: 's1', name: 'Signal A', run: 'withList', protectedBlock: 'b1' }],
   };
 }
 
@@ -222,7 +222,7 @@ describe('createBlockSignalsFacility (Spec 020 / E1a — facilityOrchestrator)',
     });
     expect(facility.slotBindings.signals).toEqual([channel.id]);
     expect(facility.blockSignals?.signals).toEqual([
-      { signalId: 's1', name: 'Signal A', protectedBlock: 'b1', channelId: channel.id, resources: COMPOSED.signalResources[0].resources },
+      { signalId: 's1', name: 'Signal A', run: 'withList', protectedBlock: 'b1', channelId: channel.id, resources: COMPOSED.signalResources[0].resources },
     ]);
     expect(facilitiesStore.logicPlacement).toEqual(COMPOSED.logicPlacement);
     expect(facilitiesStore.collectDeltas()).toContainEqual({ type: 'setLogicPlacement', ...COMPOSED.logicPlacement[0] });
@@ -365,13 +365,13 @@ describe('updateBlockSignalsFacility (Spec 020 / E2a — facilityOrchestrator)',
     } as InformationChannel;
   }
 
-  function updateArgs(over: Partial<Parameters<typeof orch.updateBlockSignalsFacility>[0]> = {}) {
+  function updateArgs(over: Partial<Parameters<typeof orch.updateBlockSignalsFacility>[0]> = {}): Parameters<typeof orch.updateBlockSignalsFacility>[0] {
     return {
       facilityId: 'abs-1',
       name: 'Main line',
       line: NEW_LINE as never,
       wiring: [{ signalId: 's1', nodeKey: ABS_NODE, pins: { stop: 3, clear: 4 } }],
-      signals: [{ signalId: 's1', name: 'Signal A', protectedBlock: 'b1' }],
+      signals: [{ signalId: 's1', name: 'Signal A', run: 'withList', protectedBlock: 'b1' }],
       ...over,
     };
   }
@@ -393,7 +393,7 @@ describe('updateBlockSignalsFacility (Spec 020 / E2a — facilityOrchestrator)',
       blockSignals: {
         ...SAVED_LINE,
         signals: [{
-          signalId: 's1', name: 'Signal A', protectedBlock: 'b1', channelId: 'ch-sig-1',
+          signalId: 's1', name: 'Signal A', run: 'withList', protectedBlock: 'b1', channelId: 'ch-sig-1',
           resources: { nodeKey: ABS_NODE, mast: 9, trackCircuits: [] },
         }],
       },
@@ -422,7 +422,7 @@ describe('updateBlockSignalsFacility (Spec 020 / E2a — facilityOrchestrator)',
   it('renames the facility and a signal channel when their names changed', async () => {
     await orch.updateBlockSignalsFacility(updateArgs({
       name: 'Renamed line',
-      signals: [{ signalId: 's1', name: 'Signal Z', protectedBlock: 'b1' }],
+      signals: [{ signalId: 's1', name: 'Signal Z', run: 'withList', protectedBlock: 'b1' }],
     }));
 
     expect(facilitiesStore.facilities[0].name).toBe('Renamed line');
@@ -450,6 +450,22 @@ describe('updateBlockSignalsFacility (Spec 020 / E2a — facilityOrchestrator)',
     expect(facilitiesStore.collectDeltas().some((d) => d.type === 'setLogicPlacement')).toBe(false);
   });
 
+  it('leaves no unsaved record change when nothing about the signals changed', async () => {
+    vi.mocked(composeBlockSignals).mockResolvedValue({
+      edits: [],
+      signalResources: [{ signalId: 's1', resources: { nodeKey: ABS_NODE, mast: 9, trackCircuits: [] } }],
+      logicPlacement: [SAVED_PLACEMENT],
+      issues: [],
+    } as never);
+
+    const result = await orch.updateBlockSignalsFacility(updateArgs({
+      line: { ...SAVED_LINE, facilityId: 'abs-1' } as never,
+    }));
+
+    expect(result).toEqual({ ok: true });
+    expect(facilitiesStore.collectDeltas().some((d) => d.type === 'setBlockSignalsRecord')).toBe(false);
+  });
+
   it('stages nothing when compose reports issues', async () => {
     const issues = [{ code: 'outputInUse', signalId: 's1', nodeKey: ABS_NODE, detail: 'busy' }];
     vi.mocked(composeBlockSignals).mockResolvedValue({ edits: [], logicPlacement: [], issues, claims: [] } as never);
@@ -472,9 +488,9 @@ describe('updateBlockSignalsFacility (Spec 020 / E2a — facilityOrchestrator)',
         blockSignals: {
           ...SAVED_LINE,
           signals: [
-            { signalId: 's1', name: 'Signal A', protectedBlock: 'b1', channelId: 'ch-sig-1',
+            { signalId: 's1', name: 'Signal A', run: 'withList', protectedBlock: 'b1', channelId: 'ch-sig-1',
               resources: { nodeKey: ABS_NODE, mast: 9, trackCircuits: [] } },
-            { signalId: 's2', name: 'Signal B', protectedBlock: 'b2', channelId: 'ch-sig-2',
+            { signalId: 's2', name: 'Signal B', run: 'withList', protectedBlock: 'b2', channelId: 'ch-sig-2',
               resources: { nodeKey: ABS_NODE, mast: 10, trackCircuits: [] } },
           ],
         },
@@ -533,7 +549,7 @@ describe('updateBlockSignalsFacility (Spec 020 / E2a — facilityOrchestrator)',
 
     const result = await orch.updateBlockSignalsFacility(updateArgs({
       name: 'Renamed line',
-      signals: [{ signalId: 's1', name: 'Signal Z', protectedBlock: 'b1' }],
+      signals: [{ signalId: 's1', name: 'Signal Z', run: 'withList', protectedBlock: 'b1' }],
     }));
 
     expect(result).toMatchObject({ ok: false });
@@ -588,8 +604,8 @@ describe('updateBlockSignalsFacility (Spec 020 / E2a — facilityOrchestrator)',
         { signalId: 's2', nodeKey: ABS_NODE, pins: { stop: 5, approach: 8, clear: 6 } },
       ],
       signals: [
-        { signalId: 's1', name: 'Signal A', protectedBlock: 'b1' },
-        { signalId: 's2', name: 'Signal B', protectedBlock: 'b2' },
+        { signalId: 's1', name: 'Signal A', run: 'withList', protectedBlock: 'b1' },
+        { signalId: 's2', name: 'Signal B', run: 'withList', protectedBlock: 'b2' },
       ],
     }));
 
@@ -620,8 +636,8 @@ describe('updateBlockSignalsFacility (Spec 020 / E2a — facilityOrchestrator)',
         { signalId: 's2', nodeKey: ABS_NODE, pins: { stop: 5, clear: 6 } },
       ],
       signals: [
-        { signalId: 's1', name: 'Signal Z', protectedBlock: 'b1' },
-        { signalId: 's2', name: 'Signal B', protectedBlock: 'b2' },
+        { signalId: 's1', name: 'Signal Z', run: 'withList', protectedBlock: 'b1' },
+        { signalId: 's2', name: 'Signal B', run: 'withList', protectedBlock: 'b2' },
       ],
     }));
 
@@ -675,7 +691,7 @@ describe('removeFacility on Automatic Block Signals (Spec 020 / E2b — facility
         direction: 'bidirectional', movements: 'both', entranceEnd: 'a', exitEnd: 'b',
         blocks: [{ blockId: 'b1' }], settings: {},
         signals: [{
-          signalId: 's1', name: 'Signal A', protectedBlock: 'b1', channelId: 'ch-sig-1',
+          signalId: 's1', name: 'Signal A', run: 'withList', protectedBlock: 'b1', channelId: 'ch-sig-1',
           resources: { nodeKey: ABS_NODE, mast: 9, trackCircuits: [] },
         }],
       },
@@ -843,7 +859,7 @@ describe('removeFacility on Automatic Block Signals (Spec 020 / E2b — facility
         direction: 'eastward', movements: 'oneDirection', entranceEnd: 'a', exitEnd: 'b',
         blocks: blockIds.map((blockId) => ({ blockId })), settings: {},
         signals: [{
-          signalId, name: signalId, protectedBlock: blockIds[0], channelId,
+          signalId, name: signalId, run: 'withList', protectedBlock: blockIds[0], channelId,
           resources: { nodeKey: ABS_NODE, mast, trackCircuits: [mast] },
         }],
       },
@@ -1343,7 +1359,7 @@ describe('previewFacilityRemoval and removeFacility for a Panel (Spec 021 S4 —
           direction: 'bidirectional', movements: 'both', entranceEnd: 'a', exitEnd: 'b',
           blocks: [{ blockId: 'b1' }], settings: {},
           signals: [{
-            signalId: 's1', name: 'Signal A', protectedBlock: 'b1', channelId: 'ch-sig-1',
+            signalId: 's1', name: 'Signal A', run: 'withList', protectedBlock: 'b1', channelId: 'ch-sig-1',
             resources: { nodeKey: ABS_NODE, mast: 9, trackCircuits: [] },
           }],
         },

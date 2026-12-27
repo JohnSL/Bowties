@@ -78,7 +78,7 @@ describe('trackGeometry', () => {
     expect(model.ghosts).toEqual([{
       blockId: 'b',
       between: 'Cedar Hill and Mill curve',
-      signals: [expect.objectContaining({ name: 'Mill curve East', jx: model.joints[1] })],
+      signals: [{ jx: model.joints[1], k: 1, sy: 1 }],
     }]);
   });
 

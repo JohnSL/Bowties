@@ -92,14 +92,16 @@ Only lamps in the current set count for completeness, conflicts and the request.
 
 For each derived signal, in list order for its run:
 
-1. Take the first unclaimed saved signal with the same run whose `protectedBlock` is in this signal's
-   blocks. Keep its ID.
-2. Otherwise derive `signal:<facility>:<entrance block>:<run>`.
-3. If that ID belongs to any saved or already derived signal, add the lowest free number.
+1. Going through this signal's blocks from its entrance, take the first that is the `protectedBlock`
+   of an unclaimed saved signal with the same run. Keep its ID.
+2. After every signal has had step 1, a signal with no ID takes an unclaimed saved signal of the same
+   run whose `protectedBlock` left the list and whose saved joined blocks include one of these.
+3. Otherwise derive `signal:<facility>:<entrance block>:<run>`.
+4. If that ID belongs to any saved or already derived signal, add the lowest free number.
 
 **Default names**: a new signal is named from its entrance block and compass direction, such as
-"B1 East". If another signal in the layout, in this or another facility, saved or already derived, has that name, add the lowest
-free number from 2: "B1 East 2". Saved names and names the modeler typed never change.
+"B1 East". If another signal in the layout, in this or another facility, saved or already derived, has that name (as a signal or signal channel
+name), add the lowest free number from 2: "B1 East 2". Saved names and names the modeler typed never change.
 
 Saved signals nobody claims are removed. Their masts, Track Circuits and Logic are reset, their pins
 become free and their channels are deleted, as today.

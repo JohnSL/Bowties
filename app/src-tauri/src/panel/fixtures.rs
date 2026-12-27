@@ -162,6 +162,7 @@ pub fn abs_facility(id: &str, name: &str, mast: u32) -> Facility {
             signals: vec![SignalRecord {
                 signal_id: "sig-1".into(),
                 name: "Signal".into(),
+                run: bowties_core::signaling::SignalRun::WithList,
                 protected_block: "blk".into(),
                 channel_id: "ch".into(),
                 resources: SignalResources { node_key: BOARD.into(), mast, track_circuits: vec![] },

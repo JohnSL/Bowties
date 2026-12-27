@@ -66,7 +66,7 @@ export function fakePreview(request: BlockSignalsPreviewRequest): BlockSignalsPr
     });
   }
   const signals = chains.flatMap(({ run, governs, groups: chain }) => chain.map((group, index) => {
-    const signalId = `signal:${request.facilityId}:${group[0].blockId}:${governs}`;
+    const signalId = `signal:${request.facilityId}:${group[0].blockId}:${run}`;
     const last = index === chain.length - 1;
     const turnoutIds = group.flatMap((block) => block.turnouts.map((t) => t.turnoutId));
     const treatAsStop = last && run === 'withList' && request.exitEnd.kind === 'treatAsStop';
@@ -438,9 +438,9 @@ export function seedSavedBlockSignals(signalType: 'searchlightTwoLed' | 'searchl
       blocks: [{ blockId: 'block:cedar', name: 'Cedar Hill', joinedToPrevious: false, turnouts: [] }],
       settings: { aspects: 3, turnoutNotLined: 'stop', approachLighting: 'alwaysLit', signalType },
       signals: [{
-        signalId: `signal:${SAVED_FACILITY_ID}:block:cedar:eastward`,
+        signalId: `signal:${SAVED_FACILITY_ID}:block:cedar:withList`,
         name: 'Cedar Hill East',
-        protectedBlock: 'block:cedar',
+        run: 'withList', protectedBlock: 'block:cedar',
         channelId: SAVED_SIGNAL_CHANNEL_ID,
         resources: { nodeKey: SIGNAL_NODE, mast: 1, trackCircuits: [] },
       }],
@@ -457,7 +457,7 @@ export function seedSavedBlockSignals(signalType: 'searchlightTwoLed' | 'searchl
   channelsStore.hydrateBaseline([...blocks, signalChannel]);
   facilitiesStore.hydrateBaseline([facility], [{
     nodeKey: SIGNAL_NODE,
-    groups: [{ facilityId: SAVED_FACILITY_ID, signalId: `signal:${SAVED_FACILITY_ID}:block:cedar:eastward`, first: 1, length: 1 }],
+    groups: [{ facilityId: SAVED_FACILITY_ID, signalId: `signal:${SAVED_FACILITY_ID}:block:cedar:withList`, first: 1, length: 1 }],
   }]);
 }
 

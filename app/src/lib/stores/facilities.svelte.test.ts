@@ -261,7 +261,7 @@ function record(overrides: Partial<BlockSignalsRecord> = {}): BlockSignalsRecord
     blocks: [],
     settings: {},
     signals: [{
-      signalId: 's-1', name: 'Mast 1', protectedBlock: 'b-1', channelId: 'ch-sig',
+      signalId: 's-1', name: 'Mast 1', run: 'withList', protectedBlock: 'b-1', channelId: 'ch-sig',
       resources: { nodeKey: BOARD, mast: 1, trackCircuits: [] },
     }],
     ...overrides,

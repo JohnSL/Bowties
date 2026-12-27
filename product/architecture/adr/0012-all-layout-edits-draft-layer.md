@@ -586,3 +586,25 @@ bus-reported values and their read time. Audit: callers of
 ## 2026-12-26 extension: a rebind's style follows the binding's draft rules (Spec 024 S5)
 
 `channelsStore.rebindChannel` compares the binding and the optional style together. It records nothing when both equal the effective values, drops the pending entry when both return to the saved ones, and the delta carries `style` only when it differs from the saved style. A failed Done restores the old binding and style, and Discard drops the pending entry.
+
+## 2026-12-26 extension: signal identity is run and protected block (Spec 024 S7)
+
+Refines the 2026-11-22 "Saved signal identity wins" rule. A signal is its run
+(with or against the block list) plus the block it protects. Records save `run`;
+a record without it reads `withList`. East and west never enter identity.
+
+- A derived signal keeps the ID of a saved signal of the same run protecting one
+  of its blocks. When joined blocks hold several, the one nearest the entrance
+  in that run's travel order wins, so the saved file's order doesn't matter.
+- After all those matches, a saved signal whose protected block left the block
+  list keeps its ID on the rest of its saved joined group.
+- A new ID is `signal:<facility>:<entrance block>:<run>`, numbered when any
+  saved or derived signal holds it. Saved IDs never change.
+- What the layout knows (saved signals, their boards, block names, names in use)
+  is a separate input to derivation, gathered only by
+  `facility_check::layout_signal_facts`. Callers can't send it or leave it out,
+  so preview, compose and the saved check derive the same signals and names.
+- A default name never repeats a saved signal or signal channel name anywhere in
+  the layout, or a typed name in the request; it gets the lowest free number
+  from 2. Saved and typed names never change. The frontend doesn't predict
+  default names.

@@ -17,7 +17,7 @@ mod panel;
 pub use panel::{lamp_selection, panel_pin_clashes, saved_panel_input, PinClash, SavedPanelEntry, SavedPanelLamp};
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use serde::Serialize;
 
@@ -38,7 +38,7 @@ use crate::signaling::detection::block_occupancy_events;
 use crate::signaling::emit::{emit_block_signals, BlockSignalsEmitInput, NextSignalEmit, SignalEmit};
 use crate::signaling::slots::node_slot_facts;
 use crate::signaling::{
-    derive_line_signals, BlockSignalsRequest, NextSignal, SavedSignalBoard, SavedSignalIdentity, SignalPreview,
+    derive_line_signals, signal_blocks, BlockSignalsRequest, LayoutSignalFacts, NextSignal, SavedSignalBoard, SavedSignalIdentity, SignalPreview,
 };
 
 /// Why a saved facility's expectations could not be built.
@@ -124,12 +124,23 @@ pub fn saved_signals_from_layout(layout: &LayoutState, facility_id: &str) -> Vec
         .find(|f| f.facility_id == facility_id)
         .and_then(|f| f.block_signals.as_ref())
         .map(|record| {
+            let groups: Vec<Vec<&String>> = signal_blocks(&record.blocks)
+                .into_iter()
+                .map(|group| group.into_iter().map(|i| &record.blocks[i].block_id).collect())
+                .collect();
             record
                 .signals
                 .iter()
                 .map(|s| SavedSignalIdentity {
                     signal_id: s.signal_id.clone(),
                     protected_block: s.protected_block.clone(),
+                    run: s.run.clone(),
+                    name: s.name.clone(),
+                    signal_block: groups
+                        .iter()
+                        .find(|group| group.contains(&&s.protected_block))
+                        .map(|group| group.iter().copied().cloned().collect())
+                        .unwrap_or_default(),
                 })
                 .collect()
         })
@@ -151,6 +162,50 @@ pub fn saved_signal_boards_from_layout(layout: &LayoutState, facility_id: &str) 
             })
         })
         .collect()
+}
+
+/// The one gathering of what signal derivation reads from the effective layout
+/// (drafts included) for the facility a request names.
+pub fn layout_signal_facts(layout: &LayoutState, facility_id: &str) -> LayoutSignalFacts {
+    LayoutSignalFacts {
+        saved_signals: saved_signals_from_layout(layout, facility_id),
+        signal_boards: saved_signal_boards_from_layout(layout, facility_id),
+        block_names: layout
+            .effective_channels()
+            .channels
+            .iter()
+            .filter(|c| c.role == ChannelRole::BlockOccupancy)
+            .map(|c| (c.id.clone(), c.name.clone()))
+            .collect(),
+        signal_names_in_use: signal_names_in_use(layout, facility_id),
+    }
+}
+
+/// Signal names held outside `facility_id`: the saved signals of other
+/// facilities and every signal channel that is not one of its own.
+fn signal_names_in_use(layout: &LayoutState, facility_id: &str) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    let mut own_channels = HashSet::new();
+    for facility in &layout.effective_facilities().facilities {
+        let Some(record) = facility.block_signals.as_ref() else {
+            continue;
+        };
+        if facility.facility_id == facility_id {
+            own_channels.extend(record.signals.iter().map(|s| s.channel_id.as_str()));
+        } else {
+            names.extend(record.signals.iter().map(|s| s.name.clone()));
+        }
+    }
+    names.extend(
+        layout
+            .effective_channels()
+            .channels
+            .iter()
+            .filter(|c| matches!(c.binding, ChannelBinding::SignalLccOutputs { .. }))
+            .filter(|c| !own_channels.contains(c.id.as_str()))
+            .map(|c| c.name.clone()),
+    );
+    names
 }
 
 /// The pin one lamp of a signal uses on its board: a lamp shows one only when
@@ -202,8 +257,8 @@ pub struct SavedSignalWiring {
 }
 
 /// The one mapping from a saved Automatic Block Signals record and its channel
-/// bindings to compile input: the Line (without `saved_signals`, which the
-/// compile fills from the layout) and the wiring of each signal whose channel is
+/// bindings to compile input: the Line (the saved signals themselves are
+/// [`layout_signal_facts`]) and the wiring of each signal whose channel is
 /// bound to `signalLccOutputs`. The board owns the pins: each lamp's pin is
 /// read from the effective tree of the signal's recorded mast
 /// ([`signal_lamps`]), settled on one pin or none. A signal with no such
@@ -236,8 +291,6 @@ pub fn saved_block_signals_input(
         signal_names: record.signals.iter().map(|s| (s.signal_id.clone(), s.name.clone())).collect(),
         release: Vec::new(),
         bindings: Vec::new(),
-        saved_signals: Vec::new(),
-        signal_boards: Vec::new(),
     };
     let channels = &layout.effective_channels().channels;
     let wiring = record
@@ -328,9 +381,8 @@ fn compile_block_signals_record(
     facility: &Facility,
     record: &BlockSignalsRecord,
 ) -> Result<(Vec<NodeConfigEdit>, Vec<(String, String)>), Unchecked> {
-    let (mut line, wiring) = saved_block_signals_input(layout, &facility.facility_id)?;
-    line.saved_signals = saved_signals_from_layout(layout, &facility.facility_id);
-    let signals = derive_line_signals(&line);
+    let (line, wiring) = saved_block_signals_input(layout, &facility.facility_id)?;
+    let signals = derive_line_signals(&line, &layout_signal_facts(layout, &facility.facility_id));
     if let Some((_, _, detail)) = scope_issues(&line, &signals).first() {
         return unchecked(CannotCheckReason::UnsupportedScope, *detail);
     }

@@ -80,7 +80,7 @@ fn wiring_facts_from_layout(
     profiles: &HashMap<String, Option<StructureProfile>>,
     request: &PanelWiringFactsRequest,
 ) -> Result<PanelWiringFactsResponse, String> {
-    let facts = proposal_facts_from_layout(layout, profiles, &request.release);
+    let facts = proposal_facts_from_layout(layout, profiles, None, &request.release);
     let wanted: Option<Vec<NodeKey>> = request
         .node_keys
         .as_ref()
@@ -168,7 +168,7 @@ fn compose_from_layout(
     profiles: &HashMap<String, Option<StructureProfile>>,
     request: ComposePanelRequest,
 ) -> Result<ComposePanelResponse, String> {
-    let facts = proposal_facts_from_layout(layout, profiles, &request.release);
+    let facts = proposal_facts_from_layout(layout, profiles, None, &request.release);
     if !facts.release_issues.is_empty() {
         return Ok(ComposePanelResponse {
             edits: Vec::new(),

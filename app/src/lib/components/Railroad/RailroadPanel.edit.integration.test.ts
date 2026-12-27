@@ -365,8 +365,8 @@ describe('Release a pin used outside Bowties (E2c-T1)', () => {
 });
 
 describe('Add a second block to a saved facility (E3-T1)', () => {
-  const FIRST_SIGNAL_ID = `signal:${SAVED_FACILITY_ID}:block:cedar:eastward`;
-  const SECOND_SIGNAL_ID = `signal:${SAVED_FACILITY_ID}:block:mill:eastward`;
+  const FIRST_SIGNAL_ID = `signal:${SAVED_FACILITY_ID}:block:cedar:withList`;
+  const SECOND_SIGNAL_ID = `signal:${SAVED_FACILITY_ID}:block:mill:withList`;
   const LINK_ADDRESS_EDIT = {
     nodeKey: SIGNAL_NODE,
     space: 253,
@@ -471,7 +471,7 @@ describe('Add a second block to a saved facility (E3-T1)', () => {
 
 describe('Change a saved two-LED facility to three pins (Spec 024 / S5)', () => {
   const PANEL_ID = 'p-fascia';
-  const SIGNAL_ID = `signal:${SAVED_FACILITY_ID}:block:cedar:eastward`;
+  const SIGNAL_ID = `signal:${SAVED_FACILITY_ID}:block:cedar:withList`;
   /** The fake layout check: the board's lamp pins, and whether pin 8 is also the Panel's. */
   let boardPins: Array<{ lamp: string; pin: number }>;
   let clash: boolean;
@@ -632,7 +632,7 @@ describe('Change a saved two-LED facility to three pins (Spec 024 / S5)', () => 
 });
 
 describe('An outside change to a saved three-LED signal\'s Approach pin (Spec 024 / S5)', () => {
-  const SIGNAL_ID = `signal:${SAVED_FACILITY_ID}:block:cedar:eastward`;
+  const SIGNAL_ID = `signal:${SAVED_FACILITY_ID}:block:cedar:withList`;
   const drift = {
     nodeKey: SIGNAL_NODE, path: 'seg:0/elem:0', space: 253, offset: '0x00000010', elementPath: ['seg:0', 'elem:0'],
     kind: 'valueBreaksRule' as const, effectiveValue: '4', rule: { kind: 'fixed' as const, value: '2' },

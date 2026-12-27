@@ -47,16 +47,19 @@ export interface TrackInput {
   endLabels: { start: string | null; end: string | null };
 }
 
-export interface DrawnSignal {
-  /** Present for a real signal; absent for a ghost. */
-  signalId?: string;
-  name: string;
+/** Where a signal mark stands; all a ghost has, since it has no signal or name. */
+export interface SignalPosition {
   /** Joint x the signal stands at. */
   jx: number;
   /** +1 when the signal faces list order, -1 against it. */
   k: 1 | -1;
   /** +1 below the track (eastward signals), -1 above (westward). */
   sy: 1 | -1;
+}
+
+export interface DrawnSignal extends SignalPosition {
+  signalId: string;
+  name: string;
 }
 
 export interface DrawnTurnout {
@@ -83,8 +86,8 @@ export interface TrackModel {
   shade: { x0: number; x1: number } | null;
   blocks: Array<{ blockId: string; name: string; cx: number }>;
   turnouts: DrawnTurnout[];
-  signals: Array<DrawnSignal & { signalId: string; selected: boolean; issueCount: number; warned: boolean; protects: string }>;
-  ghosts: Array<{ blockId: string; between: string; signals: DrawnSignal[] }>;
+  signals: Array<DrawnSignal & { selected: boolean; issueCount: number; warned: boolean; protects: string }>;
+  ghosts: Array<{ blockId: string; between: string; signals: SignalPosition[] }>;
   ends: Array<{ end: 'start' | 'end'; cx: number; label: string | null }>;
   arrows: { west: boolean; east: boolean };
   /** Room under signal names for a "to resolve" line on the Aspects page. */
@@ -96,11 +99,6 @@ const GAP = 5;
 
 function opposite(direction: TravelDirection): TravelDirection {
   return direction === 'eastward' ? 'westward' : 'eastward';
-}
-
-/** The default name core gives a signal, used for ghosts that have no signal. */
-export function defaultSignalName(blockName: string, governs: TravelDirection): string {
-  return `${blockName} ${governs === 'eastward' ? 'East' : 'West'}`;
 }
 
 /** Signal blocks as lists of block indexes, in list order. */
@@ -214,14 +212,12 @@ export function buildTrackModel(input: TrackInput): TrackModel {
   const ghosts = blocksMode
     ? blocks.flatMap((block, index) => {
       if (index === 0 || !block.joinedToPrevious) return [];
-      const ghostSignals: DrawnSignal[] = [{
-        name: defaultSignalName(block.name, direction), jx: joints[index], k: 1, sy: direction === 'eastward' ? 1 : -1,
+      const ghostSignals: SignalPosition[] = [{
+        jx: joints[index], k: 1, sy: direction === 'eastward' ? 1 : -1,
       }];
       if (both) {
         const back = opposite(direction);
-        ghostSignals.push({
-          name: defaultSignalName(blocks[index - 1].name, back), jx: joints[index], k: -1, sy: back === 'eastward' ? 1 : -1,
-        });
+        ghostSignals.push({ jx: joints[index], k: -1, sy: back === 'eastward' ? 1 : -1 });
       }
       return [{ blockId: block.blockId, between: `${blocks[index - 1].name} and ${block.name}`, signals: ghostSignals }];
     })

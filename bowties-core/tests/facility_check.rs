@@ -9,6 +9,7 @@ use std::path::PathBuf;
 
 use bowties_core::facility_check::{
     compile_saved_facility, saved_block_signals_input, saved_panel_input, saved_signal_boards_from_layout, signal_board_pins_by_channel, CannotCheckReason, SavedFacilityCompile,
+    saved_signals_from_layout, layout_signal_facts,
     SavedPanelEntry, SavedPanelLamp, SavedSignalWiring,
 };
 use bowties_core::layout::channels::{
@@ -21,7 +22,7 @@ use bowties_core::layout::facilities::{
 use bowties_core::panel::compiler::{
     compile_panel, PanelBoardFacts, PanelCompileInput, PanelLampRequest, PanelRowAssignment,
 };
-use bowties_core::signaling::{OutputFacility, SignalOutput, SignalOutputOwner};
+use bowties_core::signaling::{derive_line_signals, LayoutSignalFacts, OutputFacility, SignalOutput, SignalOutputOwner};
 use bowties_core::signaling::lamp_set::SignalLamp;
 use bowties_core::layout::io::LayoutDirectoryReadData;
 use bowties_core::layout::manifest::LayoutManifest;
@@ -102,6 +103,7 @@ fn record() -> BlockSignalsRecord {
             SignalRecord {
                 signal_id: "sig-a".into(),
                 name: "Main 1 West".into(),
+                run: bowties_core::signaling::SignalRun::WithList,
                 protected_block: "blk-1".into(),
                 channel_id: "ch-sig-a".into(),
                 resources: SignalResources { node_key: BOARD.into(), mast: 1, track_circuits: vec![1] },
@@ -109,6 +111,7 @@ fn record() -> BlockSignalsRecord {
             SignalRecord {
                 signal_id: "sig-b".into(),
                 name: "Main 2 West".into(),
+                run: bowties_core::signaling::SignalRun::WithList,
                 protected_block: "blk-2".into(),
                 channel_id: "ch-sig-b".into(),
                 resources: SignalResources { node_key: BOARD.into(), mast: 2, track_circuits: vec![] },
@@ -199,10 +202,10 @@ fn produced_edits(result: SavedFacilityCompile) -> Vec<NodeConfigEdit> {
 
 /// The proposal compiler over the equivalent input, with the board as the layout holds it.
 fn proposal_compile(layout: &LayoutState) -> bowties_core::signaling::compiler::CompiledBlockSignals {
-    let (mut line, wiring) = saved_block_signals_input(layout, FACILITY).expect("saved input maps");
-    line.saved_signals = vec![
-        SavedSignalIdentity { signal_id: "sig-a".into(), protected_block: "blk-1".into() },
-        SavedSignalIdentity { signal_id: "sig-b".into(), protected_block: "blk-2".into() },
+    let (line, wiring) = saved_block_signals_input(layout, FACILITY).expect("saved input maps");
+    let saved_signals = vec![
+        SavedSignalIdentity { signal_id: "sig-a".into(), protected_block: "blk-1".into(), run: Default::default(), signal_block: vec![], name: String::new() },
+        SavedSignalIdentity { signal_id: "sig-b".into(), protected_block: "blk-2".into(), run: Default::default(), signal_block: vec![], name: String::new() },
     ];
     let trees = effective_trees(layout);
     let profile: StructureProfile = serde_yaml_ng::from_str(PROFILE).expect("profile parses");
@@ -210,6 +213,7 @@ fn proposal_compile(layout: &LayoutState) -> bowties_core::signaling::compiler::
     let hardware = signal_hardware_facts(&trees, &profiles);
     compile_block_signals(&CompileInput {
         line,
+        layout: LayoutSignalFacts { saved_signals, ..Default::default() },
         wiring: wiring
             .iter()
             .map(|w| SignalWiring {
@@ -431,8 +435,6 @@ fn the_saved_mapping_is_the_line_and_wiring_the_editor_builds() {
         ]),
         release: vec![],
         bindings: vec![],
-        saved_signals: vec![],
-        signal_boards: vec![],
     };
     assert_eq!(serde_json::to_value(&line).unwrap(), serde_json::to_value(&expected_line).unwrap());
     assert_eq!(
@@ -1412,5 +1414,50 @@ mod lamp_sets_by_type {
         let outside = ReleaseRequest { node_key: BOARD.into(), owner: SignalOutputOwner::Mast(3) };
         assert_eq!(approach_claimants(&[]), (Some(approach.clone()), 2), "row 7 and mast 3 share pin 9");
         assert_eq!(approach_claimants(&[outside]), (Some(approach), 1));
+    }
+}
+
+#[test]
+fn a_saved_joined_signal_block_keeps_its_signal_when_its_entrance_is_removed() {
+    let mut joined = record();
+    joined.blocks[1].joined_to_previous = true;
+    joined.signals.truncate(1);
+    let layout = layout_of(channels(), board_tree(), FacilitiesDocument::new(vec![facility(joined)]));
+    let request = BlockSignalsRequest {
+        facility_id: FACILITY.into(),
+        blocks: vec![block("blk-2", "Main 2")],
+        ..Default::default()
+    };
+    let facts = LayoutSignalFacts {
+        saved_signals: saved_signals_from_layout(&layout, FACILITY),
+        ..Default::default()
+    };
+    assert_eq!(derive_line_signals(&request, &facts)[0].signal_id, "sig-a");
+}
+
+#[test]
+fn the_layouts_signal_names_in_use_leave_out_the_facilitys_own() {
+    let mut other = facility(record());
+    other.facility_id = "abs-other".into();
+    other.block_signals.as_mut().unwrap().signals[0].name = "Other saved".into();
+    other.block_signals.as_mut().unwrap().signals[1].name = "Other saved too".into();
+    for (i, signal) in other.block_signals.as_mut().unwrap().signals.iter_mut().enumerate() {
+        signal.channel_id = format!("ch-other-{i}");
+    }
+    let mut all = channels();
+    all.push(InformationChannel { id: "ch-loose".into(), name: "Renamed channel".into(), ..all[2].clone() });
+    all.iter_mut().find(|c| c.id == "ch-sig-a").unwrap().name = "Own channel".into();
+    let layout = layout_of(all, board_tree(), FacilitiesDocument::new(vec![facility(record()), other]));
+
+    let facts = layout_signal_facts(&layout, FACILITY);
+    let saved: Vec<_> = facts.saved_signals.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(saved, ["Main 1 West", "Main 2 West"]);
+    let in_use = facts.signal_names_in_use;
+
+    for name in ["Other saved", "Other saved too", "Renamed channel"] {
+        assert!(in_use.contains(name), "{name}: {in_use:?}");
+    }
+    for name in ["Main 1 West", "Main 2 West", "Own channel"] {
+        assert!(!in_use.contains(name), "{name}: {in_use:?}");
     }
 }

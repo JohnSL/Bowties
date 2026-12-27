@@ -45,7 +45,7 @@ interface BlockSignalsPreview {
 - `signals[].lamps[].lamp` uses `SignalLamp`. `signals[].lamps[].savedPin` is removed (S2 decision D2).
 - `outputHosts[].style` becomes `outputHosts[].styles`, a list of style IDs. The appearance map is removed
   from it and from `signals[].display`; `lampSets` replaces both.
-- The backend still fills the saved signals from the layout, now with their `run`. Callers don't send it.
+- `savedSignals` and `signalBoards` leave the request. The backend gathers them, with block names and names in use, as a separate core input (S7). Callers can't send them.
 
 ## `compose_block_signals`
 
@@ -64,7 +64,7 @@ interface BlockSignalsPreview {
 2. A missing pin for a needed lamp returns `wiringMissing` with no edits.
 3. A pin sent for a lamp the type doesn't use is ignored.
 4. All `signalId` values in a response are unique.
-5. A default signal name never repeats another signal's name in the layout, including other facilities' signals.
+5. A default signal name never repeats a signal or signal channel name in the layout, including other facilities'.
 
 ## `get_facility_edit_seed`
 

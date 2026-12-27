@@ -302,7 +302,7 @@ function signalPreview(): BlockSignalsPreview {
   return {
     ...preview(),
     outputHosts: [HOST],
-    signals: [{ signalId: 's1', name: 'Signal 1', protectedBlockIds: ['block:cedar'] } as never],
+    signals: [{ signalId: 's1', name: 'Signal 1', run: 'withList', protectedBlockIds: ['block:cedar'] } as never],
   };
 }
 
@@ -501,8 +501,22 @@ describe('blockSignalsEditor compose check and Done (E1a B11b)', () => {
     expect(store.open).toBe(false);
     const facility = facilitiesStore.facilities.find((f) => f.facilityId === facilityId)!;
     expect(facility.name).toBe('Main line');
-    expect(facility.blockSignals?.signals).toMatchObject([{ signalId: 's1', name: 'Signal 1', protectedBlock: 'block:cedar' }]);
+    expect(facility.blockSignals?.signals).toMatchObject([{ signalId: 's1', name: 'Signal 1', run: 'withList', protectedBlock: 'block:cedar' }]);
     expect(effectiveNodeStore.isDirty).toBe(true);
+  });
+
+  it('on Done saves which way along the list each signal runs', async () => {
+    previewBlockSignalsMock.mockImplementation(async () => {
+      const preview = signalPreview();
+      return { ...preview, signals: preview.signals.map((signal) => ({ ...signal, run: 'againstList' as const })) };
+    });
+    await wireSignal();
+    const facilityId = store.facilityId;
+
+    await finishBlockSignalsEditor();
+
+    const facility = facilitiesStore.facilities.find((f) => f.facilityId === facilityId)!;
+    expect(facility.blockSignals?.signals.map((signal) => signal.run)).toEqual(['againstList']);
   });
 
   it('on Done with issues keeps the editor open and shows them', async () => {
@@ -556,7 +570,7 @@ describe('blockSignalsEditor edit mode (E2a B5b)', () => {
       blocks: [{ blockId: 'block:cedar', name: 'Cedar Hill', joinedToPrevious: false, turnouts: [] }],
       settings: { aspects: 3, turnoutNotLined: 'restricting', approachLighting: 'alwaysLit', signalType: 'searchlightTwoLed' },
       signals: [{
-        signalId: 's1', name: 'Saved signal', protectedBlock: 'block:cedar', channelId: 'ch-sig-1',
+        signalId: 's1', name: 'Saved signal', run: 'withList', protectedBlock: 'block:cedar', channelId: 'ch-sig-1',
         resources: { nodeKey: HOST.nodeKey, mast: 9, trackCircuits: [] },
       }],
     },
@@ -688,7 +702,7 @@ describe('blockSignalsEditor edit mode (E2a B5b)', () => {
     getFacilityEditSeedMock.mockResolvedValue({ ...seed, line: { ...seed.line, settings } });
     previewBlockSignalsMock.mockImplementation(async () => ({
       ...signalPreview(),
-      signals: [{ signalId: 's1', name: 'Saved signal', protectedBlockIds: ['block:cedar'] } as never],
+      signals: [{ signalId: 's1', name: 'Saved signal', run: 'withList', protectedBlockIds: ['block:cedar'] } as never],
     }));
     composeBlockSignalsMock.mockResolvedValue({
       edits: [], logicPlacement: [], issues: [], style: 'three-lamp-signal',
@@ -825,7 +839,7 @@ describe('blockSignalsEditor previews and checks started out of order (Spec 024 
     ...signalPreview(),
     signals: [
       ...signalPreview().signals,
-      { signalId: 's2', name: 'Signal 2', protectedBlockIds: ['block:mill'] } as never,
+      { signalId: 's2', name: 'Signal 2', run: 'withList', protectedBlockIds: ['block:mill'] } as never,
     ],
   });
 
@@ -936,7 +950,7 @@ describe('blockSignalsEditor previews and checks started out of order (Spec 024 
     await navigateBlockSignalsEditor('wiring');
     expect(composeBlockSignalsMock).not.toHaveBeenCalled();
     expect(store.canFinish).toBe(false);
-    slow.resolve({ ...signalPreview(), signals: [{ signalId: 's1', name: 'Renamed', protectedBlockIds: ['block:cedar'] } as never] });
+    slow.resolve({ ...signalPreview(), signals: [{ signalId: 's1', name: 'Renamed', run: 'withList', protectedBlockIds: ['block:cedar'] } as never] });
     await renaming;
     expect(composeBlockSignalsMock).toHaveBeenCalledTimes(1);
 

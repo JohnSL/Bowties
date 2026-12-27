@@ -24,7 +24,7 @@ use bowties_core::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::{index_effective_trees, occupancy_events, proposal_facts_from_layout, saved_signals_from_layout};
+use super::{index_effective_trees, occupancy_events, proposal_facts_from_layout};
 use crate::state::AppState;
 
 #[derive(Debug, Clone, Deserialize)]
@@ -72,16 +72,11 @@ pub async fn compose(
 fn compose_from_layout(
     layout: &LayoutState,
     profiles: &HashMap<String, Option<StructureProfile>>,
-    mut request: ComposeBlockSignalsRequest,
+    request: ComposeBlockSignalsRequest,
 ) -> Result<ComposeBlockSignalsResponse, String> {
-    request.line.saved_signals = request
-        .facility_id
-        .as_deref()
-        .map(|id| saved_signals_from_layout(layout, id))
-        .unwrap_or_default();
     // Named releases are applied inside the facts, so the pin owners, slot
     // facts and free-slot pick below all see the released configuration.
-    let facts = proposal_facts_from_layout(layout, profiles, &request.release);
+    let facts = proposal_facts_from_layout(layout, profiles, Some(&request.line.facility_id), &request.release);
     let claimed = claimed_slots_from_facilities(
         layout.effective_facilities(),
         layout.effective_channels(),
@@ -131,6 +126,7 @@ fn compose_from_layout(
     let style = request.line.settings.signal_type.lamp_set().style_id().to_string();
     let compiled = compile_block_signals(&CompileInput {
         line: request.line,
+        layout: facts.signals.clone(),
         wiring: request.wiring,
         hardware: facts.hardware.clone(),
         nodes,
@@ -205,7 +201,7 @@ pub fn compose_removal_from_layout(
         return Err(format!("No facility '{facility_id}' is saved."));
     }
     let claimed = facility_claimed_slots(doc, layout.effective_channels(), facility_id);
-    let facts = proposal_facts_from_layout(layout, profiles, &[]);
+    let facts = proposal_facts_from_layout(layout, profiles, Some(facility_id), &[]);
 
     let trees = index_effective_trees(&facts, claimed.iter().map(|c| &c.node_key))?;
     let indexes: HashMap<String, LeafPathIndex<'_>> =
@@ -331,7 +327,7 @@ mod tests {
         let mut facility = abs_facility("abs-1", "Main", 1);
         facility.block_signals.as_mut().unwrap().settings.signal_type = SignalType::SearchlightThreeLed;
         let owners = |tree: &NodeConfigTree| {
-            let facts = proposal_facts_from_layout(&layout(tree.clone(), vec![], vec![]), &profiles(), &[]);
+            let facts = proposal_facts_from_layout(&layout(tree.clone(), vec![], vec![]), &profiles(), Some("abs-1"), &[]);
             [3usize, 5, 1].map(|pin| facts.hardware.hosts[0].outputs[pin - 1].owner)
         };
         assert_eq!(owners(&tree), [Some(SignalOutputOwner::Mast(1)); 3]);
@@ -356,13 +352,24 @@ mod tests {
 
     /// A layout with one detected block and a free Signal LCC, and a line over that block.
     fn detected_line(signal_type: SignalType) -> (LayoutState, BlockSignalsRequest, String) {
+        detected_line_beside(signal_type, vec![], vec![])
+    }
+
+    /// [`detected_line`] in a layout that already holds other channels and facilities.
+    fn detected_line_beside(
+        signal_type: SignalType,
+        other_channels: Vec<InformationChannel>,
+        others: Vec<Facility>,
+    ) -> (LayoutState, BlockSignalsRequest, String) {
         // The recipe reads the mast's set-aspect events, so Mast 1 needs them.
         let mut tree = signal_lcc_tree();
         for rule in 1..=3u8 {
             let value = ConfigValue::EventId { bytes: [2, 0, 0, 0, 0, 0, 1, rule], hex: String::new() };
             set_value(&mut tree, &format!("Rule to Aspect/Mast[1]/Rule[{rule}]/set aspect"), value);
         }
-        let mut layout = layout(tree, vec![detected_block()], vec![]);
+        let mut channels = vec![detected_block()];
+        channels.extend(other_channels);
+        let mut layout = layout(tree, channels, others);
         layout.record_captured(
             NodeKey::parse("05010101FF01").unwrap(),
             CapturedNode { tree: Some(detected_block_tree()), ..Default::default() },
@@ -413,6 +420,71 @@ mod tests {
     }
 
     #[test]
+    fn preview_and_compose_name_signals_from_the_blocks_current_name() {
+        let (layout, mut line, signal_id) = detected_line(SignalType::SearchlightThreeLed);
+        // The list still holds the block's name from before the layout renamed it "West Yard".
+        line.blocks[0].name = "Old Yard".into();
+        let facts = proposal_facts_from_layout(&layout, &profiles(), Some(&line.facility_id), &[]);
+        let previewed = propose(&facts, line.clone()).unwrap().signals[0].name.clone();
+        assert_eq!(previewed, "West Yard East");
+
+        let request = ComposeBlockSignalsRequest {
+            facility_id: None,
+            line,
+            wiring: vec![SignalWiring { signal_id, node_key: BOARD.into(), pins: three_pins() }],
+            release: vec![],
+        };
+        let out = compose_from_layout(&layout, &profiles(), request).unwrap();
+
+        assert!(out.issues.is_empty(), "{:?}", out.issues);
+        let texts = written_texts(&out.edits);
+        assert!(texts.iter().any(|t| t.contains(&previewed)), "{texts:?}");
+        assert!(!texts.iter().any(|t| t.contains("Old Yard")), "{texts:?}");
+    }
+
+    #[test]
+    fn a_default_name_used_elsewhere_in_the_layout_is_numbered_in_preview_and_on_the_board() {
+        // Another facility saved "West Yard East", and a signal channel was renamed "West Yard East 2".
+        let mut other = abs_facility("abs-1", "Main", 4);
+        other.block_signals.as_mut().unwrap().signals[0].name = "West Yard East".into();
+        let renamed = InformationChannel {
+            id: "ch-renamed".into(),
+            name: "West Yard East 2".into(),
+            role: ChannelRole::SignalIndication,
+            binding: ChannelBinding::SignalLccOutputs { node_key: BOARD_B.into() },
+            ..detected_block()
+        };
+        let (layout, line, signal_id) =
+            detected_line_beside(SignalType::SearchlightThreeLed, vec![renamed], vec![other]);
+
+        let facts = proposal_facts_from_layout(&layout, &profiles(), Some(&line.facility_id), &[]);
+        assert_eq!(propose(&facts, line.clone()).unwrap().signals[0].name, "West Yard East 3");
+
+        let request = ComposeBlockSignalsRequest {
+            facility_id: None,
+            line,
+            wiring: vec![SignalWiring { signal_id, node_key: BOARD.into(), pins: three_pins() }],
+            release: vec![],
+        };
+        let out = compose_from_layout(&layout, &profiles(), request).unwrap();
+
+        assert!(out.issues.is_empty(), "{:?}", out.issues);
+        let texts = written_texts(&out.edits);
+        assert!(texts.iter().any(|t| t == "West Yard East 3"), "{texts:?}");
+    }
+
+    /// Every text value the edits write to the boards.
+    fn written_texts(edits: &[ResolvedEdit]) -> Vec<String> {
+        edits
+            .iter()
+            .filter_map(|e| match &e.value {
+                ResolvedValue::Config(ConfigValue::String { value }) => Some(value.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
     fn a_style_sent_in_a_preview_binding_is_ignored() {
         let (layout, line, signal_id) = detected_line(SignalType::SearchlightThreeLed);
         let mut json = serde_json::to_value(&line).unwrap();
@@ -425,7 +497,7 @@ mod tests {
         }]);
         let line: BlockSignalsRequest = serde_json::from_value(json).expect("an old caller still parses");
 
-        let facts = proposal_facts_from_layout(&layout, &profiles(), &[]);
+        let facts = proposal_facts_from_layout(&layout, &profiles(), Some(&line.facility_id), &[]);
         let preview = propose(&facts, line).unwrap();
 
         assert!(preview.issues.is_empty(), "{:?}", preview.issues);
@@ -439,7 +511,7 @@ mod tests {
         let layout = layout(tree, vec![lamp_channel("lamp-2", 2)], vec![panel_facility("pnl-1", "Yard Panel", &["lamp-2"])]);
         let release = vec![ReleaseRequest { node_key: BOARD.into(), owner: SignalOutputOwner::DirectLamp(2) }];
 
-        let facts = proposal_facts_from_layout(&layout, &profiles(), &release);
+        let facts = proposal_facts_from_layout(&layout, &profiles(), Some("abs-new"), &release);
         let host = &facts.hardware.hosts[0];
         assert_eq!(host.outputs[2].facility.as_ref().map(|f| f.facility_id.as_str()), Some("pnl-1"));
 
@@ -572,6 +644,7 @@ mod tests {
                 .map(|(signal, (block, ..))| SignalRecord {
                     signal_id: signal.signal_id.clone(),
                     name: signal.name.clone(),
+                    run: signal.run.clone(),
                     protected_block: (*block).into(),
                     channel_id: format!("{id}:{block}"),
                     resources: out
@@ -681,7 +754,7 @@ mod tests {
 
         /// The pins each facility's configuration drives, by board and pin.
         fn pin_owners(&self) -> Vec<(usize, u32, String)> {
-            let facts = proposal_facts_from_layout(&self.layout(), &profiles(), &[]);
+            let facts = proposal_facts_from_layout(&self.layout(), &profiles(), None, &[]);
             assert_eq!(facts.hardware.hosts.len(), 2);
             let mut owners = Vec::new();
             for host in &facts.hardware.hosts {

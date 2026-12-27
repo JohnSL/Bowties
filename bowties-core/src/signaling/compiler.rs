@@ -24,7 +24,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{
-    project_signal_binding, ApproachLighting, BlockSignalsRequest, EntranceEnd, ExitEnd, Movements,
+    project_signal_binding, ApproachLighting, BlockSignalsRequest, EntranceEnd, ExitEnd, LayoutSignalFacts, Movements,
     NextSignal, ProposalIssue, SignalBindingSelection, SignalHardwareFacts, SignalOutputOwner, SignalPreview,
 };
 use crate::layout::channels::{ChannelBinding, ChannelRole};
@@ -213,6 +213,9 @@ impl SignalWiring {
 #[serde(rename_all = "camelCase")]
 pub struct CompileInput {
     pub line: BlockSignalsRequest,
+    /// What the effective layout knows about this Line's signals.
+    #[serde(default)]
+    pub layout: LayoutSignalFacts,
     pub wiring: Vec<SignalWiring>,
     /// Output hosts and owners, as `project_signal_binding` expects.
     pub hardware: SignalHardwareFacts,
@@ -305,7 +308,7 @@ pub struct CompiledBlockSignals {
 pub fn compile_block_signals(input: &CompileInput) -> CompiledBlockSignals {
     let mut out = CompiledBlockSignals::default();
     let mut ctx = IssueSink { issues: &mut out.issues, signal_id: None, node_key: None };
-    let mut signals = super::chain::derive_signals(&input.line, &mut Vec::new());
+    let mut signals = super::chain::derive_signals(&input.line, &input.layout, &mut Vec::new());
     ctx.signal_id = signals.first().map(|s| s.signal_id.clone());
     check_scope(input, &signals, &mut ctx);
     if signals.is_empty() {

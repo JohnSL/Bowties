@@ -503,6 +503,7 @@ mod tests {
         let signal_id = preview_block_signals(line.clone()).signals[0].signal_id.clone();
         let key = NodeKey::parse(NODE).unwrap();
         compile_block_signals(&CompileInput {
+            layout: Default::default(),
             line,
             wiring: vec![SignalWiring { signal_id, node_key: NODE.into(), pins: [(SignalLamp::Stop, 3), (SignalLamp::Clear, 1)].into() }],
             hardware: signal_hardware_facts(trees, &profiles()),
