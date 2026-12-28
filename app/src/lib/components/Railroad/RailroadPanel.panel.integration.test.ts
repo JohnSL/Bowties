@@ -11,11 +11,12 @@ import { configChangesStore } from '$lib/stores/configChanges.svelte';
 import { effectiveNodeStore } from '$lib/layout';
 import SaveControls from '../ElementCardDeck/SaveControls.svelte';
 import { panelEditorStore } from '$lib/stores/panelEditor.svelte';
-import { eventStateStore } from '$lib/stores/eventState.svelte';
+import { readingsStore } from '$lib/stores/readings.svelte';
+import { layoutStore } from '$lib/stores/layout.svelte';
 import { nodeRoster } from '$lib/stores/nodeRoster.svelte';
 import { BOARD_NODE, wiringFacts } from '../Panel/panelEditorTestSupport';
 import {
-  blocks, bodChannel, lampBoardEntry, mockIpc, openPanelEditor, panelIpc, renderRailroadPanel, seedSavedBlockSignals,
+  blocks, bodChannel, lampBoardEntry, mockIpc, openPanelEditor, panelIpc, publishReadings, renderRailroadPanel, seedSavedBlockSignals,
   seedSavedPanel, wirePanelBlocks,
 } from './railroadPanelTestSupport';
 
@@ -45,7 +46,7 @@ describe('RailroadPanel Panel facility (Spec 021 / S1)', () => {
     behaviorTemplatesStore.reset();
     panelEditorStore.reset();
     configChangesStore.clearAllDrafts();
-    eventStateStore.clear();
+    readingsStore.reset();
     invoke.mockReset();
     // the wiring board is loaded, so its lamps are not reported as a missing board
     rosterSpy().mockReturnValue([lampBoardEntry(BOARD_NODE)]);
@@ -141,7 +142,8 @@ describe('RailroadPanel Panel card and channel usage (Spec 021 / S2)', () => {
     behaviorTemplatesStore.reset();
     panelEditorStore.reset();
     configChangesStore.clearAllDrafts();
-    eventStateStore.clear();
+    readingsStore.reset();
+    layoutStore.setConnected(true);
     invoke.mockReset();
     rosterSpy().mockReturnValue([lampBoardEntry(BOARD, { 1: 9, 2: 3 })]);
     channelsStore.hydrateBaseline(blocks);
@@ -165,22 +167,21 @@ describe('RailroadPanel Panel card and channel usage (Spec 021 / S2)', () => {
     expect(within(card).getByText('3 blocks · lamps on Board 01')).toBeInTheDocument();
     const tiles = within(card).getAllByTestId('panel-tile');
     expect(tiles.map((tile) => tile.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
-      'Mill curve #3 H1-R · no reading',
-      'Cedar Hill #9 H3-G · no reading',
-      'River bridge needs a lamp · no reading',
+      'Mill curve #3 H1-R · Unknown',
+      'Cedar Hill #9 H3-G · Unknown',
+      'River bridge needs a lamp · Unknown',
     ]);
   });
 
-  it('colours a tile from its block occupancy once an occupancy event is seen', async () => {
+  it('colours a tile from its block occupancy once the block has a reading', async () => {
     seedPanel();
     mockIpc(invoke, panelIpc(wiringFacts()));
-    const resolved = new Map([['block:cedar', { occupied: 'CEDAR_OCC', clear: 'CEDAR_CLR' }]]);
-    eventStateStore.record('CEDAR_OCC', 10);
-    await renderRailroadPanel(resolved);
+    publishReadings({ 'block:cedar': 'occupied' });
+    await renderRailroadPanel();
 
     const tiles = await screen.findAllByTestId('panel-tile');
     expect(within(tiles[1]).getByLabelText('Block occupied')).toHaveClass('occupied');
-    expect(within(tiles[0]).getByLabelText('No reading')).toBeInTheDocument();
+    expect(within(tiles[0]).getByLabelText('Unknown')).toBeInTheDocument();
   });
 
   it('names both the panel and the Automatic Block Signals facility in Used by for a shared block', async () => {
@@ -241,7 +242,7 @@ describe('RailroadPanel Panel removal (Spec 021 / S4)', () => {
     behaviorTemplatesStore.reset();
     panelEditorStore.reset();
     configChangesStore.clearAllDrafts();
-    eventStateStore.clear();
+    readingsStore.reset();
     invoke.mockReset();
     rosterSpy().mockReturnValue([lampBoardEntry(BOARD, { 1: 9, 2: 3 })]);
     channelsStore.hydrateBaseline(blocks);
@@ -320,7 +321,7 @@ describe('RailroadPanel Panel edit (Spec 021 / S4)', () => {
     behaviorTemplatesStore.reset();
     panelEditorStore.reset();
     configChangesStore.clearAllDrafts();
-    eventStateStore.clear();
+    readingsStore.reset();
     invoke.mockReset();
     rosterSpy().mockReturnValue([lampBoardEntry(BOARD, { 1: 9, 2: 3 })]);
     channelsStore.hydrateBaseline(blocks);
@@ -445,7 +446,7 @@ describe('RailroadPanel Blocks and lit when (Spec 021 / S3)', () => {
     behaviorTemplatesStore.reset();
     panelEditorStore.reset();
     configChangesStore.clearAllDrafts();
-    eventStateStore.clear();
+    readingsStore.reset();
     invoke.mockReset();
     rosterSpy().mockReturnValue([lampBoardEntry(BOARD_NODE)]);
   });

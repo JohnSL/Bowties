@@ -1324,10 +1324,10 @@ pub async fn open_layout_directory(
             };
             // Spec 017 / S3: apply profile annotations so the seeded saved tree
             // carries `event_role` on producer leaves + `profile_applied = true`.
-            // Without this, `bowties_core::channel_events::resolve_channel_event_ids`
-            // (which filters by `event_role == Some(Producer)`) returns empty for
-            // every channel on a saved node, and indicators stay at 'no-config'
-            // until the user forces a CDI read on the node. Mode selections come
+            // Without this, `bowties_core::channel_events::channel_state_events`
+            // (which filters by `event_role`) returns empty for every channel on
+            // a saved node, and no channel on it can be read until the user
+            // forces a CDI read on the node. Mode selections come
             // from `loaded.bowties` directly because `state.active_layout` is not
             // yet set at this point in the open flow.
             let selections = async { loaded.bowties.selections_for_node(&snapshot.node_key) };

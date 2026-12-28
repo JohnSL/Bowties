@@ -48,6 +48,11 @@ it('describes Panel pin assignment instead of the retired manual Add-channel ste
   expect(screen.queryByTitle(/Set Lamp Selection on this row in the Config tab/)).not.toBeInTheDocument();
 });
 
+it('explains a channel that has not been heard from as "no reading yet"', () => {
+  render(ChannelRow, { channel, channelState: { kind: 'unknown' } });
+  expect(screen.getByRole('img', { name: 'Unknown — no reading yet' })).toBeInTheDocument();
+});
+
 describe('ChannelRow configuration navigation', () => {
   it('navigates a resolved channel location through configFocusStore', async () => {
     render(ChannelRow, {

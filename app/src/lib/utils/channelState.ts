@@ -1,87 +1,91 @@
 /**
- * Channel state derivation — pure function.
+ * Reading → channel state label and class. The backend derives the readings
+ * (ADR-0021); nothing here looks at events. The one reason added here is
+ * `notConnected`. This module owns the wording of every reason.
  *
  * Spec 018 / S5 D3: `ChannelState` is a discriminated union over the
- * (no-config | unknown | {role; state}) space so that nonsensical pairings
+ * (unavailable | unknown | {role; state}) space so that nonsensical pairings
  * (e.g. `{ role: 'lamp-indicator', state: 'occupied' }`) are structurally
  * unrepresentable.
  */
 
-import type { ChannelRole } from '$lib/api/channels';
+import type { Reading, ReadingReason } from '$lib/api/readings';
+
+/** Why a channel has no state to show. */
+export type UnavailableReason = ReadingReason | 'notConnected';
+
+/** What explains an Unknown state: nothing has been heard from the channel. */
+export const NO_READING_YET = 'No reading yet';
+
+const REASON_LABEL: Record<UnavailableReason, string> = {
+  notConnected: 'Not connected',
+  boardNotFound: 'Board not found',
+  boardOffline: 'Board offline',
+  configNotRead: 'Configuration not read',
+  eventsNotConfigured: 'Events not configured',
+  changesNotWritten: 'Changes not yet written',
+  noAnswer: 'No answer',
+  boardDoesNotKnow: "Board doesn't know",
+};
 
 /**
  * Tag-discriminated union over the runtime state of a channel.
  *
- * - `no-config` — neither expected event id resolves.
- * - `unknown` — both ids known, no PCER observed yet.
+ * - `unavailable` — there is no state to show, and `reason` says why.
+ * - `unknown` — nothing heard yet.
  * - `{ role: 'block-occupancy', state: 'occupied' | 'clear' }` —
  *   producer-side block-detector channel.
  * - `{ role: 'lamp-indicator', state: 'lit' | 'unlit' }` —
- *   consumer-side direct-lamp channel; state derives from observed
- *   Lamp On / Lamp Off PCERs on the bus.
+ *   consumer-side direct-lamp channel.
+ * - `{ role: 'signal-indication', state: 'stop' | 'approach' | 'clear' }` —
+ *   the aspect the Signal LCC has selected. `appearanceCurrent` is false while
+ *   changes to the lamps that show it are not yet written.
  */
 export type ChannelState =
-  | { kind: 'no-config' }
+  | { kind: 'unavailable'; reason: UnavailableReason }
   | { kind: 'unknown' }
   | { role: 'block-occupancy'; state: 'occupied' | 'clear' }
-  | { role: 'lamp-indicator'; state: 'lit' | 'unlit' };
+  | { role: 'lamp-indicator'; state: 'lit' | 'unlit' }
+  | { role: 'signal-indication'; state: 'stop' | 'approach' | 'clear'; appearanceCurrent: boolean };
 
-const NO_CONFIG: ChannelState = { kind: 'no-config' };
 const UNKNOWN: ChannelState = { kind: 'unknown' };
 
 /**
- * Derive the current `ChannelState` for one channel.
- *
- * - If neither event id resolves → `{ kind: 'no-config' }`
- * - If both ids known but neither has been seen → `{ kind: 'unknown' }`
- * - Otherwise the most-recent observation wins; the resulting state literal
- *   is dispatched by `role` (occupied/clear for `block-occupancy`,
- *   lit/unlit for `lamp-indicator`).
- *
- * For `block-occupancy` callers the two ids are (occupied, clear).
- * For `lamp-indicator` callers the two ids are (lit, unlit).
+ * The `ChannelState` a screen shows for a channel's reading. Without a connection every
+ * channel is Not connected; with one, no reading is Unknown. `role` is the channel's role:
+ * `clear` alone does not say whether it is a block or a signal.
  */
-export function deriveChannelState(
-  events: ReadonlyMap<string, number>,
-  occupiedOrLitEventId: string | undefined,
-  clearOrUnlitEventId: string | undefined,
-  role: 'block-occupancy' | 'lamp-indicator',
+export function channelStateOfReading(
+  reading: Reading | undefined,
+  connected: boolean,
+  role?: string,
 ): ChannelState {
-  if (!occupiedOrLitEventId && !clearOrUnlitEventId) return NO_CONFIG;
-
-  const litTs = occupiedOrLitEventId ? events.get(occupiedOrLitEventId) : undefined;
-  const unlitTs = clearOrUnlitEventId ? events.get(clearOrUnlitEventId) : undefined;
-
-  if (litTs == null && unlitTs == null) return UNKNOWN;
-
-  // Tie + only-unlit + only-lit collapse to a single boolean: lit wins iff
-  // its timestamp is strictly greater (matches the pre-S5 occupied/clear
-  // tie-break behaviour exactly).
-  const isLit = litTs != null && (unlitTs == null || litTs > unlitTs);
-
-  if (role === 'lamp-indicator') {
-    return { role: 'lamp-indicator', state: isLit ? 'lit' : 'unlit' };
+  if (!connected) return { kind: 'unavailable', reason: 'notConnected' };
+  if (!reading) return UNKNOWN;
+  if (reading.state === undefined) return { kind: 'unavailable', reason: reading.reason };
+  if (reading.state === 'lit' || reading.state === 'unlit') {
+    return { role: 'lamp-indicator', state: reading.state };
   }
-  return { role: 'block-occupancy', state: isLit ? 'occupied' : 'clear' };
+  if (
+    reading.state === 'stop' ||
+    reading.state === 'approach' ||
+    (reading.state === 'clear' && role === 'signal-indication')
+  ) {
+    return { role: 'signal-indication', state: reading.state, appearanceCurrent: reading.appearanceCurrent };
+  }
+  return { role: 'block-occupancy', state: reading.state };
 }
 
-/** Human-readable label for the state cell ("Occupied" / "Lit" / "Unknown" / "No config"). */
+/** Human-readable label for a state: "Occupied", "Lit", "Unknown", or the reason it has none. */
 export function channelStateLabel(s: ChannelState): string {
-  if ('kind' in s) return s.kind === 'no-config' ? 'No config' : 'Unknown';
+  if ('kind' in s) return s.kind === 'unavailable' ? REASON_LABEL[s.reason] : 'Unknown';
   return s.state.charAt(0).toUpperCase() + s.state.slice(1);
 }
 
 /** CSS class name representing the state, for state-dot / row styling. */
 export function channelStateClass(s: ChannelState): string {
   if ('kind' in s) return s.kind;
+  // Every aspect shares one neutral style: no signal colors, and `clear` is not the block's.
+  if (s.role === 'signal-indication') return 'aspect';
   return s.state;
-}
-
-/**
- * Map a `ChannelRole` onto the role discriminator the derivation function
- * accepts. Today `block-occupancy` and `lamp-indicator` are the only two
- * runtime-state-bearing roles.
- */
-export function roleForChannelState(role: ChannelRole): 'block-occupancy' | 'lamp-indicator' {
-  return role === 'lamp-indicator' ? 'lamp-indicator' : 'block-occupancy';
 }

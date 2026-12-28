@@ -26,7 +26,6 @@ const { channelsStore } = await import('$lib/stores/channels.svelte');
 const { buildAutoCreatedChannelsForSlot } = await import(
   '$lib/orchestration/connectorSelectionOrchestrator'
 );
-const { getStyleEventMapping } = await import('$lib/utils/channelStyles');
 
 function makeBod8Profile(): ConnectorProfileView {
   return {
@@ -137,15 +136,6 @@ describe('Spec 018 / S2: channel schema (role/style/ownership/binding) end-to-en
     await channelsStore.loadChannels();
     expect(channelsStore.channels).toEqual(channels);
     expect(channelsStore.isDirty).toBe(false);
-
-    // ── 6. Producer event-leaf mapping is sourced from the style registry,
-    //      not a per-channelType hardcoded constant. ────────────────────────
-    const mapping = getStyleEventMapping('bod-block-detector-input');
-    expect(mapping).toEqual({
-      occupied: { producerLeafIndex: 0 },
-      clear: { producerLeafIndex: 1 },
-    });
-    expect(getStyleEventMapping('unknown-style')).toBeUndefined();
   });
 
   it('renaming a hydrated channel preserves the new schema on flush', async () => {

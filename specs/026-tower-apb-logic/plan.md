@@ -87,7 +87,7 @@ put a first Tower check early.
 
 ## Documentation to update during the build
 
-- A new ADR (next number 0021): the automaton as the shared form for targets. The
+- A new ADR (number 0022): the automaton as the shared form for targets. The
   [direction](layout-logic-direction.md) asks for it with this step. See
   [Architecture Decisions](#architecture-decisions) for what it must say.
 - `aiwiki/owners.md`: the new modules.
@@ -223,7 +223,7 @@ None proposed as issues.
 
 ### Architecture Decisions
 
-ADR-0021, written during the build, records:
+ADR-0022, written during the build, records:
 
 - the automaton as the shared form for targets, and that STL is only an output;
 - evaluation rate is not part of an automaton's meaning;

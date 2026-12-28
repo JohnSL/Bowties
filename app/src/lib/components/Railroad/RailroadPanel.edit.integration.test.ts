@@ -254,7 +254,7 @@ describe('Reopen and remove a saved three-LED facility (Spec 024 / S2)', () => {
   const card = () => screen.getByTestId('facility-card');
 
   it('reopens with its type chosen and all three pins, and Done without a change leaves nothing to save', { timeout: 20000 }, async () => {
-    expect(await within(card()).findByLabelText('Track and signals for eastward travel')).toHaveTextContent('Cedar Hill East');
+    expect(await within(card()).findByLabelText(/^Track and signals for eastward travel/)).toHaveTextContent('Cedar Hill East');
 
     await fireEvent.click(within(card()).getByRole('button', { name: 'Edit facility' }));
     const editor = await screen.findByRole('dialog', { name: /edit automatic block signals/i });
@@ -306,7 +306,7 @@ describe('Release a pin used outside Bowties (E2c-T1)', () => {
   /** Open the editor on Wiring for a new facility, click the pin Mast 2 holds and confirm its release. */
   async function releaseHeldPin() {
     seedSignalNodeTree();
-    const editor = await openEditor(invoke, 'Cedar Hill — Eastward', undefined, releaseOutsideIpc());
+    const editor = await openEditor(invoke, 'Cedar Hill — Eastward', releaseOutsideIpc());
     render(SaveControls, { props: { toolbar: true } });
     await addBlock('Cedar Hill');
     await fireEvent.click(within(editor).getByRole('button', { name: 'Next: Aspects' }));

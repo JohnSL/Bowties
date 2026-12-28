@@ -1,69 +1,14 @@
-//! Channel event ID resolution — maps a channel's hardware reference to its
-//! producer event IDs using the cached config tree and profile annotations.
+//! Channel event ID resolution — maps a channel's hardware reference to the
+//! event IDs of its states using the cached config tree and profile annotations.
 
+use crate::layout::channels::{ChannelBinding, InformationChannel};
+use crate::node_key::NodeKey;
 use crate::node_tree::{
     replication_instances, ConfigNode, ConfigValue, LeafNode, LeafType,
     NodeConfigTree,
 };
 use lcc_rs::cdi::EventRole;
 use std::collections::HashMap;
-
-/// Result of resolving event IDs for a single channel.
-#[derive(Debug, Clone, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChannelEventIds {
-    pub channel_id: String,
-    /// Map from state name (e.g. "occupied", "clear") to event ID hex string.
-    pub event_ids: HashMap<String, String>,
-}
-
-/// Shape-agnostic event-id resolver. Collects EventId leaves under `path_prefix`
-/// whose `event_role` matches `role` (in CDI declaration order), then indexes
-/// them by `leaf_index_map` (state name → leaf ordinal within the role-filtered
-/// subset). Returns a map from state name to canonical event-ID hex.
-///
-/// The two binding shapes built on top of this helper are:
-/// - `connectorInput` + `Producer` — via [`resolve_channel_event_ids`].
-/// - `lampRow` + `Consumer` — via the IPC adapter that calls
-///   [`resolve_lamp_row_path_prefix`] and dispatches to this function.
-pub fn resolve_event_ids(
-    tree: &NodeConfigTree,
-    path_prefix: &[String],
-    role: EventRole,
-    leaf_index_map: &HashMap<String, u32>,
-) -> HashMap<String, String> {
-    let mut result = HashMap::new();
-    let leaves = collect_event_leaves_under_prefix(tree, path_prefix, role);
-
-    for (state_name, &leaf_index) in leaf_index_map {
-        if let Some(leaf) = leaves.get(leaf_index as usize) {
-            if let Some(ConfigValue::EventId { hex, .. }) = leaf.value.as_ref() {
-                result.insert(state_name.clone(), hex.clone());
-            }
-        }
-    }
-
-    result
-}
-
-/// Resolve event IDs for a `connectorInput` + `Producer` channel.
-///
-/// Thin wrapper around [`resolve_event_ids`] that:
-/// 1. Finds the connector slot matching the channel's connector
-/// 2. Uses `resolved_affected_paths[input - 1]` as the Line group path prefix
-/// 3. Calls [`resolve_event_ids`] with `EventRole::Producer`
-pub fn resolve_channel_event_ids(
-    tree: &NodeConfigTree,
-    connector: &str,
-    input: u32,
-    event_mapping: &HashMap<String, u32>, // state_name → producerLeafIndex
-) -> HashMap<String, String> {
-    let path_prefix = match resolve_connector_input_path_prefix(tree, connector, input) {
-        Some(p) => p,
-        None => return HashMap::new(),
-    };
-    resolve_event_ids(tree, &path_prefix, EventRole::Producer, event_mapping)
-}
 
 /// Compute the CDI path prefix for a connector input.
 ///
@@ -81,15 +26,6 @@ pub fn resolve_connector_input_path_prefix(
         .cloned()
 }
 
-/// Path prefix for a `SignalLccOutputs` signal-indication channel.
-///
-/// Always `None`: live observation of signal-indication state is not
-/// implemented yet (Spec 020 E4), so the channel has no observable state
-/// events and resolves to an empty event-ID map.
-pub fn resolve_signal_lcc_outputs_path_prefix(_tree: &NodeConfigTree) -> Option<Vec<String>> {
-    None
-}
-
 /// Compute the CDI path prefix for a `Direct Lamp Control` row.
 ///
 /// Walks the tree for a segment named `"Direct Lamp Control"` and returns the
@@ -99,7 +35,7 @@ pub fn resolve_signal_lcc_outputs_path_prefix(_tree: &NodeConfigTree) -> Option<
 ///
 /// Uses [`replication_instances`] so the wrapper/sibling shape produced by
 /// `build_children` is handled in one place.
-pub fn resolve_lamp_row_path_prefix(
+fn resolve_lamp_row_path_prefix(
     tree: &NodeConfigTree,
     row_ordinal: u32,
 ) -> Option<Vec<String>> {
@@ -113,6 +49,70 @@ pub fn resolve_lamp_row_path_prefix(
             .map(|g| g.path.clone());
     }
     None
+}
+
+/// The state events of a channel (state name → event-ID hex), read from the
+/// tree of the node it is bound to. The one owner of which event leaves carry a
+/// channel's states:
+///
+/// - block detector input: `occupied`/`clear` are producer leaves 0/1;
+/// - direct lamp row: `lit`/`unlit` are consumer leaves 0/1.
+///
+/// Empty for every other style or binding, and when the node has no tree. A
+/// signal's events come from its facility record instead
+/// (`signaling::compiler::signal_state_events`).
+pub fn channel_state_events<'a>(
+    channel: &InformationChannel,
+    tree_of: impl Fn(&NodeKey) -> Option<&'a NodeConfigTree>,
+) -> HashMap<String, String> {
+    let (ChannelBinding::ConnectorInput { node_key, .. } | ChannelBinding::LampRow { node_key, .. }) =
+        &channel.binding
+    else {
+        return HashMap::new();
+    };
+    let Some(tree) = NodeKey::parse(node_key).ok().and_then(|key| tree_of(&key)) else {
+        return HashMap::new();
+    };
+    channel_state_leaves(channel, tree)
+        .into_iter()
+        .filter_map(|(state, leaf)| match leaf.value.as_ref() {
+            Some(ConfigValue::EventId { hex, .. }) => Some((state.to_string(), hex.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Whether any event leaf behind the channel's states is still unread.
+pub(crate) fn has_unread_state_events(channel: &InformationChannel, tree: &NodeConfigTree) -> bool {
+    channel_state_leaves(channel, tree).iter().any(|(_, leaf)| leaf.value.is_none())
+}
+
+/// The event leaves behind a channel's states, whether or not they hold a value.
+fn channel_state_leaves<'a>(
+    channel: &InformationChannel,
+    tree: &'a NodeConfigTree,
+) -> Vec<(&'static str, &'a LeafNode)> {
+    let (path_prefix, role, states) = match (channel.style.as_str(), &channel.binding) {
+        ("bod-block-detector-input", ChannelBinding::ConnectorInput { connector, input, .. }) => (
+            resolve_connector_input_path_prefix(tree, connector, *input),
+            EventRole::Producer,
+            ["occupied", "clear"],
+        ),
+        ("single-led-direct-lamp", ChannelBinding::LampRow { row_ordinal, .. }) => (
+            resolve_lamp_row_path_prefix(tree, *row_ordinal),
+            EventRole::Consumer,
+            ["lit", "unlit"],
+        ),
+        _ => return Vec::new(),
+    };
+    let Some(path_prefix) = path_prefix else {
+        return Vec::new();
+    };
+    // The states are listed in leaf order.
+    states
+        .into_iter()
+        .zip(collect_event_leaves_under_prefix(tree, &path_prefix, role))
+        .collect()
 }
 
 /// Collect EventId leaves matching `role` under `path_prefix`, in tree-traversal
@@ -163,6 +163,7 @@ fn path_starts_with(path: &[String], prefix: &[String]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::layout::channels::{ChannelOwnership, ChannelRole};
     use crate::node_tree::*;
 
     fn make_eventid_leaf(path: Vec<&str>, role: Option<EventRole>, hex: &str) -> ConfigNode {
@@ -298,14 +299,38 @@ mod tests {
         }
     }
 
+    const NODE: &str = "050101010100";
+
+    fn connector_events(
+        tree: &NodeConfigTree,
+        connector: &str,
+        input: u32,
+    ) -> HashMap<String, String> {
+        let block = channel(
+            "bod-block-detector-input",
+            ChannelRole::BlockOccupancy,
+            ChannelBinding::ConnectorInput {
+                node_key: NODE.to_string(),
+                connector: connector.to_string(),
+                input,
+            },
+        );
+        channel_state_events(&block, |_| Some(tree))
+    }
+
+    fn lamp_events(tree: &NodeConfigTree, row_ordinal: u32) -> HashMap<String, String> {
+        let lamp = channel(
+            "single-led-direct-lamp",
+            ChannelRole::LampIndicator,
+            ChannelBinding::LampRow { node_key: NODE.to_string(), row_ordinal },
+        );
+        channel_state_events(&lamp, |_| Some(tree))
+    }
+
     #[test]
     fn resolves_occupied_and_clear_for_input_1() {
         let tree = make_test_tree();
-        let mut event_mapping = HashMap::new();
-        event_mapping.insert("occupied".to_string(), 0u32);
-        event_mapping.insert("clear".to_string(), 1u32);
-
-        let result = resolve_channel_event_ids(&tree, "connector-a", 1, &event_mapping);
+        let result = connector_events(&tree, "connector-a", 1);
 
         assert_eq!(result.get("occupied"), Some(&"0501010101000001".to_string()));
         assert_eq!(result.get("clear"), Some(&"0501010101000002".to_string()));
@@ -314,11 +339,7 @@ mod tests {
     #[test]
     fn resolves_for_input_2() {
         let tree = make_test_tree();
-        let mut event_mapping = HashMap::new();
-        event_mapping.insert("occupied".to_string(), 0u32);
-        event_mapping.insert("clear".to_string(), 1u32);
-
-        let result = resolve_channel_event_ids(&tree, "connector-a", 2, &event_mapping);
+        let result = connector_events(&tree, "connector-a", 2);
 
         assert_eq!(result.get("occupied"), Some(&"0501010102000001".to_string()));
         assert_eq!(result.get("clear"), Some(&"0501010102000002".to_string()));
@@ -327,10 +348,7 @@ mod tests {
     #[test]
     fn returns_empty_for_unknown_connector() {
         let tree = make_test_tree();
-        let mut event_mapping = HashMap::new();
-        event_mapping.insert("occupied".to_string(), 0u32);
-
-        let result = resolve_channel_event_ids(&tree, "connector-z", 1, &event_mapping);
+        let result = connector_events(&tree, "connector-z", 1);
 
         assert!(result.is_empty());
     }
@@ -338,10 +356,7 @@ mod tests {
     #[test]
     fn returns_empty_for_out_of_range_input() {
         let tree = make_test_tree();
-        let mut event_mapping = HashMap::new();
-        event_mapping.insert("occupied".to_string(), 0u32);
-
-        let result = resolve_channel_event_ids(&tree, "connector-a", 99, &event_mapping);
+        let result = connector_events(&tree, "connector-a", 99);
 
         assert!(result.is_empty());
     }
@@ -350,24 +365,17 @@ mod tests {
     fn returns_empty_when_no_connector_profile() {
         let mut tree = make_test_tree();
         tree.connector_profile = None;
-        let mut event_mapping = HashMap::new();
-        event_mapping.insert("occupied".to_string(), 0u32);
-
-        let result = resolve_channel_event_ids(&tree, "connector-a", 1, &event_mapping);
+        let result = connector_events(&tree, "connector-a", 1);
 
         assert!(result.is_empty());
     }
 
     /// Regression test: resolved event IDs use the same canonical contiguous format
-    /// as PCER events from the EventRouter (ADR-0010). Without this, deriveChannelState()
-    /// silently fails because string equality on different formats never matches.
+    /// as event reports from the bus (ADR-0010).
     #[test]
     fn resolved_event_ids_match_pcer_canonical_format() {
         let tree = make_test_tree();
-        let mut event_mapping = HashMap::new();
-        event_mapping.insert("occupied".to_string(), 0u32);
-
-        let result = resolve_channel_event_ids(&tree, "connector-a", 1, &event_mapping);
+        let result = connector_events(&tree, "connector-a", 1);
         let occupied = result.get("occupied").expect("occupied event ID should be resolved");
 
         // Canonical contiguous hex: 16 uppercase chars, no dots
@@ -385,12 +393,12 @@ mod tests {
     /// event ID leaves carry `event_role = Some(Producer)`. A tree built from
     /// saved snapshot values via `build_node_config_tree + merge_snapshot_path_values`
     /// has the right structure and values but no `event_role` annotations —
-    /// `find_producer_leaves` filters every leaf out and the result is empty.
+    /// the role filter drops every leaf and the result is empty.
     /// `open_layout_directory` must call `apply_profile_metadata_to_tree` on
     /// each saved tree before stuffing it into `node_registry.saved_trees`,
     /// otherwise live discovery of a saved node seeds the proxy with an
-    /// unannotated tree and channel indicators stay at `'no-config'` until
-    /// the user forces a CDI read.
+    /// unannotated tree and its channels read as not configured until the
+    /// user forces a CDI read.
     #[test]
     fn returns_empty_when_producer_leaves_lack_event_role_annotations() {
         let mut tree = make_test_tree();
@@ -408,11 +416,7 @@ mod tests {
             strip_roles(&mut seg.children);
         }
 
-        let mut event_mapping = HashMap::new();
-        event_mapping.insert("occupied".to_string(), 0u32);
-        event_mapping.insert("clear".to_string(), 1u32);
-
-        let result = resolve_channel_event_ids(&tree, "connector-a", 1, &event_mapping);
+        let result = connector_events(&tree, "connector-a", 1);
 
         assert!(
             result.is_empty(),
@@ -485,40 +489,31 @@ mod tests {
     }
 
     #[test]
-    fn resolve_event_ids_with_consumer_role_collects_consumer_leaves_only() {
+    fn lamp_row_states_come_from_consumer_leaves() {
         let tree = make_lamp_tree(4);
-        let path_prefix = resolve_lamp_row_path_prefix(&tree, 2)
-            .expect("Lamp#2 path must resolve");
-        let mut mapping = HashMap::new();
-        mapping.insert("lit".to_string(), 0u32);
-        mapping.insert("unlit".to_string(), 1u32);
 
-        let result = resolve_event_ids(&tree, &path_prefix, EventRole::Consumer, &mapping);
+        let result = lamp_events(&tree, 2);
 
         assert_eq!(result.get("lit"), Some(&"050101010100A002".to_string()));
         assert_eq!(result.get("unlit"), Some(&"050101010100B002".to_string()));
     }
 
     #[test]
-    fn resolve_event_ids_with_producer_role_skips_consumer_leaves() {
-        let tree = make_lamp_tree(1);
-        let path_prefix = resolve_lamp_row_path_prefix(&tree, 1)
-            .expect("Lamp#1 path must resolve");
-        let mut mapping = HashMap::new();
-        mapping.insert("lit".to_string(), 0u32);
+    fn connector_input_states_skip_consumer_leaves() {
+        let mut tree = make_test_tree();
+        fn make_consumers(children: &mut [ConfigNode]) {
+            for child in children {
+                match child {
+                    ConfigNode::Leaf(leaf) => leaf.event_role = Some(EventRole::Consumer),
+                    ConfigNode::Group(group) => make_consumers(&mut group.children),
+                }
+            }
+        }
+        for seg in &mut tree.segments {
+            make_consumers(&mut seg.children);
+        }
 
-        let result = resolve_event_ids(&tree, &path_prefix, EventRole::Producer, &mapping);
-
-        assert!(
-            result.is_empty(),
-            "consumer-only tree must yield zero hits when asked for producer leaves"
-        );
-    }
-
-    #[test]
-    fn signal_lcc_outputs_has_no_observable_event_path_prefix() {
-        let tree = make_lamp_tree(8);
-        assert!(resolve_signal_lcc_outputs_path_prefix(&tree).is_none());
+        assert!(connector_events(&tree, "connector-a", 1).is_empty());
     }
 
     #[test]
@@ -547,9 +542,7 @@ mod tests {
     }
 
     #[test]
-    fn resolve_connector_input_path_prefix_matches_byte_identical_legacy() {
-        // The wrapper's behaviour must be unchanged: resolve_channel_event_ids and
-        // the standalone path-prefix helper agree on the prefix for input 1.
+    fn resolve_connector_input_path_prefix_returns_path_for_input() {
         let tree = make_test_tree();
         let prefix = resolve_connector_input_path_prefix(&tree, "connector-a", 1)
             .expect("connector-a input 1 prefix");
@@ -606,5 +599,62 @@ mod tests {
             );
         }
         assert!(resolve_lamp_row_path_prefix(&tree, 17).is_none());
+    }
+
+    fn channel(style: &str, role: ChannelRole, binding: ChannelBinding) -> InformationChannel {
+        InformationChannel {
+            id: "ch".to_string(),
+            name: "ch".to_string(),
+            role,
+            style: style.to_string(),
+            ownership: ChannelOwnership::HardwareOwned,
+            binding,
+        }
+    }
+
+    #[test]
+    fn channel_state_events_cover_block_and_lamp_channels_only() {
+        let block_tree = make_test_tree();
+        let lamp_tree = make_lamp_tree(4);
+        let pairs = |events: HashMap<String, String>| {
+            let mut pairs: Vec<_> = events.into_iter().collect();
+            pairs.sort();
+            pairs
+        };
+        let expect = |a: (&str, &str), b: (&str, &str)| {
+            vec![(a.0.to_string(), a.1.to_string()), (b.0.to_string(), b.1.to_string())]
+        };
+
+        let block = channel(
+            "bod-block-detector-input",
+            ChannelRole::BlockOccupancy,
+            ChannelBinding::ConnectorInput {
+                node_key: NODE.to_string(),
+                connector: "connector-a".to_string(),
+                input: 2,
+            },
+        );
+        assert_eq!(
+            pairs(channel_state_events(&block, |_| Some(&block_tree))),
+            expect(("clear", "0501010102000002"), ("occupied", "0501010102000001")),
+        );
+
+        let lamp = channel(
+            "single-led-direct-lamp",
+            ChannelRole::LampIndicator,
+            ChannelBinding::LampRow { node_key: NODE.to_string(), row_ordinal: 3 },
+        );
+        assert_eq!(
+            pairs(channel_state_events(&lamp, |_| Some(&lamp_tree))),
+            expect(("lit", "050101010100A003"), ("unlit", "050101010100B003")),
+        );
+
+        let signal = channel(
+            "three-lamp",
+            ChannelRole::SignalIndication,
+            ChannelBinding::SignalLccOutputs { node_key: NODE.to_string() },
+        );
+        assert!(channel_state_events(&signal, |_| Some(&lamp_tree)).is_empty());
+        assert!(channel_state_events(&block, |_| None).is_empty());
     }
 }

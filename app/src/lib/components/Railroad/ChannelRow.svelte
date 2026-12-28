@@ -7,6 +7,7 @@
   import {
     channelStateClass,
     channelStateLabel,
+    NO_READING_YET,
     type ChannelState,
   } from '$lib/utils/channelState';
   import { signalOutputLabel } from '$lib/utils/signalOutputLabels';
@@ -22,14 +23,9 @@
     'Live state is derived from observed Lamp On / Lamp Off commands on the bus. ' +
     'Panel wiring sets the pin; converted layouts keep the saved Lamp Selection.';
 
-  const STATE_TOOLTIPS: Record<string, string> = {
-    'no-config': 'No configuration data — channel cannot resolve event IDs yet.',
-    unknown: 'Unknown — no events received',
-    clear: 'Clear',
-    occupied: 'Occupied',
-    lit: 'Lit',
-    unlit: 'Unlit',
-  };
+  const SIGNAL_ASPECT_TOOLTIP =
+    'This is the aspect the Signal LCC has selected. ' +
+    'It does not show that lamps are lit or wired correctly.';
 
   const DEFAULT_STATE: ChannelState = { kind: 'unknown' };
 
@@ -98,8 +94,17 @@
   let roleLabel = $derived(ROLE_LABELS[channel.role] ?? channel.role);
   let stateClass = $derived(channelStateClass(channelState));
   let stateLabel = $derived(channelStateLabel(channelState));
-  let stateTooltip = $derived(STATE_TOOLTIPS[stateClass] ?? stateLabel);
-  let isLampIndicator = $derived(channel.role === 'lamp-indicator');
+  let stateTooltip = $derived(
+    stateClass === 'unknown' ? `Unknown — ${NO_READING_YET.toLowerCase()}` : stateLabel,
+  );
+  // What the state of a lamp or signal does and does not show; a block needs no note.
+  let stateNote = $derived(
+    channel.role === 'lamp-indicator'
+      ? { text: LAMP_INDICATOR_TOOLTIP, testId: 'lamp-indicator-info' }
+      : channel.role === 'signal-indication'
+        ? { text: SIGNAL_ASPECT_TOOLTIP, testId: 'signal-aspect-info' }
+        : null,
+  );
   let ownershipLabel = $derived(channel.ownership === 'hardware-owned' ? 'HW' : 'USER');
   let ownershipTitle = $derived(
     channel.ownership === 'hardware-owned'
@@ -202,12 +207,12 @@
   </td>
   <td class="state-label-cell">
     <span class="state-label">{stateLabel}</span>
-    {#if isLampIndicator}
+    {#if stateNote}
       <span
-        class="lamp-indicator-info"
-        title={LAMP_INDICATOR_TOOLTIP}
-        aria-label={LAMP_INDICATOR_TOOLTIP}
-        data-testid="lamp-indicator-info"
+        class="state-note"
+        title={stateNote.text}
+        aria-label={stateNote.text}
+        data-testid={stateNote.testId}
       >ⓘ</span>
     {/if}
   </td>
@@ -344,7 +349,7 @@
     padding: 0.5rem 0.6rem;
     font-size: 0.8rem;
   }
-  .lamp-indicator-info {
+  .state-note {
     margin-left: 0.35rem;
     color: var(--text-muted, #999);
     cursor: help;

@@ -6,7 +6,7 @@ import { facilitiesStore } from '$lib/stores/facilities.svelte';
 import { behaviorTemplatesStore } from '$lib/stores/behaviorTemplates.svelte';
 import type { BlockSignalsPreview, BlockSignalsPreviewRequest } from '$lib/api/signaling';
 import { cancelBlockSignalsEditor } from '$lib/orchestration/blockSignalsEditorOrchestrator';
-import { eventStateStore } from '$lib/stores/eventState.svelte';
+import { readingsStore } from '$lib/stores/readings.svelte';
 import { effectiveLayoutStore, effectiveNodeStore } from '$lib/layout';
 import { configChangesStore } from '$lib/stores/configChanges.svelte';
 import SaveControls from '../ElementCardDeck/SaveControls.svelte';
@@ -23,6 +23,8 @@ import {
   fakePreview,
   lastRequest as lastRequestOf,
   openEditor as openEditorWith,
+  publishReadings,
+  publishReasons,
   SIGNAL_NODE,
   signalIpc,
   stubNodeName,
@@ -129,39 +131,66 @@ describe('RailroadPanel (Spec 018 / S3 — hardware-organised Channels panel)', 
   // These tests walk the whole editor and pass the 5 s default under full-suite load.
   describe('Automatic Block Signals editor (S2R)', { timeout: 20000 }, () => {
     // the editor store outlives a render; close it so each test starts clean
-    beforeEach(() => cancelBlockSignalsEditor());
+    beforeEach(() => {
+      cancelBlockSignalsEditor();
+      layoutStore.setConnected(true);
+    });
 
     const openEditor = (
       name?: string,
-      resolvedEventIds?: ReadonlyMap<string, Record<string, string>>,
       ipc: IpcStubs = {},
-    ) => openEditorWith(invoke, name, resolvedEventIds, ipc);
+    ) => openEditorWith(invoke, name, ipc);
     const lastRequest = () => lastRequestOf(invoke);
 
+    it('says on Blocks and Aspects why a block has no occupancy, and Not connected without a connection', async () => {
+      readingsStore.reset();
+      const editor = await openEditor('Cedar Hill — Eastward');
+      await addBlock('Cedar Hill');
+      publishReasons({ 'block:cedar': 'boardNotFound' });
+
+      const expectDot = async (wording: string) => {
+        const dot = await within(editor).findByRole('img', { name: `Cedar Hill: ${wording}` });
+        expect(dot).toHaveAttribute('title', wording);
+        expect(dot).toHaveClass('unavailable');
+        expect(within(dot.closest('tr')!).getByText(wording)).toBeInTheDocument();
+        expect(within(editor).getByText(wording, { selector: '.diagram-head span' })).toBeInTheDocument();
+      };
+      await expectDot('Board not found');
+      const diagramTitle = () => editor.querySelector('circle.occupancy title')?.textContent;
+      expect(diagramTitle()).toBe('Cedar Hill: Board not found');
+
+      layoutStore.setConnected(false);
+      await expectDot('Not connected');
+
+      layoutStore.setConnected(true);
+      publishReasons({ 'block:cedar': 'noAnswer' });
+      await fireEvent.click(within(editor).getByRole('button', { name: 'Next: Aspects' }));
+      await within(editor).findByRole('button', { name: 'Next: Appearance' });
+      expect(within(editor).getByText('No answer', { selector: '.travel-head span' })).toBeInTheDocument();
+      expect(diagramTitle()).toBe('Cedar Hill: No answer');
+      readingsStore.reset();
+    });
+
     it('shows live occupancy for blocks with readings and unavailable for the rest', async () => {
-      eventStateStore.clear();
-      const editor = await openEditor('Cedar Hill — Eastward', new Map([
-        ['block:cedar', { occupied: '0501010100000001', clear: '0501010100000002' }],
-        ['block:mill', { occupied: '0501010100000003', clear: '0501010100000004' }],
-      ]));
+      readingsStore.reset();
+      const editor = await openEditor('Cedar Hill — Eastward');
       await addBlock('Cedar Hill');
       await addBlock('Mill curve');
       await addBlock('River bridge');
-      expect(within(editor).getByRole('img', { name: 'Cedar Hill: occupancy unavailable' })).toBeInTheDocument();
-      expect(within(editor).getByText('Occupancy unavailable', { selector: '.diagram-head span' })).toBeInTheDocument();
+      expect(within(editor).getByRole('img', { name: 'Cedar Hill: Unknown' })).toBeInTheDocument();
+      expect(within(editor).getByText('Unknown', { selector: '.diagram-head span' })).toBeInTheDocument();
 
-      eventStateStore.record('0501010100000001', 100);
-      eventStateStore.record('0501010100000004', 100);
+      publishReadings({ 'block:cedar': 'occupied', 'block:mill': 'clear' });
 
       expect(await within(editor).findByRole('img', { name: 'Cedar Hill: occupied' })).toBeInTheDocument();
       expect(within(editor).getByRole('img', { name: 'Mill curve: clear' })).toBeInTheDocument();
-      // no events resolved for River bridge, so it stays unavailable rather than looking live
-      expect(within(editor).getByRole('img', { name: 'River bridge: occupancy unavailable' })).toBeInTheDocument();
+      // nothing heard for River bridge, so it stays Unknown rather than looking live
+      expect(within(editor).getByRole('img', { name: 'River bridge: Unknown' })).toBeInTheDocument();
       expect(within(editor).getByText('Live occupancy')).toBeInTheDocument();
 
-      eventStateStore.record('0501010100000002', 200);
+      publishReadings({ 'block:cedar': 'clear', 'block:mill': 'clear' });
       expect(await within(editor).findByRole('img', { name: 'Cedar Hill: clear' })).toBeInTheDocument();
-      eventStateStore.clear();
+      readingsStore.reset();
     });
 
     it('offers Interlocking Plant disabled beside Automatic Block Signals in Add facility', async () => {
@@ -278,7 +307,7 @@ describe('RailroadPanel (Spec 018 / S3 — hardware-organised Channels panel)', 
       });
 
       it('adds the facility card, channel row and configuration edits on Done, and Discard removes all three', async () => {
-        const editor = await openEditor('Cedar Hill — Eastward', undefined, ipc);
+        const editor = await openEditor('Cedar Hill — Eastward', ipc);
         render(SaveControls, { props: { toolbar: true } });
         expect(screen.queryByRole('group', { name: 'Configuration save controls' })).not.toBeInTheDocument();
 
@@ -319,7 +348,7 @@ describe('RailroadPanel (Spec 018 / S3 — hardware-organised Channels panel)', 
       });
 
       it('creates a three-LED searchlight only once red, yellow and green are placed, and Discard removes it', async () => {
-        const editor = await openEditor('Cedar Hill — Eastward', undefined, {
+        const editor = await openEditor('Cedar Hill — Eastward', {
           ...ipc,
           // the layout check reads the new signal's three lamps from its board
           get_layout_mismatches: () => ({
@@ -414,7 +443,7 @@ describe('RailroadPanel (Spec 018 / S3 — hardware-organised Channels panel)', 
       });
 
       it('creates a position light: previews it, names its rows on Wiring and needs all three pins', async () => {
-        const editor = await openEditor('Cedar Hill — Eastward', undefined, ipc);
+        const editor = await openEditor('Cedar Hill — Eastward', ipc);
         const centerNote = 'The center lamp is wired to stay lit and does not use a pin.';
         await addBlock('Cedar Hill');
         await fireEvent.click(within(editor).getByRole('button', { name: 'Next: Aspects' }));
@@ -449,7 +478,7 @@ describe('RailroadPanel (Spec 018 / S3 — hardware-organised Channels panel)', 
 
       it('shows a compose issue on Wiring and keeps Done disabled', async () => {
         composeIssues = [{ code: 'outputInUse', signalId: null, nodeKey: SIGNAL_NODE, detail: 'H1-R is used' }];
-        const editor = await openEditor('Cedar Hill — Eastward', undefined, ipc);
+        const editor = await openEditor('Cedar Hill — Eastward', ipc);
 
         await wireFirstSignal(editor);
 
@@ -466,7 +495,7 @@ describe('RailroadPanel (Spec 018 / S3 — hardware-organised Channels panel)', 
           detail: 'Logic 3 has a Function value the CDI does not define.',
           logic: [3],
         }];
-        const editor = await openEditor('Cedar Hill — Eastward', undefined, ipc);
+        const editor = await openEditor('Cedar Hill — Eastward', ipc);
 
         await wireFirstSignal(editor);
 
@@ -480,7 +509,7 @@ describe('RailroadPanel (Spec 018 / S3 — hardware-organised Channels panel)', 
       });
 
       it('stages each signal resources and the board placement on Done, and Discard removes both', async () => {
-        const editor = await openEditor('Cedar Hill — Eastward', undefined, ipc);
+        const editor = await openEditor('Cedar Hill — Eastward', ipc);
         render(SaveControls, { props: { toolbar: true } });
 
         await wireFirstSignal(editor);

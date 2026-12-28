@@ -6,6 +6,7 @@ use crate::commands::{ConnectionConfig};
 use crate::connection_session::{publish_session_and_supervise, ConnectionLostPayload, ConnectionSession};
 use crate::events::EventRouter;
 use crate::node_registry::NodeRegistry;
+use crate::readings::ReadingsService;
 use std::sync::Arc;
 use std::collections::HashMap;
 use tauri::Emitter;
@@ -152,6 +153,10 @@ pub struct AppState {
     /// observes a change. See `layout_access`.
     pub layout_changes: crate::layout_access::LayoutChangeNotifier,
 
+    /// The published block, lamp and signal readings (`readings-changed`, ADR-0021).
+    /// Not layout data: see `readings`.
+    pub readings: crate::readings::ReadingsBoard,
+
     // ── Spec 008: Structure profile cache ─────────────────────────────────
 
     /// Loaded structure profiles keyed by `ProfileKey` (manufacturer::model).
@@ -186,6 +191,7 @@ impl AppState {
             sync_mode: Arc::new(RwLock::new(None)),
             layout_state: Arc::new(RwLock::new(None)),
             layout_changes: Default::default(),
+            readings: Default::default(),
 
             profiles: Arc::new(RwLock::new(HashMap::new())),
             diag_log: crate::diagnostics::new_diag_log(),
@@ -294,6 +300,12 @@ impl AppState {
             self.node_registry.set_transport(h.clone(), our_alias).await;
         }
 
+        // Start the readings service before the router, so it is subscribed
+        // before anything can probe the bus and hears every reply.
+        let readings_opt = handle
+            .as_ref()
+            .map(|h| ReadingsService::start(h.clone(), our_alias, self));
+
         // Start event router
         let mut router_opt = None;
         if let Some(ref h) = handle {
@@ -324,7 +336,11 @@ impl AppState {
             let _ = conn.start_responding_to_snip_requests();
         }
 
-        let session = ConnectionSession::new(connection, handle.clone(), router_opt, sessions_opt, config);
+        let mut session =
+            ConnectionSession::new(connection, handle.clone(), router_opt, sessions_opt, config);
+        if let Some(readings) = readings_opt {
+            session.attach_readings(readings);
+        }
 
         // Subscribe to typed transport termination (if the transport handle
         // publishes it) and publish the session with exactly one supervisor

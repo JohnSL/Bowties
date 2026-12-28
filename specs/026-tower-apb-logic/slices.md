@@ -103,7 +103,7 @@ The bench is the four-block, two-direction ABS layout on real nodes. The Tower o
 - [x] S1-T4: `automaton/tower/simulator.rs`: strict STL simulator, written from research R4 without the generator
 - [x] S1-T5: `automaton/tower/generator.rs` and `mod.rs`: board limits, addresses, one Logic group; extend the integration test so the program agrees with the automaton
 - [x] S1-T6: `examples/tower_apb.rs`: entry sheet with a block count argument
-- [x] S1-T7: Validate: `bowties-core` tests pass, the example runs, ADR-0021 and `aiwiki/owners.md` updated
+- [x] S1-T7: Validate: `bowties-core` tests pass, the example runs, ADR-0022 and `aiwiki/owners.md` updated
 
 ### S2: First Tower check [HITL]
 

@@ -41,7 +41,6 @@ import { capturedChangesStore } from '$lib/stores/capturedChanges.svelte';
 import { connectorSelectionsStore } from '$lib/stores/connectorSelections.svelte';
 import { channelsStore } from '$lib/stores/channels.svelte';
 import { facilitiesStore } from '$lib/stores/facilities.svelte';
-import { eventStateStore } from '$lib/stores/eventState.svelte';
 import { bowtieCatalogStore } from '$lib/stores/bowties.svelte';
 import { saveProgressStore } from '$lib/stores/saveProgress.svelte';
 import { syncPanelStore } from '$lib/stores/syncPanel.svelte';
@@ -52,6 +51,7 @@ import { blockSignalsEditorOrchestrator } from '$lib/orchestration/blockSignalsE
 import { panelEditorOrchestrator } from '$lib/orchestration/panelEditorOrchestrator';
 import { mismatchRefreshOrchestrator } from '$lib/orchestration/mismatchRefreshOrchestrator.svelte';
 import { facilityDiagramOrchestrator } from '$lib/orchestration/facilityDiagramOrchestrator';
+import { readingsOrchestrator } from '$lib/orchestration/readingsOrchestrator';
 
 import type { CloseLayoutResult } from '$lib/api/layout';
 
@@ -95,7 +95,7 @@ export const layoutScopedParticipants: LayoutScopedParticipant[] = [
   syncPanelStore,
   cdiCacheStore,
   connectorSlotFocusStore,
-  eventStateStore,
+  readingsOrchestrator,
   blockSignalsEditorOrchestrator,
   panelEditorOrchestrator,
   facilityDiagramOrchestrator,
@@ -160,9 +160,6 @@ class LayoutLifecycleOrchestrator {
    * Disconnect/reconnect path when no layout is loaded. Drops the live
    * roster but keeps placeholders (they are layout-scoped). Matches the
    * pre-refactor behavior of `resetFreshLiveSessionState`.
-   *
-   * Spec 016 / S2: also clears the event state store so PCER events from
-   * a prior bus session never bleed into a fresh connect.
    */
   resetForFreshLiveSession(): void {
     if (layoutStore.hasLayoutFile) return;

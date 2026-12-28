@@ -114,9 +114,9 @@ _Avoid_: source, origin, pin reference, `hardwareRef` (in new code, use `binding
 An LCC message (MTI 0x195B4) carrying an 8-byte Event ID, broadcast on the bus when a producer fires. Every node on the bus receives every PCER. This is the primary mechanism for real-time state communication (e.g., a BOD board sending "block occupied").
 _Avoid_: event message (too vague), notification
 
-**Event State Store**:
-A session-scoped, transient frontend store that records every PCER event received from the LCC bus. Maintains a map from Event ID (hex) to last-seen timestamp. Channel-unaware — records all events regardless of whether they match a known channel. Channel state is derived at display time by joining the event ledger with resolved event IDs. See Spec 016.
-_Avoid_: event log (implies persistence), event monitor (that's a future UI), subscription store
+**Reading**:
+What the board last reported for a block, lamp or signal, or the reason Bowties has none. It is never saved and is gone after a disconnect (ADR-0021).
+_Avoid_: live state in code names, **Live value** (a board value that is not part of the layout)
 
 **Event Mapping**:
 Profile-declared mapping from a channel type's abstract states (e.g., occupied/clear) to specific CDI producer event leaf indices within the channel's hardware scope. Part of the `channelInputs` section in daughter board metadata. This is how the system knows which configured event ID means "occupied" vs "clear" for a given board model.
@@ -149,7 +149,7 @@ A named position within a **Facility**, carrying a producer/consumer designation
 _Avoid_: "slot" alone (qualify as "facility slot" or "CDI slot"), placeholder, hole
 
 **Role** (Channel Role):
-What a **Channel** does in the layout — its state vocabulary plus the slot-binding contract. A **Facility Slot** binds by role. Examples: `block-occupancy` (states `unknown` / `occupied` / `clear`); `lamp-indicator` (states `unknown` / `lit` / `unlit`); future `signal-aspect-3-color`. Every role includes `unknown` as a first-class state for "no observation yet". State values name real-world intent, never electrical or boolean abstractions (`true`/`false`, `on`/`off`). Roles are declared in Rust code (typed enums for exhaustive match safety); state-vocabulary changes are a code change, not a YAML change. Internally a role corresponds to an interface in the OO sense; user-facing language is always "role".
+What a **Channel** does in the layout — its state vocabulary plus the slot-binding contract. A **Facility Slot** binds by role. Examples: `block-occupancy` (states `unknown` / `occupied` / `clear`); `lamp-indicator` (states `unknown` / `lit` / `unlit`); `signal-indication` (a **Reading** is `stop` / `approach` / `clear`). Every role includes `unknown` as a first-class state for "no observation yet". State values name real-world intent, never electrical or boolean abstractions (`true`/`false`, `on`/`off`). Roles are declared in Rust code (typed enums for exhaustive match safety); state-vocabulary changes are a code change, not a YAML change. Internally a role corresponds to an interface in the OO sense; user-facing language is always "role".
 _Avoid_: channel type (pre-018 term, retired), kind, classification, role (in another sense — e.g., "event role" is a separate Spec 014 concept; qualify when both are in scope)
 
 **Style** (Channel Style):
@@ -213,7 +213,7 @@ How long every block of a **Section** must stay clear before its direction is re
 _Avoid_: timeout, debounce
 
 **Track Diagram**:
-The drawing of a facility's blocks in travel order, with joins, turnouts, the entrance and exit ends and each **Signal** at its position. The editor's Blocks, Aspects and Wiring steps draw it interactively; the **Railroad Tab** facility card draws the same diagram read-only, with live occupancy.
+The drawing of a facility's blocks in travel order, with joins, turnouts, the entrance and exit ends and each **Signal** at its position. The editor's Blocks, Aspects and Wiring steps draw it interactively; the **Railroad Tab** facility card draws the same diagram read-only, with live occupancy and each **Signal**'s **Aspect**.
 _Avoid_: track plan, schematic
 
 **Aspect**:

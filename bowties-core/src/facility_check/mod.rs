@@ -123,28 +123,67 @@ pub fn saved_signals_from_layout(layout: &LayoutState, facility_id: &str) -> Vec
         .iter()
         .find(|f| f.facility_id == facility_id)
         .and_then(|f| f.block_signals.as_ref())
-        .map(|record| {
-            let groups: Vec<Vec<&String>> = signal_blocks(&record.blocks)
-                .into_iter()
-                .map(|group| group.into_iter().map(|i| &record.blocks[i].block_id).collect())
-                .collect();
-            record
-                .signals
-                .iter()
-                .map(|s| SavedSignalIdentity {
-                    signal_id: s.signal_id.clone(),
-                    protected_block: s.protected_block.clone(),
-                    run: s.run.clone(),
-                    name: s.name.clone(),
-                    signal_block: groups
-                        .iter()
-                        .find(|group| group.contains(&&s.protected_block))
-                        .map(|group| group.iter().copied().cloned().collect())
-                        .unwrap_or_default(),
-                })
-                .collect()
-        })
+        .map(saved_signal_identities)
         .unwrap_or_default()
+}
+
+fn saved_signal_identities(record: &BlockSignalsRecord) -> Vec<SavedSignalIdentity> {
+    let groups: Vec<Vec<&String>> = signal_blocks(&record.blocks)
+        .into_iter()
+        .map(|group| group.into_iter().map(|i| &record.blocks[i].block_id).collect())
+        .collect();
+    record
+        .signals
+        .iter()
+        .map(|s| SavedSignalIdentity {
+            signal_id: s.signal_id.clone(),
+            protected_block: s.protected_block.clone(),
+            run: s.run.clone(),
+            name: s.name.clone(),
+            signal_block: groups
+                .iter()
+                .find(|group| group.contains(&&s.protected_block))
+                .map(|group| group.iter().copied().cloned().collect())
+                .unwrap_or_default(),
+        })
+        .collect()
+}
+
+/// The Line a saved record describes, as signal derivation takes it.
+fn saved_line_request(facility: &Facility, record: &BlockSignalsRecord) -> BlockSignalsRequest {
+    BlockSignalsRequest {
+        facility_id: facility.facility_id.clone(),
+        facility_name: facility.name.clone(),
+        direction: record.direction.clone(),
+        movements: record.movements.clone(),
+        blocks: record.blocks.clone(),
+        entrance_end: record.entrance_end.clone(),
+        exit_end: record.exit_end.clone(),
+        settings: record.settings.clone(),
+        signal_overrides: Vec::new(),
+        signal_names: record.signals.iter().map(|s| (s.signal_id.clone(), s.name.clone())).collect(),
+        release: Vec::new(),
+        bindings: Vec::new(),
+    }
+}
+
+/// The signal of the Line that `signal` reads, when one follows it.
+fn next_signal_of<'a>(signal: &SignalPreview, signals: &'a [SignalPreview]) -> Option<&'a SignalPreview> {
+    match &signal.next {
+        NextSignal::Signal { signal_id } => signals.iter().find(|s| &s.signal_id == signal_id),
+        _ => None,
+    }
+}
+
+/// The saved signals of a facility that another signal follows.
+pub(crate) fn followed_signal_ids(facility: &Facility, record: &BlockSignalsRecord) -> HashSet<String> {
+    let layout = LayoutSignalFacts { saved_signals: saved_signal_identities(record), ..Default::default() };
+    let signals = derive_line_signals(&saved_line_request(facility, record), &layout);
+    signals
+        .iter()
+        .filter(|signal| next_signal_of(signal, &signals).is_some())
+        .map(|signal| signal.signal_id.clone())
+        .collect()
 }
 
 /// Each saved signal's mast and lamp pins, as [`signal_lamps`] reads them. A
@@ -278,20 +317,7 @@ pub fn saved_block_signals_input(
             format!("'{}' has no Automatic Block Signals record.", facility.name),
         );
     };
-    let line = BlockSignalsRequest {
-        facility_id: facility.facility_id.clone(),
-        facility_name: facility.name.clone(),
-        direction: record.direction.clone(),
-        movements: record.movements.clone(),
-        blocks: record.blocks.clone(),
-        entrance_end: record.entrance_end.clone(),
-        exit_end: record.exit_end.clone(),
-        settings: record.settings.clone(),
-        signal_overrides: Vec::new(),
-        signal_names: record.signals.iter().map(|s| (s.signal_id.clone(), s.name.clone())).collect(),
-        release: Vec::new(),
-        bindings: Vec::new(),
-    };
+    let line = saved_line_request(facility, record);
     let channels = &layout.effective_channels().channels;
     let wiring = record
         .signals
@@ -463,10 +489,7 @@ fn compile_block_signals_record(
                 format!("{} is wired to a different Signal LCC than the one holding its mast.", signal.name),
             );
         }
-        let next_signal = match &signal.next {
-            NextSignal::Signal { signal_id } => signals.iter().find(|s| &s.signal_id == signal_id),
-            _ => None,
-        };
+        let next_signal = next_signal_of(signal, &signals);
         let needed_logic = signal.protected_block_ids.len().max(1) as u32 + u32::from(next_signal.is_some());
         let Some(group) = placed_on(&signal.signal_id, &wired.node_key) else {
             return unchecked(

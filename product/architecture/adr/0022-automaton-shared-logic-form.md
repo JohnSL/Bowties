@@ -1,4 +1,4 @@
-# ADR-0021: An automaton is the shared form for layout logic
+# ADR-0022: An automaton is the shared form for layout logic
 
 **Status**: Accepted
 **Date**: 2026-12-27

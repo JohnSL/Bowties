@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import type { ListedBlock, SignalPreview } from '$lib/api/signaling';
-import { buildTrackModel, mirrorX, signalBlocks, type TrackInput } from './trackGeometry';
+import type { ListedBlock, SignalPreview, SignalType } from '$lib/api/signaling';
+import {
+  buildTrackModel,
+  mirrorX,
+  signalBlocks,
+  typedSignalLayout,
+  type Rect,
+  type TrackInput,
+} from './trackGeometry';
 import { conditionText, endChipLabel, nextSignalText, rulesNote } from './aspectText';
 
 const block = (blockId: string, name: string, extra: Partial<ListedBlock> = {}): ListedBlock => ({
@@ -149,5 +156,65 @@ describe('aspectText', () => {
     expect(summary.signals[0].issueCount).toBe(0);
     expect(summary.signals[0].jx).toBe(signalsMode.signals[0].jx);
     expect(summary.height).toBe(buildTrackModel(input({ blocks, mode: 'blocks' })).height);
+  });
+});
+
+describe('trackGeometry typed signal heads', () => {
+  const TYPES: SignalType[] = [
+    'searchlightTwoLed', 'searchlightThreeLed', 'colorLight', 'positionLight', 'colorPositionLight',
+  ];
+  const ids = ['a', 'b', 'c', 'd'];
+  const eight = ids.flatMap((id) => [
+    signal({ signalId: `${id}1`, name: `Cedar Hill ${id} East`, entranceBlockId: id }),
+    signal({ signalId: `${id}2`, name: `Cedar Hill ${id} West`, entranceBlockId: id, run: 'againstList', governs: 'westward' }),
+  ]);
+  const line = (direction: 'eastward' | 'westward') => input({
+    mode: 'summary', movements: 'bothDirections', direction,
+    blocks: ids.map((id) => block(id, `Block ${id}`)),
+    signals: eight.map((s) => ({
+      ...s,
+      governs: (s.run === 'withList') === (direction === 'eastward') ? 'eastward' : 'westward',
+    })),
+    warnedSignalIds: eight.map((s) => s.signalId),
+  });
+  // parts may touch (a head meets its own mast), within floating-point error
+  const overlaps = (a: Rect, b: Rect) =>
+    [a.x + a.width - b.x, b.x + b.width - a.x, a.y + a.height - b.y, b.y + b.height - a.y]
+      .every((depth) => depth > 0.01);
+
+  it.each(TYPES.flatMap((type) => [[type, 'eastward'], [type, 'westward']] as const))(
+    'keeps eight %s signals over four blocks clear of each other and the track (%s list)',
+    (type, direction) => {
+      const model = buildTrackModel(line(direction), { typedHeads: true });
+      const drawn = model.signals.map((s) => Object.values(typedSignalLayout(model, s, type).boxes));
+
+      expect(drawn).toHaveLength(8);
+      const all = drawn.flat();
+      all.forEach((a, i) => all.slice(i + 1).forEach((b) => expect([a, b, overlaps(a, b)]).toEqual([a, b, false])));
+      for (const box of all) {
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(model.width);
+        expect(box.y).toBeGreaterThanOrEqual(18); // below the block names
+        expect(box.y + box.height).toBeLessThanOrEqual(model.height);
+        // turnout legs and sidings reach 23 either side of the rail
+        expect(box.y >= model.railY + 23 || box.y + box.height <= model.railY - 23).toBe(true);
+      }
+    },
+  );
+
+  it.each(TYPES)('stands a %s head on a post long enough to read as one', (type) => {
+    const model = buildTrackModel(line('eastward'), { typedHeads: true });
+    for (const s of model.signals) {
+      const { mast } = typedSignalLayout(model, s, type);
+      expect(Math.abs(mast.armX - mast.x0)).toBe(20);
+    }
+  });
+
+  it('reserves room for typed heads only when asked, and only in summary mode', () => {
+    const summary = line('eastward');
+    const plain = buildTrackModel(summary);
+    expect(buildTrackModel(summary, { typedHeads: true }).height).toBeGreaterThan(plain.height);
+    const editor = { ...summary, mode: 'signals' as const };
+    expect(buildTrackModel(editor, { typedHeads: true })).toEqual(buildTrackModel(editor));
   });
 });

@@ -144,8 +144,7 @@ import { layoutNodeSnapshotsStore } from '$lib/stores/layoutNodeSnapshots.svelte
   import { nodeRereadOrchestrator } from '$lib/orchestration/nodeRereadOrchestrator';
   import { mismatchRefreshOrchestrator } from '$lib/orchestration/mismatchRefreshOrchestrator.svelte';
   import RailroadPanel from '$lib/components/Railroad/RailroadPanel.svelte';
-  import { startEventStateListening, resolveChannelEventIds } from '$lib/orchestration/eventStateOrchestrator';
-  import { eventStateStore } from '$lib/stores/eventState.svelte';
+  import { startReadingsListening } from '$lib/orchestration/readingsOrchestrator';
   import { facilityCascadeOrchestrator } from '$lib/orchestration/facilityCascadeOrchestrator.svelte';
   import { effectiveLayoutStore } from '$lib/layout/effectiveLayoutStore.svelte';
 
@@ -333,37 +332,6 @@ import { layoutNodeSnapshotsStore } from '$lib/stores/layoutNodeSnapshots.svelte
     }
   });
 
-  // Spec 016: Resolved channel event IDs for live occupancy indicators.
-  // Populated by resolveChannelEventIds() when channels exist and config trees are available.
-  let resolvedEventIds = $state<ReadonlyMap<string, Record<string, string>>>(new Map());
-
-  // Spec 016: Re-resolve event IDs when channels change or after CDI reads
-  // populate the tree store.
-  //
-  // Spec 017 / S1: also re-resolve when the live roster grows. Saved nodes
-  // have their config tree stored in the backend `node_registry.saved_trees`
-  // map on layout open, and `register_node` seeds the live proxy with that
-  // tree the moment a discovery arrives — so resolution can succeed without
-  // any CDI read. The original effect only depended on `trees.size`, which
-  // does not change on registration, leaving channels stuck at 'unknown'
-  // until the user forced a CDI read. Both reactive reads stay load-bearing:
-  // an assigned-but-unused local does NOT work — build-time DCE may strip
-  // the read, leaving the effect frozen with the empty initial value.
-  //
-  // Spec 018 / S2 (ADR-0013): the event mapping is sourced from each
-  // channel's style via the style registry; no per-call mapping argument.
-  $effect(() => {
-    const channels = channelsView.channels;
-    const connected = layoutSession.isConnected;
-    const liveCount = nodeRoster.liveEntries.length;
-    const treesCount = nodeTreeStore.trees.size;
-    if (connected && channels.length > 0 && (liveCount > 0 || treesCount > 0)) {
-      resolveChannelEventIds(channels).then((resolved) => {
-        resolvedEventIds = resolved;
-      });
-    }
-  });
-
   // Switch to bowties tab when a "Used in" link is clicked on the config page
   $effect(() => {
     if (bowtieFocusStore.highlightedEventIdHex) {
@@ -448,18 +416,12 @@ import { layoutNodeSnapshotsStore } from '$lib/stores/layoutNodeSnapshots.svelte
       await hydrateOfflineSnapshots(layoutNodeSnapshotsStore.snapshots);
       const availableKeys = new Set(nodeRoster.allEntries.map((e) => e.nodeKey));
       configSidebarStore.pruneToAvailableNodes(availableKeys);
-      // Spec 016 / S2: the bus session has ended even though the layout
-      // continues offline — drop any stale PCER events so indicators show ○.
-      eventStateStore.clear();
     },
     clearLiveState: () => {
       configSidebarStore.reset();
       clearConfigReadStatus();
       nodeRoster.replaceLiveRoster([]);
       nodeTreeStore.reset();
-      // Spec 016 / S2: PCER events are bus-session-scoped — clear so
-      // indicators revert to ○ on disconnect and start fresh on reconnect.
-      eventStateStore.clear();
     },
     resetSyncPanel: () => {
       syncPanelStore.reset();
@@ -1099,8 +1061,8 @@ import { layoutNodeSnapshotsStore } from '$lib/stores/layoutNodeSnapshots.svelte
         await syncSessionOrchestrator.connectionLost(event.payload.reason);
       }));
 
-      // Spec 016: Subscribe to PCER events for live channel state indicators
-      unlistens.push(await startEventStateListening());
+      // Mirror the backend's readings for live channel state indicators (ADR-0021).
+      unlistens.push(await startReadingsListening());
 
       // Reactive node discovery: nodes appear one-by-one as VerifiedNode replies arrive.
       // Register in backend cache, add skeleton to local list, then fetch SNIP+PIP per node.
@@ -1740,7 +1702,6 @@ import { layoutNodeSnapshotsStore } from '$lib/stores/layoutNodeSnapshots.svelte
         <RailroadPanel
           nodeName={resolveNodeName}
           nodeParts={resolveNodeParts}
-          {resolvedEventIds}
           usedBy={slotChannelUsedBy}
           nodeTree={(key) => nodeTreeStore.getTree(key)}
         />

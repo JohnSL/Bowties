@@ -11,6 +11,7 @@ import type {
   ListedBlock,
   Movements,
   SignalPreview,
+  SignalType,
   TravelDirection,
 } from '$lib/api/signaling';
 
@@ -94,7 +95,40 @@ export interface TrackModel {
   extra: number;
 }
 
+export interface Rect { x: number; y: number; width: number; height: number }
+
+/** Where a summary signal drawn as its type of head stands, in drawing coordinates. */
+export interface TypedSignalLayout {
+  mast: { x0: number; armX: number; y: number };
+  /** `rotate` turns the head's top toward the head end of the mast. */
+  head: { cx: number; cy: number; rotate: 90 | -90; scale: number };
+  name: { x: number; y: number };
+  label: { x: number; y: number };
+  warning: { cx: number; cy: number };
+  /** The room each part takes. */
+  boxes: Record<'mast' | 'head' | 'name' | 'label' | 'warning', Rect>;
+}
+
+/** A signal head's own width and height, the coordinates `SignalHeadShapes.svelte` draws in. */
+export const SIGNAL_HEAD_SIZE: Record<SignalType, readonly [width: number, height: number]> = {
+  searchlightTwoLed: [58, 58],
+  searchlightThreeLed: [58, 58],
+  colorLight: [34, 68],
+  positionLight: [58, 58],
+  colorPositionLight: [58, 58],
+};
+
 const PAD = 104;
+const HEAD_SCALE = 0.6;
+/** Rail to a typed head's centre: the largest head stays clear of turnout legs and sidings. */
+const HEAD_OFFSET = 44;
+/** A typed head's post, from its base to the bottom of the head. */
+const POST_LENGTH = 20;
+/** Estimated width of a character, and height of a line, of 10px text. */
+const CHAR = 5.6;
+const LINE = 10;
+/** The longest of the labels beside a signal: "Approach", "Unknown". */
+const LABEL_CHARS = 8;
 const GAP = 5;
 
 function opposite(direction: TravelDirection): TravelDirection {
@@ -111,7 +145,11 @@ export function signalBlocks(blocks: ListedBlock[]): number[][] {
   return groups;
 }
 
-export function buildTrackModel(input: TrackInput): TrackModel {
+export function buildTrackModel(
+  input: TrackInput,
+  /** `typedHeads`: a summary draws each signal as its type of head, which needs more room. */
+  { typedHeads = false }: { typedHeads?: boolean } = {},
+): TrackModel {
   const { blocks, direction, mode } = input;
   const blocksMode = mode === 'blocks';
   const summaryMode = mode === 'summary';
@@ -122,10 +160,11 @@ export function buildTrackModel(input: TrackInput): TrackModel {
     west: direction === 'westward' || both,
   };
   const extra = blocksMode || summaryMode ? 0 : 12;
-  const railY = geo.west ? 72 + extra : 42;
+  const typed = summaryMode && typedHeads;
+  const railY = geo.west ? (typed ? 108 : 72 + extra) : 42;
   // a signal box with a "N to resolve" line is 10px taller than the 40px box
   const issueRoom = mode === 'signals' && Object.values(input.issueCounts ?? {}).some((n) => n > 0) ? 6 : 0;
-  const height = geo.east ? railY + 52 + extra + issueRoom : railY + 28;
+  const height = geo.east ? railY + (typed ? 90 : 52 + extra + issueRoom) : railY + 28;
 
   // block widths grow with their turnouts; turnouts are spaced evenly, clear of the centre
   const joints: number[] = [];
@@ -245,6 +284,49 @@ export function buildTrackModel(input: TrackInput): TrackModel {
     ],
     arrows: geo,
     extra,
+  };
+}
+
+/** The attention mark sits to the right of a signal's name (centred at `cx`), clear of its text. */
+export function warningBeside(cx: number, baseline: number, name: string): { cx: number; cy: number } {
+  return { cx: cx + (name.length * CHAR) / 2 + 10, cy: baseline - 3 };
+}
+
+/** Layout of a summary signal as a head of `signalType`; independent of its aspect. */
+export function typedSignalLayout(
+  model: TrackModel,
+  signal: DrawnSignal,
+  signalType: SignalType,
+): TypedSignalLayout {
+  const [w, h] = SIGNAL_HEAD_SIZE[signalType];
+  // turned a quarter turn, the head's height lies along the mast
+  const along = h * HEAD_SCALE;
+  const across = w * HEAD_SCALE;
+  const x0 = signal.jx - 22 * signal.k;
+  const armX = x0 + POST_LENGTH * signal.k;
+  const y = model.railY + signal.sy * HEAD_OFFSET;
+  const cx = mirrorX(model, armX + (signal.k * along) / 2);
+  const nameY = model.railY + (signal.sy > 0 ? 72 : -78);
+  const labelY = nameY + 12;
+  const nameWidth = signal.name.length * CHAR;
+  const warning = warningBeside(cx, nameY, signal.name);
+  const mast = { x0: mirrorX(model, x0), armX: mirrorX(model, armX), y };
+  const textBox = (baseline: number, width: number): Rect => (
+    { x: cx - width / 2, y: baseline - 8, width, height: LINE }
+  );
+  return {
+    mast,
+    head: { cx, cy: y, rotate: (model.flip ? -signal.k : signal.k) > 0 ? 90 : -90, scale: HEAD_SCALE },
+    name: { x: cx, y: nameY },
+    label: { x: cx, y: labelY },
+    warning,
+    boxes: {
+      mast: { x: Math.min(mast.x0, mast.armX), y: y - 6, width: Math.abs(mast.armX - mast.x0), height: 12 },
+      head: { x: cx - along / 2, y: y - across / 2, width: along, height: across },
+      name: textBox(nameY, nameWidth),
+      label: textBox(labelY, LABEL_CHARS * CHAR),
+      warning: { x: warning.cx - 7, y: warning.cy - 7, width: 14, height: 14 },
+    },
   };
 }
 
