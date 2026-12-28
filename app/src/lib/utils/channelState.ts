@@ -14,6 +14,9 @@ import type { Reading, ReadingReason } from '$lib/api/readings';
 /** Why a channel has no state to show. */
 export type UnavailableReason = ReadingReason | 'notConnected';
 
+/** What explains an Unknown state: nothing has been heard from the channel. */
+export const NO_READING_YET = 'No reading yet';
+
 const REASON_LABEL: Record<UnavailableReason, string> = {
   notConnected: 'Not connected',
   boardNotFound: 'Board not found',
@@ -35,14 +38,15 @@ const REASON_LABEL: Record<UnavailableReason, string> = {
  * - `{ role: 'lamp-indicator', state: 'lit' | 'unlit' }` —
  *   consumer-side direct-lamp channel.
  * - `{ role: 'signal-indication', state: 'stop' | 'approach' | 'clear' }` —
- *   the aspect the Signal LCC has selected.
+ *   the aspect the Signal LCC has selected. `appearanceCurrent` is false while
+ *   changes to the lamps that show it are not yet written.
  */
 export type ChannelState =
   | { kind: 'unavailable'; reason: UnavailableReason }
   | { kind: 'unknown' }
   | { role: 'block-occupancy'; state: 'occupied' | 'clear' }
   | { role: 'lamp-indicator'; state: 'lit' | 'unlit' }
-  | { role: 'signal-indication'; state: 'stop' | 'approach' | 'clear' };
+  | { role: 'signal-indication'; state: 'stop' | 'approach' | 'clear'; appearanceCurrent: boolean };
 
 const UNKNOWN: ChannelState = { kind: 'unknown' };
 
@@ -67,7 +71,7 @@ export function channelStateOfReading(
     reading.state === 'approach' ||
     (reading.state === 'clear' && role === 'signal-indication')
   ) {
-    return { role: 'signal-indication', state: reading.state };
+    return { role: 'signal-indication', state: reading.state, appearanceCurrent: reading.appearanceCurrent };
   }
   return { role: 'block-occupancy', state: reading.state };
 }

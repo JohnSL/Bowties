@@ -19,8 +19,16 @@ describe('channelStateOfReading', () => {
 
   it.each(['stop', 'approach', 'clear'] as const)('reads %s as an aspect on a signal channel', (state) => {
     const shown = channelStateOfReading({ ...base, state }, true, 'signal-indication');
-    expect(shown).toEqual({ role: 'signal-indication', state });
+    expect(shown).toEqual({ role: 'signal-indication', state, appearanceCurrent: true });
     expect(channelStateClass(shown)).toBe('aspect');
+  });
+
+  it.each([true, false])('keeps appearanceCurrent %s on a signal aspect only', (appearanceCurrent) => {
+    const reading = { channelId: 'c', appearanceCurrent };
+    expect(channelStateOfReading({ ...reading, state: 'stop' }, true, 'signal-indication'))
+      .toHaveProperty('appearanceCurrent', appearanceCurrent);
+    expect(channelStateOfReading({ ...reading, state: 'occupied' }, true, 'block-occupancy'))
+      .not.toHaveProperty('appearanceCurrent');
   });
 
   it('is Not connected without a connection, whatever was last read', () => {

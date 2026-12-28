@@ -148,29 +148,44 @@ describe('Readings on the Railroad panel', () => {
     await waitFor(() => expectRow('Cedar Hill East', 'Not connected', 'unavailable'));
   });
 
-  it('lists each signal and its aspect or reason on the Block Signals card, not in the editor', async () => {
+  it('draws each signal on the Block Signals card with its lit lamps and aspect, not in the editor', async () => {
     seedSavedBlockSignals('searchlightTwoLed', 'bothDirections');
     mockIpc(invoke);
     await renderRailroadPanel();
-    const list = await screen.findByRole('list', { name: 'Aspects selected by the Signal LCC' });
-    const expectListed = (...lines: string[]) =>
-      expect(within(list).getAllByRole('listitem').map((item) => item.textContent)).toEqual(lines);
+    const card = () => within(screen.getByTestId('facility-card'));
+    const [off, red, green] = ['#39414a', '#ef5350', '#54c985'];
+    /** The card's signal `name`: its accessible description, its lens, and the words beside it. */
+    const expectSignal = (name: string, spoken: string, lens: string, label: string) => {
+      const mark = card().getByRole('img', { name: `${name}: ${spoken}` });
+      expect(mark.querySelector('circle[data-lamp="lens"]')).toHaveAttribute('fill', lens);
+      expect([...mark.querySelectorAll('text')].map((t) => t.textContent)).toEqual([name, label]);
+      return mark;
+    };
 
     publishReadings({ [SAVED_SIGNAL_CHANNEL_ID]: 'clear', [SAVED_AGAINST_CHANNEL_ID]: 'stop' });
-    await waitFor(() => expectListed('Cedar Hill East: Clear', 'Cedar Hill West: Stop'));
-
-    publishReadings({ [SAVED_SIGNAL_CHANNEL_ID]: 'approach' });
-    await waitFor(() => expectListed('Cedar Hill East: Approach', 'Cedar Hill West: Unknown'));
+    await waitFor(() => expectSignal('Cedar Hill East', 'Clear selected', green, 'Clear'));
+    expectSignal('Cedar Hill West', 'Stop selected', red, 'Stop');
+    expect(card().queryByRole('list')).not.toBeInTheDocument();
+    expect(card().queryByText(/Cedar Hill East: /)).not.toBeInTheDocument();
 
     publishReasons({ [SAVED_SIGNAL_CHANNEL_ID]: 'boardOffline' });
-    await waitFor(() => expectListed('Cedar Hill East: Board offline', 'Cedar Hill West: Unknown'));
+    await waitFor(() => expectSignal('Cedar Hill East', 'Unknown. Board offline', off, 'Unknown'));
+    expectSignal('Cedar Hill West', 'Unknown. No reading yet', off, 'Unknown');
+    await fireEvent.focus(expectSignal('Cedar Hill East', 'Unknown. Board offline', off, 'Unknown'));
+    expect(document.querySelector('.diagram-tooltip')).toHaveTextContent('Board offline');
+
+    readingsStore.apply({
+      sequence: 1_000_000,
+      readings: [{ channelId: SAVED_SIGNAL_CHANNEL_ID, state: 'clear', appearanceCurrent: false }],
+    });
+    await waitFor(() => expectSignal('Cedar Hill East', 'Clear selected. Lamps not shown: changes not yet written', off, 'Clear'));
 
     layoutStore.setConnected(false);
-    await waitFor(() => expectListed('Cedar Hill East: Not connected', 'Cedar Hill West: Not connected'));
+    await waitFor(() => expectSignal('Cedar Hill East', 'Unknown. Not connected', off, 'Unknown'));
 
     await fireEvent.click(screen.getByRole('button', { name: 'Edit facility' }));
     const editor = await screen.findByRole('dialog');
-    expect(within(editor).queryByText(/Aspects selected by the Signal LCC/)).not.toBeInTheDocument();
-    expect(within(editor).queryByText(/Cedar Hill East: /)).not.toBeInTheDocument();
+    expect(within(editor).queryByRole('img', { name: /^Cedar Hill (East|West): / })).not.toBeInTheDocument();
+    expect(editor.querySelector('.signal-head')).toBeNull();
   });
 });

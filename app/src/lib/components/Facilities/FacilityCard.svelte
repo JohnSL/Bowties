@@ -5,7 +5,7 @@
   import { effectiveLayoutStore } from '$lib/layout/effectiveLayoutStore.svelte';
   import { warnedPartIds } from '$lib/utils/facilityWarningParts';
   import TrackDiagram from '$lib/components/BlockSignals/TrackDiagram.svelte';
-  import SignalAspectList from '$lib/components/BlockSignals/SignalAspectList.svelte';
+  import { signalDrawings } from '$lib/components/BlockSignals/signalDrawing';
   import { trackInputFor } from '$lib/components/BlockSignals/trackInput';
   import type { BlockOccupancyMap } from '$lib/components/BlockSignals/occupancy';
   import type { FacilityDiagramEntry } from '$lib/stores/facilityDiagrams.svelte';
@@ -63,13 +63,21 @@
     (template?.templateId ?? facility.templateId) === 'automatic-block-signals',
   );
 
-  const listedSignals = $derived(
-    (diagram?.preview?.signals ?? []).map(({ signalId, name }) => {
-      const channelId = facility.blockSignals?.signals.find((s) => s.signalId === signalId)?.channelId;
-      const state: ChannelState = signalAspects?.get(channelId ?? '') ?? { kind: 'unknown' };
-      return { signalId, name, state };
-    }),
-  );
+  // What each signal shows, once the record and the preview say its type and lamps;
+  // until then the diagram draws plain signals.
+  const drawnSignals = $derived.by(() => {
+    const record = facility.blockSignals;
+    const signalType = record?.settings?.signalType;
+    const preview = diagram?.preview;
+    if (!record || !signalType || !preview?.lampSets) return undefined;
+    return signalDrawings({
+      signalType,
+      lampSets: preview.lampSets,
+      signalIds: preview.signals.map((signal) => signal.signalId),
+      savedSignals: record.signals,
+      aspects: signalAspects ?? new Map(),
+    });
+  });
 
   let isEditingName = $state(false);
   let nameEditValue = $state('');
@@ -141,8 +149,7 @@
 
   {#if isAutomaticBlockSignals}
     {#if diagram?.status === 'ready' && diagram.preview}
-      <TrackDiagram input={trackInputFor(diagram.preview, 'summary', { warnedSignalIds })} {occupancy} />
-      <SignalAspectList signals={listedSignals} />
+      <TrackDiagram input={trackInputFor(diagram.preview, 'summary', { warnedSignalIds })} {occupancy} signals={drawnSignals} />
     {:else if diagram?.status === 'failed'}
       <p class="diagram-note">The track diagram couldn't be drawn. {diagram.error}</p>
     {:else}

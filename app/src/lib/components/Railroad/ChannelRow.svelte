@@ -7,6 +7,7 @@
   import {
     channelStateClass,
     channelStateLabel,
+    NO_READING_YET,
     type ChannelState,
   } from '$lib/utils/channelState';
   import { signalOutputLabel } from '$lib/utils/signalOutputLabels';
@@ -93,7 +94,9 @@
   let roleLabel = $derived(ROLE_LABELS[channel.role] ?? channel.role);
   let stateClass = $derived(channelStateClass(channelState));
   let stateLabel = $derived(channelStateLabel(channelState));
-  let stateTooltip = $derived(stateClass === 'unknown' ? 'Unknown — no events received' : stateLabel);
+  let stateTooltip = $derived(
+    stateClass === 'unknown' ? `Unknown — ${NO_READING_YET.toLowerCase()}` : stateLabel,
+  );
   // What the state of a lamp or signal does and does not show; a block needs no note.
   let stateNote = $derived(
     channel.role === 'lamp-indicator'

@@ -44,12 +44,12 @@ describe('Saved facility track diagram on the Railroad panel', () => {
 
   it('draws the saved line read-only with names and a live occupancy dot', async () => {
     const card = screen.getByTestId('facility-card');
-    const diagram = await within(card).findByLabelText('Track and signals for eastward travel');
+    const diagram = await within(card).findByLabelText(/^Track and signals for eastward travel/);
 
     expect(within(diagram).getByText('Cedar Hill East')).toBeInTheDocument();
     expect(within(diagram).getByText('Cedar Hill')).toBeInTheDocument();
     expect(card.textContent).not.toMatch(/Red .* Green/);
-    expect(diagram.querySelector('[role="button"], [tabindex], button, a')).toBeNull();
+    expect(diagram.querySelector('[role="button"], button, a')).toBeNull();
     expect(diagram.querySelector('circle.occupancy.occupied')).toBeNull();
 
     publishReadings({ 'block:cedar': 'occupied' });
@@ -58,19 +58,19 @@ describe('Saved facility track diagram on the Railroad panel', () => {
 
   it('names why a block has no occupancy on its dot, and Not connected without a connection', async () => {
     const card = screen.getByTestId('facility-card');
-    const diagram = await within(card).findByLabelText('Track and signals for eastward travel');
-    const title = () => diagram.querySelector('circle.occupancy.unavailable title')?.textContent;
+    const diagram = await within(card).findByLabelText(/^Track and signals for eastward travel/);
+    const dotName = () => diagram.querySelector('circle.occupancy.unavailable')?.getAttribute('aria-label');
 
     publishReasons({ 'block:cedar': 'changesNotWritten' });
-    await waitFor(() => expect(title()).toBe('Cedar Hill: Changes not yet written'));
+    await waitFor(() => expect(dotName()).toBe('Cedar Hill: Changes not yet written'));
 
     layoutStore.setConnected(false);
-    await waitFor(() => expect(title()).toBe('Cedar Hill: Not connected'));
+    await waitFor(() => expect(dotName()).toBe('Cedar Hill: Not connected'));
   });
 
   it('redraws after the saved record is edited', async () => {
     const card = screen.getByTestId('facility-card');
-    await within(card).findByLabelText('Track and signals for eastward travel');
+    await within(card).findByLabelText(/^Track and signals for eastward travel/);
     expect(within(card).queryByText('Mill curve')).toBeNull();
 
     // the record the editor's Done saves: a second, separately signalled block

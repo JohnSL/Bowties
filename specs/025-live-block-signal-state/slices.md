@@ -2,7 +2,7 @@
 
 Branch: 025-live-block-signal-state
 Generated: 2026-12-27
-Status: 5/6 slices complete
+Status: 6/6 slices complete
 
 ## Architecture
 
@@ -78,7 +78,7 @@ flowchart LR
 | S3 | Readings follow the boards | AFK | S2 | done |
 | S4 | Every gap says why | AFK | S3 | done |
 | S5 | Signal aspects in text | AFK | S4 | done |
-| S6 | Aspects on the track diagram | HITL | S5 | sketched |
+| S6 | Aspects on the track diagram | HITL | S5 | done |
 
 "All four screens" means the Channels panel, Panel card, Block Signals editor and Block Signals card.
 
@@ -248,28 +248,53 @@ Covers design finding F5.
 ### S6: Aspects on the track diagram [HITL]
 
 **Intent**: The Block Signals card draws each signal with its lit lamps.
-**Boundary**: Component
+**Boundary**: Utility → Component
 **Blocked by**: S5
-**Status**: sketched
+**Status**: done
+**Complexity**: medium
+**User stories**: US2, US3
 
 **From S5**: `Reading.appearanceCurrent` reaches the frontend, but `signalAspectMap` carries only the state, so S6 passes the flag through to the drawing. The card lists aspects as text in `SignalAspectList.svelte`; decide whether the names beside the signals replace it.
 
 **User direction (2026-12-27)**: the list under the diagram isn't useful on this card. Name each aspect beside its signal and remove the list. An unavailable signal reads "Unknown" beside it, with a tooltip giving the reason.
 
 **Acceptance criteria**:
-- [ ] Each signal has its signal type's shape, turned a quarter turn so its top is at the head end of its mast
-- [ ] The lamps for the aspect are lit, with the aspect named beside the signal and to screen readers
-- [ ] An unavailable signal, or one whose appearance is not current, keeps its shape with no lamps lit, and looks different from a signal showing an aspect
-- [ ] Eight signals over four blocks are readable without overlap, for every signal type
-- [ ] The editor's diagrams keep their current plain signals
-- [ ] The card has no separate aspect list
-- [ ] An unavailable signal reads "Unknown", and its reason shows on hover and on keyboard focus, and is read by screen readers (SC-006)
-- [ ] The drawing and its screen reader description present the appearance expected for the aspect, not proof that lamps are lit
+- [x] Each signal has its signal type's shape, turned a quarter turn so its top is at the head end of its mast
+- [x] The lamps for the aspect are lit, with the aspect named beside the signal and to screen readers
+- [x] An unavailable signal, or one whose appearance is not current, keeps its shape with no lamps lit, and looks different from a signal showing an aspect
+- [x] Eight signals over four blocks are readable without overlap, for every signal type
+- [x] The editor's diagrams keep their current plain signals
+- [x] The card has no separate aspect list
+- [x] An unavailable signal reads "Unknown", and its reason shows on hover and on keyboard focus, and is read by screen readers (SC-006)
+- [x] The drawing and its screen reader description present the appearance expected for the aspect, not proof that lamps are lit
 
 **Architecture note**: The lamp drawing in `SignalHeadPreview.svelte` becomes a shared SVG piece used by the editor preview and `TrackDiagram.svelte` ([research.md](research.md) R7). Review the drawing.
+
+**Found while tasking**:
+- Signal type comes from the facility settings and lit lamps from `preview.lampSets`; no new backend data is needed.
+- `appearanceCurrent` is dropped where a reading becomes a `ChannelState`.
+- A position light's centre lamp is drawn lit even with no lamps lit.
+- Removing the list removes the FR-015 "selected" wording with it, so each signal's accessible name must carry it.
+- Card diagrams are currently "nothing focusable", which the focus criterion changes.
+
+**Decisions (approved 2026-12-27)**:
+- D1: live signal drawings reach `TrackDiagram` as a prop beside `occupancy`, built by a new module in `BlockSignals/`. `TrackInput` stays layout only; typed heads are drawn only in summary mode. An unavailable or not-current signal carries no lamp list.
+- D2: a signal takes keyboard focus only when it has something to explain. One tooltip per diagram, shown on hover and focus, kept outside the scroller so it isn't clipped. The summary contract becomes "no controls; focus only where there is an explanation".
+- D3: block dots on the card use the same tooltip and focus rule.
+- Wording: "No reading yet" (also on the Channels panel row); "Lamps not shown: changes not yet written"; accessible names say the aspect is "selected" (FR-015).
+
+**Tasks**:
+- [x] S6-T1: Integration tests: published readings draw each card signal's lit lamps and name the aspect beside it; an unavailable one reads "Unknown" with its reason; no list; editor diagrams unchanged
+- [x] S6-T2: Utility: a signal's drawing (type, lit lamps, label, reason) from its state and `appearanceCurrent`
+- [x] S6-T3: Component: shared lamp `<g>` piece used by `SignalHeadPreview.svelte`, with no lamp lit when there is none to show
+- [x] S6-T4: `trackGeometry.ts` / `TrackDiagram.svelte`: rotated heads, names and room for them; reason on hover and focus
+- [x] S6-T5: `FacilityCard.svelte` passes the drawing data; remove `SignalAspectList.svelte`
+- [x] S6-T6: User guide and records: `docs/user/railroad.md`, `aiwiki/` owners, flows and seams
+- [x] S6-T7: Validate: Vitest (2596 pass) and svelte-check (no errors) pass; checked by the user in the running app (eight signals, tooltip, focus ring). Posts lengthened from 8 to 20 px after that review
 
 <!-- Session: 2026-12-27 — Completed S1 (automated tests pass; validated by the user in the app). Next: S2 (HITL). -->
 <!-- Session: 2026-12-27 — Completed S2 (4107 tests pass; validated by the user on the bench). Next: S3 (AFK). -->
 <!-- Session: 2026-12-27 — Completed S3 (Rust tests pass; validated by the user on the bench). Next: S4 (AFK). -->
 <!-- Session: 2026-12-27 — Completed S4 (Rust and Vitest tests pass; validated by the user). Next: S5 (AFK). -->
 <!-- Session: 2026-12-27 — Completed S5 (4137 tests pass; validated by the user on the bench). Next: S6 (HITL). -->
+<!-- Session: 2026-12-27 — Completed S6 (2596 tests pass; validated by the user in the app). All slices done. Next: /feature-finish. -->
