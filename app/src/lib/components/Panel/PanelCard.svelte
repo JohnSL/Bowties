@@ -1,6 +1,4 @@
 <script lang="ts">
-  import { channelsView } from '$lib/layout';
-
   /**
    * PanelCard — the Railroad-tab card for a Panel facility: name, type chip, derived status
    * and per-board waiting writes (from the effectiveLayoutStore facade), a sub line, and a
@@ -9,10 +7,11 @@
    */
   import type { Facility } from '$lib/api/facilities';
   import { effectiveLayoutStore } from '$lib/layout/effectiveLayoutStore.svelte';
+  import { layoutSession } from '$lib/layout';
 
-import { eventStateStore } from '$lib/stores/eventState.svelte';
-  import { blockOccupancyMap, occupancyOf } from '$lib/components/BlockSignals/occupancy';
-  import ChannelStateIndicator from '$lib/components/Railroad/ChannelStateIndicator.svelte';
+import { readingsStore } from '$lib/stores/readings.svelte';
+  import { channelStateClass, channelStateLabel, channelStateOfReading } from '$lib/utils/channelState';
+  import ChannelStateIndicator, { type ChannelStateIndicatorState } from '$lib/components/Railroad/ChannelStateIndicator.svelte';
   import StatusBadge from '$lib/components/Facilities/StatusBadge.svelte';
   import FacilityAttentionSummary from '$lib/components/Facilities/FacilityAttentionSummary.svelte';
   import AttentionMark from '$lib/components/Attention/AttentionMark.svelte';
@@ -20,11 +19,10 @@ import { eventStateStore } from '$lib/stores/eventState.svelte';
   import { withAttentionStatus } from '$lib/utils/facilityAttention';
   import WriteOutcomeList from '$lib/components/Facilities/WriteOutcomeList.svelte';
 
-  let { facility, resolvedEventIds, onEdit, onRemove }: {
+  let { facility, onEdit, onRemove }: {
     facility: Facility;
     onEdit?: (facilityId: string) => void;
     onRemove?: (facilityId: string) => void;
-    resolvedEventIds?: ReadonlyMap<string, Record<string, string>>;
   } = $props();
 
   const status = $derived(effectiveLayoutStore.panelStatus(facility.facilityId));
@@ -36,7 +34,6 @@ import { eventStateStore } from '$lib/stores/eventState.svelte';
   // A pin clash marks its lamp's tile (the sentence is the mark's tooltip and spoken label).
   const clashTextOn = (entryId: string) =>
     warnings.filter((w) => w.kind === 'pinClash' && w.entryId === entryId).map((w) => facilityWarningText(w)).join(' ');
-  const occupancy = $derived(blockOccupancyMap(channelsView.channels, resolvedEventIds, eventStateStore.events));
 
   const boards = $derived([...new Set(entries.flatMap((entry) => (entry.lamp ? [entry.lamp.boardName] : [])))]);
   const count = $derived(entries.length);
@@ -54,16 +51,14 @@ import { eventStateStore } from '$lib/stores/eventState.svelte';
     ),
   );
 
-  const READING_LABEL = { occupied: 'Block occupied', clear: 'Block clear', unknown: 'No reading' } as const;
-
-  function readingState(blockId: string): 'occupied' | 'clear' | 'unknown' {
-    const value = occupancyOf(occupancy, blockId);
-    return value === 'unavailable' ? 'unknown' : value;
-  }
-
-  function reading(blockId: string): string {
-    const value = occupancyOf(occupancy, blockId);
-    return value === 'unavailable' ? 'no reading' : value;
+  /** The block's dot and its reading text; without a reading both say why. */
+  function reading(blockId: string): { dot: ChannelStateIndicatorState; label: string; text: string } {
+    const state = channelStateOfReading(readingsStore.readings.get(blockId), layoutSession.isConnected);
+    const dot = channelStateClass(state) as ChannelStateIndicatorState;
+    const label = channelStateLabel(state);
+    return 'kind' in state
+      ? { dot, label, text: label }
+      : { dot, label: `Block ${state.state}`, text: state.state };
   }
 </script>
 
@@ -95,19 +90,20 @@ import { eventStateStore } from '$lib/stores/eventState.svelte';
   {#if count > 0}
     <ul class="lamp-grid">
       {#each entries as entry (entry.entryId)}
+        {@const block = reading(entry.blockId)}
         <li class="tile" data-testid="panel-tile">
-          <ChannelStateIndicator state={readingState(entry.blockId)} label={READING_LABEL[readingState(entry.blockId)]} size="tile" />
+          <ChannelStateIndicator state={block.dot} label={block.label} size="tile" />
           <div>
             <div class="t-name">{entry.blockMissing ? 'Block no longer detected' : entry.blockName}{#if clashTextOn(entry.entryId)}<AttentionMark size={12} title={clashTextOn(entry.entryId)} label={`, ${clashTextOn(entry.entryId)}`} />{/if}</div>
             <div class="t-meta" class:problem={entry.blockMissing || !entry.lamp || entry.lamp.boardMissing || entry.lamp.pin === null}>
               {#if entry.lamp?.boardMissing}
                 Board missing
               {:else if entry.lamp && entry.lamp.pin !== null}
-                {entry.lamp.pinLabel}{entry.blockMissing ? '' : ` · ${reading(entry.blockId)}`}
+                {entry.lamp.pinLabel}{entry.blockMissing ? '' : ` · ${block.text}`}
               {:else if entry.lamp}
-                needs a pin{entry.blockMissing ? '' : ` · ${reading(entry.blockId)}`}
+                needs a pin{entry.blockMissing ? '' : ` · ${block.text}`}
               {:else}
-                needs a lamp{entry.blockMissing ? '' : ` · ${reading(entry.blockId)}`}
+                needs a lamp{entry.blockMissing ? '' : ` · ${block.text}`}
               {/if}
             </div>
           </div>

@@ -32,7 +32,7 @@ const { layoutNodeSnapshotsStore } = await import('$lib/stores/layoutNodeSnapsho
 const { layoutStore } = await import('$lib/stores/layout.svelte');
 const { channelsStore } = await import('$lib/stores/channels.svelte');
 const { facilitiesStore } = await import('$lib/stores/facilities.svelte');
-const { eventStateStore } = await import('$lib/stores/eventState.svelte');
+const { readingsStore } = await import('$lib/stores/readings.svelte');
 const { facilityCascadeOrchestrator } = await import(
   './facilityCascadeOrchestrator.svelte'
 );
@@ -245,15 +245,13 @@ describe('layoutLifecycleOrchestrator.resetForFreshLiveSession', () => {
     expect(get(configReadNodesStore).size).toBe(0);
   });
 
-  it('clears the event state store (spec 016 / S2)', () => {
-    eventStateStore.clear();
-    eventStateStore.record('0501010101000001', 1000);
-    eventStateStore.record('0501010101000002', 2000);
-    expect(eventStateStore.size).toBe(2);
+  it('drops the readings of the previous bus session (spec 016 / S2)', () => {
+    readingsStore.apply({ sequence: 1, readings: [{ channelId: 'b1', state: 'occupied', appearanceCurrent: true }] });
+    expect(readingsStore.readings.size).toBe(1);
 
     layoutLifecycleOrchestrator.resetForFreshLiveSession();
 
-    expect(eventStateStore.size).toBe(0);
+    expect(readingsStore.readings.size).toBe(0);
   });
 });
 

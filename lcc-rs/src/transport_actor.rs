@@ -122,6 +122,9 @@ pub struct TransportHandle {
     /// `from_parts` (legacy bridge path). `Some(None)`-valued until the
     /// reader task publishes a terminal `ReaderError`.
     termination_tx: Option<watch::Sender<Option<TransportTermination>>>,
+    /// D11: Alias-to-NodeID map maintained by the reader task from inbound
+    /// frames. Stays empty for handles constructed via `from_parts`.
+    alias_map: Arc<RwLock<HashMap<u16, [u8; 6]>>>,
 }
 
 impl TransportHandle {
@@ -216,7 +219,15 @@ impl TransportHandle {
             direct_write_count: Arc::new(AtomicUsize::new(0)),
             health_tx: None,
             termination_tx: None,
+            alias_map: Default::default(),
         }
+    }
+
+    /// D11: Snapshot of the alias -> NodeID map. It is updated before each
+    /// inbound frame is broadcast, so it is never older than what a subscriber
+    /// has received. Empty for handles constructed via `from_parts`.
+    pub async fn alias_map_snapshot(&self) -> HashMap<u16, [u8; 6]> {
+        self.alias_map.read().await.clone()
     }
 
     /// Number of times `send_direct` has been invoked on this handle (or any
@@ -267,8 +278,6 @@ pub struct TransportActor {
     writer_handle: Option<JoinHandle<()>>,
     /// Shutdown signal for the reader task (drop to stop).
     shutdown_tx: Option<oneshot::Sender<()>>,
-    /// D11: Alias-to-NodeID map maintained from AMD/AMR frames.
-    alias_map: Arc<RwLock<HashMap<u16, [u8; 6]>>>,
 }
 
 impl TransportActor {
@@ -298,6 +307,7 @@ impl TransportActor {
             direct_write_count: Arc::new(AtomicUsize::new(0)),
             health_tx: Some(health_tx.clone()),
             termination_tx: Some(termination_tx.clone()),
+            alias_map: alias_map.clone(),
         };
 
         let (shutdown_tx, shutdown_rx) = oneshot::channel();
@@ -305,7 +315,6 @@ impl TransportActor {
         let reader_handle = {
             let all_tx = all_tx.clone();
             let mti_senders = mti_senders.clone();
-            let alias_map = alias_map.clone();
             tokio::spawn(Self::reader_loop(
                 reader,
                 all_tx,
@@ -330,7 +339,6 @@ impl TransportActor {
             reader_handle: Some(reader_handle),
             writer_handle: Some(writer_handle),
             shutdown_tx: Some(shutdown_tx),
-            alias_map,
         }
     }
 
@@ -341,14 +349,13 @@ impl TransportActor {
 
     /// D11: Look up the NodeID associated with an alias.
     pub async fn lookup_alias(&self, alias: u16) -> Option<[u8; 6]> {
-        let map = self.alias_map.read().await;
+        let map = self.handle.alias_map.read().await;
         map.get(&alias).copied()
     }
 
     /// D11: Get a snapshot of the current alias map.
     pub async fn alias_map_snapshot(&self) -> HashMap<u16, [u8; 6]> {
-        let map = self.alias_map.read().await;
-        map.clone()
+        self.handle.alias_map_snapshot().await
     }
 
     /// Reader loop: blocks on `reader.receive()` and broadcasts inbound frames.
@@ -372,14 +379,15 @@ impl TransportActor {
                                 timestamp: std::time::Instant::now(),
                             };
 
-                            // Broadcast to all subscribers.
-                            let _ = all_tx.send(msg.clone());
+                            let header = frame.get_mti();
 
-                            // Route to MTI-specific channels + maintain alias map.
-                            if let Ok((mti, alias)) = frame.get_mti() {
-                                // D11: Maintain alias map from AMD/AMR frames.
+                            // D11: Update the alias map before broadcasting, so a
+                            // snapshot is never older than a received frame.
+                            if let Ok((mti, alias)) = header {
                                 match mti {
-                                    MTI::AliasMapDefinition => {
+                                    MTI::AliasMapDefinition
+                                    | MTI::VerifiedNode
+                                    | MTI::InitializationComplete => {
                                         if frame.data.len() >= 6 {
                                             let mut node_id = [0u8; 6];
                                             node_id.copy_from_slice(&frame.data[0..6]);
@@ -391,7 +399,13 @@ impl TransportActor {
                                     }
                                     _ => {}
                                 }
+                            }
 
+                            // Broadcast to all subscribers.
+                            let _ = all_tx.send(msg.clone());
+
+                            // Route to MTI-specific channels.
+                            if let Ok((mti, _)) = header {
                                 let senders = mti_senders.read().await;
                                 if let Some(tx) = senders.get(&mti) {
                                     let _ = tx.send(msg);
@@ -657,6 +671,57 @@ mod tests {
         tokio::time::sleep(tokio::time::Duration::from_millis(400)).await;
 
         assert_eq!(actor.lookup_alias(0x456).await, None);
+
+        actor.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn handle_alias_map_snapshot_is_current_with_received_frames() {
+        // Behavior: a handle reports the alias -> node ID map learned from
+        // AMD, Verified Node and Initialization Complete frames (minus AMR),
+        // and a subscriber never receives a frame before the map reflects it.
+        let mut transport = MockTransport::new();
+        for (mti, alias, last) in [
+            (MTI::AliasMapDefinition, 0x111, 1),
+            (MTI::VerifiedNode, 0x222, 2),
+            (MTI::InitializationComplete, 0x333, 3),
+            (MTI::AliasMapDefinition, 0x444, 4),
+            (MTI::AliasMapReset, 0x444, 4),
+        ] {
+            let frame =
+                GridConnectFrame::from_mti(mti, alias, vec![5, 1, 1, 1, 0, last]).unwrap();
+            transport.add_receive_frame(frame.to_string());
+        }
+
+        let mut actor = TransportActor::new(Box::new(transport));
+        let handle = actor.handle();
+        let mut rx = handle.subscribe_all();
+
+        // While the map cannot be updated, no frame may reach subscribers.
+        let guard = handle.alias_map.read().await;
+        let early = tokio::time::timeout(tokio::time::Duration::from_millis(100), rx.recv()).await;
+        assert!(early.is_err(), "frame broadcast before the alias map was updated");
+        drop(guard);
+
+        for _ in 0..5 {
+            tokio::time::timeout(tokio::time::Duration::from_millis(500), rx.recv())
+                .await
+                .expect("frame not received")
+                .unwrap();
+        }
+
+        let expected = HashMap::from([
+            (0x111, [5, 1, 1, 1, 0, 1]),
+            (0x222, [5, 1, 1, 1, 0, 2]),
+            (0x333, [5, 1, 1, 1, 0, 3]),
+        ]);
+        assert_eq!(handle.alias_map_snapshot().await, expected);
+        assert_eq!(actor.alias_map_snapshot().await, expected);
+
+        let (tx, _rx) = mpsc::channel(1);
+        let (all_tx, _) = broadcast::channel(1);
+        let bridged = TransportHandle::from_parts(tx, all_tx, Default::default());
+        assert!(bridged.alias_map_snapshot().await.is_empty());
 
         actor.shutdown().await;
     }

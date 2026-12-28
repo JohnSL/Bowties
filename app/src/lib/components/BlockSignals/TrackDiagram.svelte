@@ -5,23 +5,34 @@
    * Blocks mode: turnouts are selectable, ghost signals turn a boundary's
    * signals back on, and the end chips open the end menu. Signals mode: each
    * derived signal is selectable. Summary mode: the read-only drawing for a
-   * saved facility (plain signals and end labels, nothing focusable). Layout comes from `trackGeometry.ts`; this
-   * component only draws it and emits intent.
+   * saved facility (signals and end labels, no controls; focus only where there is
+   * an explanation); given signal drawings, each signal is its type of head showing
+   * its aspect. Layout comes from
+   * `trackGeometry.ts`; this component only draws it and emits intent.
    */
   import {
     buildTrackModel,
     mirrorRect,
     mirrorX,
+    SIGNAL_HEAD_SIZE,
+    typedSignalLayout,
+    warningBeside,
     type DrawnSignal,
     type SignalPosition,
+    type TrackModel,
     type TrackInput,
   } from './trackGeometry';
+  import SignalHeadShapes from './SignalHeadShapes.svelte';
+  import DiagramTooltip from './DiagramTooltip.svelte';
+  import type { SignalDrawing } from './signalDrawing';
   import AttentionMarkSvg from '../Attention/AttentionMarkSvg.svelte';
-  import { OCCUPANCY_LABEL, occupancyOf, type BlockOccupancyMap } from './occupancy';
+  import { occupancyOf, occupancyText, type BlockOccupancy, type BlockOccupancyMap } from './occupancy';
+  import { NO_READING_YET } from '$lib/utils/channelState';
 
   let {
     input,
     occupancy,
+    signals,
     onSelectTurnout,
     onRestoreBoundary,
     onEndChip,
@@ -30,17 +41,76 @@
     input: TrackInput;
     /** Live occupancy by block id; drawn on each block's dot. */
     occupancy?: BlockOccupancyMap;
+    /** What each signal shows, by signal id; summary mode only, drawn as typed heads. */
+    signals?: ReadonlyMap<string, SignalDrawing>;
     onSelectTurnout?: (turnoutId: string) => void;
     onRestoreBoundary?: (blockId: string) => void;
     onEndChip?: (end: 'start' | 'end', anchor: Element) => void;
     onSelectSignal?: (signalId: string) => void;
   } = $props();
 
-  const model = $derived(buildTrackModel(input));
   const blocksMode = $derived(input.mode === 'blocks');
   const summaryMode = $derived(input.mode === 'summary');
+  const drawings = $derived(summaryMode ? signals : undefined);
+  const model = $derived(buildTrackModel(input, { typedHeads: drawings !== undefined }));
   const Y = $derived(model.railY);
   const mx = (x: number) => mirrorX(model, x);
+
+  /** Why a mark needs explaining; null when it does not. Read live while the tooltip shows. */
+  type Note = () => string | null;
+
+  // The one explanation tooltip: the mark it is on, and that mark's note.
+  let tip = $state<{ note: Note; anchor: Element } | null>(null);
+  let closing: ReturnType<typeof setTimeout> | undefined;
+  const tipText = $derived(tip?.note() ?? null);
+
+  /** Why a block's dot shows no occupancy; null when the dot says it all. */
+  function blockNote({ state, label }: BlockOccupancy): string | null {
+    if (state !== 'unavailable') return null;
+    return label === 'Unknown' ? NO_READING_YET : label;
+  }
+
+  /** A card dot's accessible name, carrying the explanation its tooltip shows. */
+  function blockName(name: string, observed: BlockOccupancy): string {
+    const text = occupancyText(name, observed);
+    return observed.label === 'Unknown' ? `${text}. ${NO_READING_YET}` : text;
+  }
+
+  function keepTip(): void {
+    clearTimeout(closing);
+  }
+
+  function showTip(note: Note, event: Event): void {
+    keepTip();
+    tip = { note, anchor: event.currentTarget as Element };
+  }
+
+  function hideTip(): void {
+    keepTip();
+    tip = null;
+  }
+
+  /** Delayed, so the pointer can move from the mark onto the tooltip. */
+  function leaveTip(): void {
+    keepTip();
+    closing = setTimeout(hideTip, 100);
+  }
+
+  $effect(() => keepTip);
+
+  /** Attributes of a mark that shows its note on hover or focus; without one it is not focusable. */
+  function explained(note: Note) {
+    const show = (event: Event) => {
+      if (note()) showTip(note, event);
+    };
+    return {
+      tabindex: note() ? 0 : undefined,
+      onpointerenter: show,
+      onpointerleave: leaveTip,
+      onfocus: show,
+      onblur: hideTip,
+    };
+  }
 
   function activate(event: KeyboardEvent, action: () => void): void {
     if (event.key === 'Enter' || event.key === ' ') {
@@ -62,10 +132,9 @@
     };
   }
 
-  /** The attention mark sits to the right of the signal's label, clear of its text. */
   function warningMark(signal: DrawnSignal) {
     const p = signalParts(signal);
-    return { cx: mx(p.labelX + (signal.name.length * 5.6) / 2 + 10), cy: p.labelY - 3 };
+    return warningBeside(mx(p.labelX), p.labelY, signal.name);
   }
 
   function chipWidth(label: string): number {
@@ -80,6 +149,7 @@
   const endName = $derived(input.blocks[input.blocks.length - 1]?.name ?? '');
 </script>
 
+<div class="track-diagram">
 <div class="track-diagram-wrap">
   <svg
     width={model.width}
@@ -89,7 +159,7 @@
     aria-label={blocksMode
       ? `Track diagram derived from the list; the list runs ${model.flip ? 'right to left' : 'left to right'}`
       : summaryMode
-        ? `Track and signals for ${input.direction} travel`
+        ? `Track and signals for ${input.direction} travel${drawings ? '; aspects shown are those selected by the Signal LCC' : ''}`
         : `Signals for ${input.direction} travel; select a signal to configure it`}
   >
     {#if model.shade}
@@ -145,16 +215,20 @@
     <!-- block names in a top row and occupancy on the track, both at the centre of each block -->
     {#each model.blocks as block (block.blockId)}
       <text x={mx(block.cx)} y="14" font-size="11" font-weight="700" text-anchor="middle" fill="#20242a">{block.name}</text>
-      {@const state = occupancyOf(occupancy, block.blockId)}
+      {@const observed = occupancyOf(occupancy, block.blockId)}
+      {@const note = summaryMode ? blockNote(observed) : null}
       <circle
-        class="occupancy {state}"
+        class="occupancy {observed.state}"
         cx={mx(block.cx)}
         cy={Y}
         r="6"
         stroke-width="2"
-        stroke-dasharray={state === 'unavailable' ? '3 2' : undefined}
+        stroke-dasharray={observed.state === 'unavailable' ? '3 2' : undefined}
+        role={note ? 'img' : undefined}
+        aria-label={note ? blockName(block.name, observed) : undefined}
+        {...explained(() => (summaryMode ? blockNote(occupancyOf(occupancy, block.blockId)) : null))}
       >
-        <title>{block.name}: {OCCUPANCY_LABEL[state].toLowerCase()}</title>
+        {#if !note}<title>{occupancyText(block.name, observed)}</title>{/if}
       </circle>
     {/each}
 
@@ -179,8 +253,38 @@
       >{label}</text>
     {/snippet}
 
+    {#snippet typedSignal(signal: TrackModel['signals'][number], drawing: SignalDrawing)}
+      {@const l = typedSignalLayout(model, signal, drawing.signalType)}
+      {@const [w, h] = SIGNAL_HEAD_SIZE[drawing.signalType]}
+      <g
+        class="signal-mark"
+        role="img"
+        aria-label={`${signal.name}: ${drawing.spoken}`}
+        {...explained(() => drawings?.get(signal.signalId)?.note ?? null)}
+      >
+        <line x1={l.mast.x0} y1={l.mast.y - 6} x2={l.mast.x0} y2={l.mast.y + 6} stroke-width="2" stroke="#737b86" />
+        <line x1={l.mast.x0} y1={l.mast.y} x2={l.mast.armX} y2={l.mast.y} stroke-width="2" stroke="#737b86" />
+        <g
+          class="signal-head"
+          class:no-aspect={drawing.kind !== 'current'}
+          opacity={drawing.kind === 'current' ? undefined : 0.55}
+          transform={`translate(${l.head.cx} ${l.head.cy}) rotate(${l.head.rotate}) scale(${l.head.scale}) translate(${-w / 2} ${-h / 2})`}
+        >
+          <SignalHeadShapes signalType={drawing.signalType} lit={drawing.kind === 'current' ? drawing.lit : null} />
+        </g>
+        <text x={l.name.x} y={l.name.y} font-size="10" text-anchor="middle" fill="#424a55">{signal.name}</text>
+        <text x={l.label.x} y={l.label.y} font-size="10" font-weight="700" text-anchor="middle" fill={drawing.kind === 'unknown' ? '#6b7480' : '#20242a'}>{drawing.label}</text>
+      </g>
+      {#if signal.warned}
+        <g class="signal-warning"><AttentionMarkSvg cx={l.warning.cx} cy={l.warning.cy} title={`${signal.name} has a warning`} /></g>
+      {/if}
+    {/snippet}
+
     {#each model.signals as signal (signal.signalId)}
-      {#if blocksMode || summaryMode}
+      {@const drawing = drawings?.get(signal.signalId)}
+      {#if drawing}
+        {@render typedSignal(signal, drawing)}
+      {:else if blocksMode || summaryMode}
         {@render signalShape(signal, signal.name, 'normal')}
         {#if summaryMode && signal.warned}
           {@const m = warningMark(signal)}
@@ -275,9 +379,12 @@
     {/if}
   </svg>
 </div>
+  <DiagramTooltip anchor={tip?.anchor ?? null} text={tipText} onDismiss={hideTip} onEnter={keepTip} onLeave={leaveTip} />
+</div>
 
 <style>
-  .track-diagram-wrap { position: relative; overflow-x: auto; overflow-y: hidden; margin-bottom: 8px; }
+  .track-diagram { position: relative; margin-bottom: 8px; }
+  .track-diagram-wrap { position: relative; overflow-x: auto; overflow-y: hidden; }
   .track-diagram-wrap svg { display: block; font-family: var(--fluent-fontFamily); }
   .track-turnout.selectable, .track-pick-signal, .track-ghost-signal, .track-end-chip { cursor: pointer; }
   .track-turnout:focus, .track-pick-signal:focus, .track-ghost-signal:focus, .track-end-chip:focus { outline: none; }
@@ -285,6 +392,9 @@
   .track-pick-signal:focus-visible rect { stroke: #0f6cbd; stroke-width: 2; }
   .track-end-chip:focus-visible rect { stroke-width: 2.5; }
   .track-ghost-signal:focus-visible text { text-decoration: underline; }
+  .signal-mark:focus, .occupancy:focus { outline: none; }
+  .signal-mark:focus-visible, .occupancy:focus-visible { outline: 2px solid var(--fluent-brandBackground); outline-offset: 1px; }
+  .signal-head.no-aspect :global(.back) { stroke-dasharray: 5 3; }
   .occupancy.unavailable { fill: var(--occupancy-unknown-fill, #fff); stroke: var(--occupancy-unknown-stroke, #8a929c); }
   .occupancy.occupied { fill: var(--occupancy-occupied-fill, #c50f1f); stroke: var(--occupancy-occupied-stroke, #8a0b16); }
   .occupancy.clear { fill: var(--occupancy-clear-fill, #dff6dd); stroke: var(--occupancy-clear-stroke, #107c10); }

@@ -239,7 +239,7 @@ pub async fn verify_node_status(
     } else {
         // Find node by alias and mark as not responding
         if let Some(proxy) = state.node_registry.get_by_alias(alias).await {
-            if crate::live_values::mark_not_responding(&proxy).await {
+            if crate::live_values::mark_not_responding(&proxy, &state.readings).await {
                 if let Some(node_id) = proxy.node_id() {
                     let key = crate::node_key::NodeKey::from_node_id(node_id);
                     crate::live_values::emit_board_tree_updated(&app_handle, &state, &key).await;
@@ -351,7 +351,7 @@ pub async fn refresh_all_nodes(
         for id in &stale {
             // The frontend keeps a removed board's cached tree, so have it
             // reload a tree that was showing live values.
-            if crate::live_values::remove_board(&state.node_registry, id).await {
+            if crate::live_values::remove_board(&state.node_registry, id, &state.readings).await {
                 let key = crate::node_key::NodeKey::from_node_id(*id);
                 crate::live_values::emit_board_tree_updated(&app_handle, &state, &key).await;
             }

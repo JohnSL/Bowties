@@ -1,9 +1,11 @@
 <script lang="ts">
   import type { Facility, FacilityStatus } from '$lib/api/facilities';
   import type { BehaviorTemplate } from '$lib/api/behaviorTemplates';
+  import type { ChannelState } from '$lib/utils/channelState';
   import { effectiveLayoutStore } from '$lib/layout/effectiveLayoutStore.svelte';
   import { warnedPartIds } from '$lib/utils/facilityWarningParts';
   import TrackDiagram from '$lib/components/BlockSignals/TrackDiagram.svelte';
+  import { signalDrawings } from '$lib/components/BlockSignals/signalDrawing';
   import { trackInputFor } from '$lib/components/BlockSignals/trackInput';
   import type { BlockOccupancyMap } from '$lib/components/BlockSignals/occupancy';
   import type { FacilityDiagramEntry } from '$lib/stores/facilityDiagrams.svelte';
@@ -20,6 +22,7 @@
     onDelete,
     diagram,
     occupancy,
+    signalAspects,
   }: {
     facility: Facility;
     template?: BehaviorTemplate;
@@ -29,6 +32,8 @@
     /** Backend preview state for an Automatic Block Signals card's track diagram. */
     diagram?: FacilityDiagramEntry;
     occupancy?: BlockOccupancyMap;
+    /** Signal channel id → its aspect or why it has none. */
+    signalAspects?: ReadonlyMap<string, ChannelState>;
   } = $props();
 
   // Spec 018 / S6 (D5): status is derived by the effectiveLayoutStore facade
@@ -57,6 +62,22 @@
   const isAutomaticBlockSignals = $derived(
     (template?.templateId ?? facility.templateId) === 'automatic-block-signals',
   );
+
+  // What each signal shows, once the record and the preview say its type and lamps;
+  // until then the diagram draws plain signals.
+  const drawnSignals = $derived.by(() => {
+    const record = facility.blockSignals;
+    const signalType = record?.settings?.signalType;
+    const preview = diagram?.preview;
+    if (!record || !signalType || !preview?.lampSets) return undefined;
+    return signalDrawings({
+      signalType,
+      lampSets: preview.lampSets,
+      signalIds: preview.signals.map((signal) => signal.signalId),
+      savedSignals: record.signals,
+      aspects: signalAspects ?? new Map(),
+    });
+  });
 
   let isEditingName = $state(false);
   let nameEditValue = $state('');
@@ -128,7 +149,7 @@
 
   {#if isAutomaticBlockSignals}
     {#if diagram?.status === 'ready' && diagram.preview}
-      <TrackDiagram input={trackInputFor(diagram.preview, 'summary', { warnedSignalIds })} {occupancy} />
+      <TrackDiagram input={trackInputFor(diagram.preview, 'summary', { warnedSignalIds })} {occupancy} signals={drawnSignals} />
     {:else if diagram?.status === 'failed'}
       <p class="diagram-note">The track diagram couldn't be drawn. {diagram.error}</p>
     {:else}

@@ -4,6 +4,7 @@
     facilitiesRenameFacility,
     facilitiesView,
     channelsView,
+    layoutSession,
   } from '$lib/layout';
 
   import { untrack } from 'svelte';
@@ -19,11 +20,11 @@
   import { effectiveLayoutStore } from '$lib/layout/effectiveLayoutStore.svelte';
   import { blockSignalsEditorStore } from '$lib/stores/blockSignalsEditor.svelte';
 
-  import { eventStateStore } from '$lib/stores/eventState.svelte';
+  import { readingsStore } from '$lib/stores/readings.svelte';
   import { removalConfirmationGroups } from '$lib/utils/facilityRemovalText';
   import type { FacilityRemovalClaim } from '$lib/api/facilities';
   import { issueText } from '$lib/components/BlockSignals/wiringText';
-  import { blockOccupancyMap } from '$lib/components/BlockSignals/occupancy';
+  import { blockOccupancyMap, signalAspectMap } from '$lib/components/BlockSignals/occupancy';
   import { facilityDiagramOrchestrator } from '$lib/orchestration/facilityDiagramOrchestrator';
   import { facilityDiagramsStore } from '$lib/stores/facilityDiagrams.svelte';
   import PanelEditor from '$lib/components/Panel/PanelEditor.svelte';
@@ -37,10 +38,8 @@
   } from '$lib/orchestration/blockSignalsEditorOrchestrator';
 
   let {
-    resolvedEventIds,
     nodeTree,
   }: {
-    resolvedEventIds?: ReadonlyMap<string, Record<string, string>>;
     nodeTree?: (nodeKey: string) => NodeConfigTree | undefined;
   } = $props();
 
@@ -99,9 +98,13 @@
     }
   }
 
-  // Live occupancy of each detected block, from the same events as the Channels panel.
+  // Live occupancy of each detected block, from the same readings as the Channels panel.
   const blockOccupancy = $derived(
-    blockOccupancyMap(channelsView.channels, resolvedEventIds, eventStateStore.events),
+    blockOccupancyMap(channelsView.channels, readingsStore.readings, layoutSession.isConnected),
+  );
+  // The aspect each signal channel reports; only the cards list them, never the editor.
+  const signalAspects = $derived(
+    signalAspectMap(channelsView.channels, readingsStore.readings, layoutSession.isConnected),
   );
   // Saved Automatic Block Signals facilities draw their track diagram from a backend preview;
   // the orchestrator refetches only the facilities whose saved record changed.
@@ -197,7 +200,7 @@
       {#each facilitiesView.facilities as facility (facility.facilityId)}
         <li>
           {#if facility.templateId === PANEL_TEMPLATE_ID}
-            <PanelCard {facility} {resolvedEventIds} onEdit={panelEditorActions.startPanelEdit} onRemove={handleDelete} />
+            <PanelCard {facility} onEdit={panelEditorActions.startPanelEdit} onRemove={handleDelete} />
           {:else}
           <FacilityCard
             {facility}
@@ -207,6 +210,7 @@
             onDelete={handleDelete}
             diagram={facilityDiagramsStore.get(facility.facilityId)}
             occupancy={blockOccupancy}
+            {signalAspects}
           />
           {/if}
         </li>

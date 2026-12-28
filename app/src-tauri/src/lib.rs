@@ -14,6 +14,7 @@ pub mod reread;
 mod board_write;
 mod events;
 mod live_values;
+mod readings;
 mod traffic;
 pub mod layout;
 pub mod node_tree;
@@ -341,6 +342,9 @@ pub fn run() {
             state.layout_changes.set_emitter(std::sync::Arc::new(
                 crate::layout_access::TauriLayoutChangeEmitter(app.handle().clone()),
             ));
+            state.readings.set_emitter(std::sync::Arc::new(
+                crate::readings::TauriReadingsEmitter(app.handle().clone()),
+            ));
             app.manage(state);
 
             // Build and set the native menu
@@ -467,7 +471,7 @@ pub fn run() {
             commands::sync_layout_drafts,          // Spec 018 / S6 bugfix: mirror frontend drafts into LayoutState
             commands::clear_layout_drafts,         // Spec 018 / S6 bugfix: drop LayoutState drafts on Discard / after Save
             commands::discard_captured_changes,    // Spec 022 S4: drop unsaved re-read captures
-            commands::channel_events::resolve_channel_event_ids,  // Spec 016 / S1: batch event ID resolution
+            commands::readings::get_readings,  // Spec 025: block, lamp and signal readings
             diagnostics::get_diagnostic_report,
             update_menu_state,
         ])

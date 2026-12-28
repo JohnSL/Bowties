@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 
 use super::compiler::BlockOccupancyEvents;
+use crate::channel_events::channel_state_events;
 use crate::layout::channels::{ChannelBinding, ChannelRole, InformationChannel};
 use crate::node_key::NodeKey;
 use crate::node_tree::{parse_event_id_hex, NodeConfigTree};
@@ -19,28 +20,10 @@ pub fn resolved_detection_events<'a>(
     channel: &InformationChannel,
     tree_of: impl Fn(&NodeKey) -> Option<&'a NodeConfigTree>,
 ) -> HashMap<String, String> {
-    let ChannelBinding::ConnectorInput { node_key, connector, input } = &channel.binding else {
+    if !matches!(channel.binding, ChannelBinding::ConnectorInput { .. }) {
         return HashMap::new();
-    };
-    let Ok(node_key) = NodeKey::parse(node_key) else {
-        return HashMap::new();
-    };
-    let Some(tree) = tree_of(&node_key) else {
-        return HashMap::new();
-    };
-    let Some(mapping) = detection_event_mapping(&channel.style) else {
-        return HashMap::new();
-    };
-    crate::channel_events::resolve_channel_event_ids(tree, connector, *input, &mapping)
-}
-
-fn detection_event_mapping(style: &str) -> Option<HashMap<String, u32>> {
-    match style {
-        "bod-block-detector-input" => {
-            Some(HashMap::from([("occupied".to_string(), 0), ("clear".to_string(), 1)]))
-        }
-        _ => None,
     }
+    channel_state_events(channel, tree_of)
 }
 
 /// A block's occupied/clear events; each is `None` when the block has no

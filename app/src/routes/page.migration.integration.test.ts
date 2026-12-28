@@ -56,6 +56,7 @@ beforeEach(() => {
     if (command === 'build_bowtie_catalog_command') return { bowties: [], built_at: '', source_node_count: 0, total_slots_scanned: 0 };
     if (['list_channels', 'list_pending_changes', 'get_known_layouts', 'list_connection_configs'].includes(command)) return [];
     if (command === 'get_recent_layout') return null;
+    if (command === 'get_readings') return { sequence: 0, readings: [] };
     return null;
   });
 });

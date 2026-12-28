@@ -1,11 +1,12 @@
 <script lang="ts" module>
-  export type ChannelStateIndicatorState = 'occupied' | 'clear' | 'lit' | 'unlit' | 'unknown' | 'no-config';
+  export type ChannelStateIndicatorState = 'occupied' | 'clear' | 'lit' | 'unlit' | 'aspect' | 'unknown' | 'unavailable';
 </script>
 
 <script lang="ts">
   /**
    * ChannelStateIndicator — the live-state dot for a channel: occupied / clear for a
-   * block, lit / unlit for a lamp, plus unknown and no-config. One look everywhere a
+   * block, lit / unlit for a lamp, `aspect` (neutral, no signal colors) for a signal, plus
+   * unknown and unavailable. One look everywhere a
    * channel's state is drawn (Channels panel rows, panel card tiles). Occupancy uses the
    * shared `--occupancy-*` colours from app.css, the same as the track diagram. `size="tile"`
    * draws every state at the larger tile size; the default keeps the row sizes.
@@ -66,7 +67,7 @@
     border: none;
     background: #555;
   }
-  .occupancy-indicator.no-config {
+  .occupancy-indicator.unavailable {
     border-style: dashed;
     border-color: var(--text-muted, #999);
     opacity: 0.6;

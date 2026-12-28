@@ -287,3 +287,7 @@ Rejected:
 A saved facility can change its signal type, and two LEDs and three use different styles. `SetChannelBinding` therefore takes an optional `style` beside the binding. Without it the channel keeps its style. A style change alone is an edit. The channel ID, name, role and slot membership are unchanged, which amends the "binding only" wording of the 2026-11-22 rebind rule.
 
 Rejected: a separate set-style delta (the binding and style of a rebound signal must not be saved apart); deriving the style from the facility type on load (a second reader of the type, and `channels.yaml` would no longer describe the channel).
+
+## 2026-12-27 extension: the event-leaf mapping moved to the core
+
+`app/src/lib/utils/channelStyles.ts` is removed. A style's state-to-event-leaf mapping now lives only in `bowties_core::channel_events::channel_state_events`, because the backend decides readings (ADR-0021). The YAML style catalog remains the intended later home.

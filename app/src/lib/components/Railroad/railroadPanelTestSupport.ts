@@ -10,6 +10,8 @@ import { behaviorTemplatesStore } from '$lib/stores/behaviorTemplates.svelte';
 import type { InformationChannel } from '$lib/api/channels';
 import type { BlockSignalsPreview, BlockSignalsPreviewRequest, ListedBlock, SignalLamp, SignalType, TravelDirection } from '$lib/api/signaling';
 import { effectiveLayoutStore } from '$lib/layout';
+import { readingsStore } from '$lib/stores/readings.svelte';
+import type { ReadingReason, ReadingState } from '$lib/api/readings';
 import type { NodeRosterEntry } from '$lib/stores/nodeRoster.svelte';
 import { wiringFacts } from '../Panel/panelEditorTestSupport';
 import { LAMP_SETS } from '../BlockSignals/editorTestSupport';
@@ -196,22 +198,38 @@ export function mockIpc(invoke: Invoke, ipc: IpcStubs = {}) {
   });
 }
 
-export async function renderRailroadPanel(resolvedEventIds?: ReadonlyMap<string, Record<string, string>>) {
+/** Publish a whole snapshot, as the backend would: channelId → state. Channels left out are unheard. */
+export function publishReadings(states: Record<string, ReadingState>) {
+  readingsStore.apply({
+    sequence: ++publishedSequence,
+    readings: Object.entries(states).map(([channelId, state]) => ({ channelId, state, appearanceCurrent: true })),
+  });
+}
+let publishedSequence = 0;
+
+/** Publish a whole snapshot of channels that have no state: channelId → why. */
+export function publishReasons(reasons: Record<string, ReadingReason>) {
+  readingsStore.apply({
+    sequence: ++publishedSequence,
+    readings: Object.entries(reasons).map(([channelId, reason]) => ({ channelId, reason, appearanceCurrent: true })),
+  });
+}
+
+export async function renderRailroadPanel() {
   await behaviorTemplatesStore.loadBehaviorTemplates();
   // the route supplies Used by from the facade; do the same here
   const usedBy = (channelId: string) => effectiveLayoutStore.channelUsedBy(channelId);
-  render(RailroadPanel, { props: { nodeName: stubNodeName, resolvedEventIds, usedBy } });
+  render(RailroadPanel, { props: { nodeName: stubNodeName, usedBy } });
 }
 
 export async function openEditor(
   invoke: Invoke,
   name = 'Cedar Hill — Eastward',
-  resolvedEventIds?: ReadonlyMap<string, Record<string, string>>,
   ipc: IpcStubs = {},
 ) {
   channelsStore.hydrateBaseline(blocks);
   mockIpc(invoke, ipc);
-  await renderRailroadPanel(resolvedEventIds);
+  await renderRailroadPanel();
   await fireEvent.click(screen.getByTestId('add-facility-button'));
   await startBlockSignals(name);
   return screen.getByRole('dialog', { name: /new automatic block signals/i });

@@ -17,7 +17,7 @@
   import SelectBlockPicker from './SelectBlockPicker.svelte';
   import HelpTip from './HelpTip.svelte';
   import RowMenu, { type RowMenuItem } from './RowMenu.svelte';
-  import { OCCUPANCY_LABEL, occupancyOf, occupancyStatus, type BlockOccupancyMap } from './occupancy';
+  import { occupancyOf, occupancyStatus, occupancyText, type BlockOccupancyMap } from './occupancy';
   import { trackInputFor } from './trackInput';
   import { DEFAULT_TURNOUT_SHAPE, type TrackSelection, type TurnoutShape } from './trackGeometry';
 
@@ -334,7 +334,7 @@
             <thead><tr><th scope="col">Track</th><th scope="col">Observed</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
             <tbody bind:this={trackBody}>
               {#each view.blocks as block, index (block.blockId)}
-                {@const state = occupancyOf(occupancy, block.blockId)}
+                {@const observed = occupancyOf(occupancy, block.blockId)}
                 <tr
                   class="block-row"
                   class:selected={selection?.kind === 'block' && selection.blockId === block.blockId}
@@ -358,8 +358,8 @@
                   </td>
                   <td>
                     <span class="observed">
-                      <span class="dot {state}" role="img" aria-label={`${block.name}: ${OCCUPANCY_LABEL[state].toLowerCase()}`} title={OCCUPANCY_LABEL[state]}></span>
-                      {#if state !== 'unavailable'}<span class="small" aria-hidden="true">{OCCUPANCY_LABEL[state]}</span>{/if}
+                      <span class="dot {observed.state}" role="img" aria-label={occupancyText(block.name, observed)} title={observed.label}></span>
+                      <span class="small" aria-hidden="true">{observed.label}</span>
                     </span>
                   </td>
                   <td>

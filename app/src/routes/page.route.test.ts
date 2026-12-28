@@ -12,7 +12,7 @@ import { bowtieMetadataStore } from '$lib/stores/bowtieMetadata.svelte';
 import { connectorSelectionsStore } from '$lib/stores/connectorSelections.svelte';
 import { pendingChangesStore } from '$lib/stores/pendingChanges.svelte';
 import { channelsStore } from '$lib/stores/channels.svelte';
-import { eventStateStore } from '$lib/stores/eventState.svelte';
+import { readingsStore } from '$lib/stores/readings.svelte';
 import { resetLayoutOpenPhase } from '$lib/stores/layoutOpenLifecycle';
 import { nodeRereadStore } from '$lib/stores/nodeReread.svelte';
 import { mismatchesStore } from '$lib/stores/mismatches.svelte';
@@ -102,7 +102,11 @@ const {
 }));
 
 vi.mock('@tauri-apps/api/core', () => ({
-  invoke: invokeRef,
+  // Most per-test stubs answer null for commands they don't care about; the
+  // backend always has a readings snapshot.
+  invoke: async (...args: [string, unknown?]) =>
+    (await invokeRef(...args)) ??
+    (args[0] === 'get_readings' ? { sequence: 0, readings: [] } : null),
 }));
 
 vi.mock('@tauri-apps/api/event', () => ({
@@ -800,20 +804,23 @@ describe('+page Railroad tab (Spec 015 / S1)', () => {
 });
 
 describe('+page disconnect lifecycle (Spec 016 / S2)', () => {
-  it('clears the event state store when disconnecting via the menu', async () => {
+  it('drops the readings when disconnecting via the menu', async () => {
     // Layout context seeded in beforeEach uses mode='legacy_file' →
     // hasLayoutFile=false, so disconnect takes the no-layout branch which
     // calls the `clearLiveState` lambda. This test exercises that wiring.
     render(Page);
     await waitFor(() => expect(eventHandlers.has('menu-disconnect')).toBe(true));
 
-    // Seed PCER events as if the bus had been active during this session.
-    eventStateStore.record('0501010101000001', 1000);
-    eventStateStore.record('0501010101000002', 2000);
-    expect(eventStateStore.size).toBe(2);
+    // Seed readings as if the bus had been active during this session.
+    readingsStore.apply({ sequence: 1, readings: [{ channelId: 'ch-1', state: 'occupied', appearanceCurrent: true }] });
+    expect(readingsStore.readings.size).toBe(1);
 
     invokeRef.mockImplementation(async (command: string) => {
-      if (command === 'disconnect_lcc') return null;
+      if (command === 'disconnect_lcc') {
+        // the backend publishes an empty snapshot as the session ends
+        await eventHandlers.get('readings-changed')!({ payload: { sequence: 2, readings: [] } });
+        return null;
+      }
       if (command === 'list_pending_changes') return [];
       return null;
     });
@@ -821,7 +828,7 @@ describe('+page disconnect lifecycle (Spec 016 / S2)', () => {
     await eventHandlers.get('menu-disconnect')!({ payload: null });
 
     await waitFor(() => {
-      expect(eventStateStore.size).toBe(0);
+      expect(readingsStore.readings.size).toBe(0);
     });
   });
 
@@ -844,61 +851,27 @@ describe('+page disconnect lifecycle (Spec 016 / S2)', () => {
   });
 });
 
-describe('+page channel resolution timing (Spec 017 / S1)', () => {
-  it('re-resolves channel event IDs after live node discovery without a CDI read', async () => {
-    // Reproduces the Spec 016 timing gap: on connect with a saved layout, the
-    // resolve $effect ran once with empty backend state, then never re-ran
-    // because nodeTreeStore.trees.size did not change on discovery. Channels
-    // stayed at 'unknown' until the user forced a CDI read.
-    //
-    // S1 fix: depend on `nodeRoster.liveEntries.length` so the effect re-runs
-    // each time a live proxy is registered — backend proxies are seeded with
-    // the saved tree at register time (node_registry.rs L100), so resolution
-    // succeeds with no CDI read in the path.
-
+describe('+page readings (Spec 025 / S1)', () => {
+  it('fetches the readings on start and applies what the backend publishes afterwards', async () => {
+    readingsStore.reset();
     invokeRef.mockImplementation(async (command: string) => {
-      if (command === 'get_connection_status') {
-        return { connected: true, config: { name: 'Bench Bus' } };
+      if (command === 'get_readings') {
+        return { sequence: 1, readings: [{ channelId: 'ch-1', state: 'clear', appearanceCurrent: true }] };
       }
       if (command === 'list_pending_changes') return [];
-      if (command === 'resolve_channel_event_ids') return [];
-      if (command === 'register_node') return null;
       return null;
     });
 
-    // Seed a channel via the listChannels IPC so it survives the route's
-    // automatic `channelsStore.loadChannels()` on layout mount.
-    listChannelsRef.mockImplementation(async () => [{
-      id: 'ch-1',
-      name: 'East Block',
-      role: 'block-occupancy',
-      style: 'bod-block-detector-input',
-      ownership: 'hardware-owned',
-      binding: { kind: 'connectorInput', nodeKey: '09.00.99.05.01.C1', connector: 'connector-a', input: 1 },
-    }]);
-
     render(Page);
-    await waitFor(() => expect(eventHandlers.has('lcc-node-discovered')).toBe(true));
-    // Wait for the channels store to hydrate from the mocked IPC so the
-    // effect's `channels.length > 0` precondition holds before discovery.
-    await waitFor(() => expect(channelsStore.channels.length).toBeGreaterThan(0));
+    await waitFor(() => expect(readingsStore.readings.get('ch-1')?.state).toBe('clear'));
 
-    // Clear the invoke history so we only see calls triggered by discovery.
-    invokeRef.mockClear();
-
-    await discoverJmriNode();
-
-    // After discovery, the resolve effect must re-run and call the IPC.
-    await waitFor(() => {
-      const calls = invokeRef.mock.calls.map((c) => c[0]);
-      expect(calls).toContain('resolve_channel_event_ids');
+    await eventHandlers.get('readings-changed')!({
+      payload: { sequence: 2, readings: [{ channelId: 'ch-1', state: 'occupied', appearanceCurrent: true }] },
     });
-
-    // And no CDI read should be needed to make that happen.
-    const calls = invokeRef.mock.calls.map((c) => c[0]);
-    expect(calls).not.toContain('read_all_config_values');
+    expect(readingsStore.readings.get('ch-1')?.state).toBe('occupied');
   });
 });
+
 describe('+page node overview (Spec 022 / S1)', () => {
   const nodeId = '02.01.57.00.00.01';
 

@@ -188,7 +188,11 @@ After **Done**, the facility appears on Railroad and contributes to your unsaved
 
 Check write failures and pending changes. Successful writes are not an independent read-back verification: Bowties does not yet reread all facility settings to confirm them.
 
-The card also shows the track diagram and available live occupancy. Occupancy reports are not proof that all signal configuration has been written successfully.
+The card also shows the track diagram with live occupancy. Each signal is drawn in the shape of its signal type, with its aspect named beside it: **Stop**, **Approach** or **Clear**. The lamps drawn lit are the ones expected for that aspect. The **Channels** panel names the same aspects.
+
+A signal that Bowties can't show reads **Unknown**, with no lamps lit. Point at it, or move to it with **Tab**, to see why, such as **Board offline** or **No answer**. An unavailable block explains itself the same way. If a change such as a new signal type isn't written yet, the signal still names its aspect but shows no lit lamps.
+
+An aspect is the one the Signal LCC has *selected*. It does not prove that the lamps are lit, or wired to the right pins or colors. An aspect or occupancy report is also not proof that the signal configuration has been written successfully.
 
 ![Panel and Automatic Block Signals cards showing Waiting, with the changes not yet written to each board](../images/block-signals-waiting.png)
 
@@ -247,7 +251,7 @@ Back up the layout folder before upgrading, and review warnings before saving a 
 
 - Facilities remain preview features, not complete railroad-design automation.
 - Supported channel and pin choices depend on board profiles and captured configuration.
-- Live occupancy requires incoming detector reports.
+- Live occupancy and signal aspects need a connection, and a board that answers or reports them.
 - Turnout placeholders do not provide live position detection.
 - Only the signal arrangement described above is currently supported.
 - Unapplied or failed configuration writes remain pending.

@@ -2,8 +2,8 @@
 //!
 //! `ConnectionSession` owns every resource that exists only while a single
 //! LCC connection is active: the transport connection itself, its transport
-//! handle, the event router, the peer-session registry, the active
-//! connection config, and the supervisor task that watches for unexpected
+//! handle, the event router, the peer-session registry, the readings service,
+//! the active connection config, and the supervisor task that watches for unexpected
 //! transport termination. `NodeRegistry` stays app-scoped (survives across
 //! connections) and is passed in explicitly wherever session cleanup needs
 //! to shut down its live actors.
@@ -18,6 +18,7 @@ use lcc_rs::{LccConnection, TransportHandle, TransportTermination};
 use crate::commands::ConnectionConfig;
 use crate::events::EventRouter;
 use crate::node_registry::NodeRegistry;
+use crate::readings::ReadingsService;
 
 /// Payload emitted to the frontend as `lcc-connection-lost` when the
 /// transport terminates unexpectedly. Never emitted for explicit disconnect.
@@ -34,6 +35,7 @@ pub struct ConnectionSession {
     pub event_router: Option<EventRouter>,
     pub sessions: Option<Arc<PeerSessionRegistry>>,
     pub active_config: ConnectionConfig,
+    readings: Option<ReadingsService>,
     supervisor: Option<JoinHandle<()>>,
 }
 
@@ -51,8 +53,14 @@ impl ConnectionSession {
             event_router,
             sessions,
             active_config,
+            readings: None,
             supervisor: None,
         }
+    }
+
+    /// Hand over the readings service, to be stopped with the session.
+    pub fn attach_readings(&mut self, service: ReadingsService) {
+        self.readings = Some(service);
     }
 
     /// Attach the termination-supervisor task spawned for this session.
@@ -71,11 +79,15 @@ impl ConnectionSession {
     }
 
     /// Run the full connection-scoped cleanup sequence exactly once: stop the
-    /// event router, shut down `NodeRegistry`'s live actors, close the
+    /// readings service (publishing empty readings), stop the event router, shut down `NodeRegistry`'s live actors, close the
     /// connection/transport, and shut down the peer-session registry.
     ///
     /// Consumes `self` so a session can only be cleaned up once.
     pub async fn cleanup(mut self, node_registry: &NodeRegistry) {
+        if let Some(readings) = self.readings.take() {
+            readings.stop().await;
+        }
+
         if let Some(mut router) = self.event_router.take() {
             router.stop().await;
         }
@@ -298,6 +310,52 @@ mod tests {
             0,
             "explicit disconnect must never emit lcc-connection-lost"
         );
+    }
+
+    #[tokio::test]
+    async fn ending_a_connection_publishes_empty_readings_and_nothing_after() {
+        use crate::readings::tests::{fake_bus, frame, settle, Recorder};
+        use crate::readings::ReadingsService;
+        use bowties_core::readings::{ChannelReading, ReadingState, ReadingValue};
+
+        for explicit in [true, false] {
+            let state = crate::state::AppState::new();
+            let recorder = Arc::new(Recorder::default());
+            state.readings.set_emitter(recorder.clone());
+            let (bus, _sent, transport) = fake_bus(8);
+            let (mut session, fail_handle) = build_session().await;
+            session.attach_readings(ReadingsService::start(transport, 0xAAA, &state));
+            state.readings.publish(vec![ChannelReading {
+                channel_id: "lamp".into(),
+                value: ReadingValue::State(ReadingState::Lit),
+                appearance_current: true,
+            }]);
+
+            if explicit {
+                session.cleanup(&state.node_registry).await;
+            } else {
+                let term_rx =
+                    session.transport_handle.as_ref().unwrap().subscribe_termination().unwrap();
+                let slot = Arc::new(RwLock::new(Some(session)));
+                let supervisor = spawn_termination_supervisor(
+                    slot,
+                    state.node_registry.clone(),
+                    term_rx,
+                    |_| {},
+                );
+                fail_handle.store(true, Ordering::Relaxed);
+                supervisor.await.unwrap();
+            }
+
+            let _ = bus.send(frame(lcc_rs::MTI::ProducerConsumerEventReport, 0x123, &[1; 8]));
+            *state.layout_write().await = None;
+            settle().await;
+            let seen = recorder.seen();
+            assert_eq!(seen.len(), 2, "explicit={explicit}");
+            assert!(seen[1].readings.is_empty());
+            assert_eq!(seen[1].sequence, seen[0].sequence + 1);
+            assert_eq!(state.readings.current(), seen[1]);
+        }
     }
 
     #[tokio::test]

@@ -1,117 +1,45 @@
 import { describe, it, expect } from 'vitest';
-import { deriveChannelState, channelStateLabel, channelStateClass } from './channelState';
+import { channelStateOfReading, channelStateLabel, channelStateClass } from './channelState';
+import type { Reading } from '$lib/api/readings';
 
-describe('deriveChannelState', () => {
-  const occupied = '0501010101000001';
-  const clear = '0501010101000002';
-  const lit = '0501010101000003';
-  const unlit = '0501010101000004';
+describe('channelStateOfReading', () => {
+  const base = { channelId: 'c', appearanceCurrent: true };
 
-  it('returns no-config when no event IDs provided (Spec 017 / S2)', () => {
-    const events = new Map<string, number>();
-    expect(deriveChannelState(events, undefined, undefined, 'block-occupancy')).toEqual({
-      kind: 'no-config',
-    });
+  it.each([
+    [undefined, 'Unknown'],
+    [{ ...base, reason: 'configNotRead' }, 'Configuration not read'],
+    [{ ...base, reason: 'eventsNotConfigured' }, 'Events not configured'],
+    [{ ...base, state: 'occupied' }, 'Occupied'],
+    [{ ...base, state: 'clear' }, 'Clear'],
+    [{ ...base, state: 'lit' }, 'Lit'],
+    [{ ...base, state: 'unlit' }, 'Unlit'],
+  ] as Array<[Reading | undefined, string]>)('shows %j as %s', (reading, label) => {
+    expect(channelStateLabel(channelStateOfReading(reading, true))).toBe(label);
   });
 
-  it('returns unknown when both event IDs known but neither event seen', () => {
-    const events = new Map<string, number>();
-    expect(deriveChannelState(events, occupied, clear, 'block-occupancy')).toEqual({
-      kind: 'unknown',
-    });
+  it.each(['stop', 'approach', 'clear'] as const)('reads %s as an aspect on a signal channel', (state) => {
+    const shown = channelStateOfReading({ ...base, state }, true, 'signal-indication');
+    expect(shown).toEqual({ role: 'signal-indication', state, appearanceCurrent: true });
+    expect(channelStateClass(shown)).toBe('aspect');
   });
 
-  it('returns occupied when only occupied event seen (block-occupancy)', () => {
-    const events = new Map<string, number>([[occupied, 1000]]);
-    expect(deriveChannelState(events, occupied, clear, 'block-occupancy')).toEqual({
-      role: 'block-occupancy',
-      state: 'occupied',
-    });
+  it.each([true, false])('keeps appearanceCurrent %s on a signal aspect only', (appearanceCurrent) => {
+    const reading = { channelId: 'c', appearanceCurrent };
+    expect(channelStateOfReading({ ...reading, state: 'stop' }, true, 'signal-indication'))
+      .toHaveProperty('appearanceCurrent', appearanceCurrent);
+    expect(channelStateOfReading({ ...reading, state: 'occupied' }, true, 'block-occupancy'))
+      .not.toHaveProperty('appearanceCurrent');
   });
 
-  it('returns clear when only clear event seen (block-occupancy)', () => {
-    const events = new Map<string, number>([[clear, 1000]]);
-    expect(deriveChannelState(events, occupied, clear, 'block-occupancy')).toEqual({
-      role: 'block-occupancy',
-      state: 'clear',
-    });
-  });
-
-  it('returns occupied when occupied is more recent', () => {
-    const events = new Map<string, number>([
-      [occupied, 2000],
-      [clear, 1000],
-    ]);
-    expect(deriveChannelState(events, occupied, clear, 'block-occupancy')).toEqual({
-      role: 'block-occupancy',
-      state: 'occupied',
-    });
-  });
-
-  it('returns clear when clear is more recent', () => {
-    const events = new Map<string, number>([
-      [occupied, 1000],
-      [clear, 2000],
-    ]);
-    expect(deriveChannelState(events, occupied, clear, 'block-occupancy')).toEqual({
-      role: 'block-occupancy',
-      state: 'clear',
-    });
-  });
-
-  it('returns clear when timestamps are equal (clear wins tie)', () => {
-    const events = new Map<string, number>([
-      [occupied, 1000],
-      [clear, 1000],
-    ]);
-    expect(deriveChannelState(events, occupied, clear, 'block-occupancy')).toEqual({
-      role: 'block-occupancy',
-      state: 'clear',
-    });
-  });
-
-  it('returns lit when only lit event seen (lamp-indicator)', () => {
-    const events = new Map<string, number>([[lit, 1000]]);
-    expect(deriveChannelState(events, lit, unlit, 'lamp-indicator')).toEqual({
-      role: 'lamp-indicator',
-      state: 'lit',
-    });
-  });
-
-  it('returns unlit when only unlit event seen (lamp-indicator)', () => {
-    const events = new Map<string, number>([[unlit, 1000]]);
-    expect(deriveChannelState(events, lit, unlit, 'lamp-indicator')).toEqual({
-      role: 'lamp-indicator',
-      state: 'unlit',
-    });
-  });
-
-  it('returns lit when lit is more recent (lamp-indicator)', () => {
-    const events = new Map<string, number>([
-      [lit, 2000],
-      [unlit, 1000],
-    ]);
-    expect(deriveChannelState(events, lit, unlit, 'lamp-indicator')).toEqual({
-      role: 'lamp-indicator',
-      state: 'lit',
-    });
-  });
-
-  it('returns unlit when unlit is more recent (lamp-indicator)', () => {
-    const events = new Map<string, number>([
-      [lit, 1000],
-      [unlit, 2000],
-    ]);
-    expect(deriveChannelState(events, lit, unlit, 'lamp-indicator')).toEqual({
-      role: 'lamp-indicator',
-      state: 'unlit',
-    });
+  it('is Not connected without a connection, whatever was last read', () => {
+    expect(channelStateLabel(channelStateOfReading({ ...base, state: 'occupied' }, false))).toBe('Not connected');
+    expect(channelStateLabel(channelStateOfReading(undefined, false))).toBe('Not connected');
   });
 });
 
 describe('channelStateLabel', () => {
   it('formats each arm of the discriminated union', () => {
-    expect(channelStateLabel({ kind: 'no-config' })).toBe('No config');
+    expect(channelStateLabel({ kind: 'unavailable', reason: 'noAnswer' })).toBe('No answer');
     expect(channelStateLabel({ kind: 'unknown' })).toBe('Unknown');
     expect(channelStateLabel({ role: 'block-occupancy', state: 'occupied' })).toBe('Occupied');
     expect(channelStateLabel({ role: 'block-occupancy', state: 'clear' })).toBe('Clear');
@@ -122,7 +50,7 @@ describe('channelStateLabel', () => {
 
 describe('channelStateClass', () => {
   it('returns the discriminator-or-state string', () => {
-    expect(channelStateClass({ kind: 'no-config' })).toBe('no-config');
+    expect(channelStateClass({ kind: 'unavailable', reason: 'noAnswer' })).toBe('unavailable');
     expect(channelStateClass({ kind: 'unknown' })).toBe('unknown');
     expect(channelStateClass({ role: 'block-occupancy', state: 'occupied' })).toBe('occupied');
     expect(channelStateClass({ role: 'block-occupancy', state: 'clear' })).toBe('clear');
