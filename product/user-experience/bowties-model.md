@@ -170,7 +170,18 @@ each board, then resets only the claimed slots and removes the facility and
 its signal channels; the shared blocks and detectors stay.
 
 On the Railroad tab, the facility card draws the same track diagram,
-read-only, with live occupancy. It does not show signal aspects yet.
+read-only, with live occupancy. Each signal is drawn as its signal type with
+the lamps expected for its aspect lit and the aspect named beside it; the
+Channels panel names the same aspects. A signal or block with no state reads
+as unavailable and gives its reason on hover or keyboard focus. An aspect is
+the one the Signal LCC has selected, not proof that lamps are lit.
+
+## Live State
+
+On connect, Bowties asks the boards for the state of each block, lamp and
+signal whose events it knows from configuration it already holds, and keeps it
+current from event reports. It only asks, and sends nothing that could change
+the layout. Where there is no state, every screen says why (ADR-0021).
 
 Automatic Block Signals is additive: Block Indicator facilities, lamps,
 blocks and detectors are unchanged.

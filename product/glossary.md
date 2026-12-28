@@ -149,7 +149,7 @@ A named position within a **Facility**, carrying a producer/consumer designation
 _Avoid_: "slot" alone (qualify as "facility slot" or "CDI slot"), placeholder, hole
 
 **Role** (Channel Role):
-What a **Channel** does in the layout — its state vocabulary plus the slot-binding contract. A **Facility Slot** binds by role. Examples: `block-occupancy` (states `unknown` / `occupied` / `clear`); `lamp-indicator` (states `unknown` / `lit` / `unlit`); future `signal-aspect-3-color`. Every role includes `unknown` as a first-class state for "no observation yet". State values name real-world intent, never electrical or boolean abstractions (`true`/`false`, `on`/`off`). Roles are declared in Rust code (typed enums for exhaustive match safety); state-vocabulary changes are a code change, not a YAML change. Internally a role corresponds to an interface in the OO sense; user-facing language is always "role".
+What a **Channel** does in the layout — its state vocabulary plus the slot-binding contract. A **Facility Slot** binds by role. Examples: `block-occupancy` (states `unknown` / `occupied` / `clear`); `lamp-indicator` (states `unknown` / `lit` / `unlit`); `signal-indication` (a **Reading** is `stop` / `approach` / `clear`). Every role includes `unknown` as a first-class state for "no observation yet". State values name real-world intent, never electrical or boolean abstractions (`true`/`false`, `on`/`off`). Roles are declared in Rust code (typed enums for exhaustive match safety); state-vocabulary changes are a code change, not a YAML change. Internally a role corresponds to an interface in the OO sense; user-facing language is always "role".
 _Avoid_: channel type (pre-018 term, retired), kind, classification, role (in another sense — e.g., "event role" is a separate Spec 014 concept; qualify when both are in scope)
 
 **Style** (Channel Style):
@@ -193,7 +193,7 @@ Which Signal LCC Logic conditional slots each Bowties Logic group occupies on on
 _Avoid_: slot allocation, conditional numbering
 
 **Track Diagram**:
-The drawing of a facility's blocks in travel order, with joins, turnouts, the entrance and exit ends and each **Signal** at its position. The editor's Blocks, Aspects and Wiring steps draw it interactively; the **Railroad Tab** facility card draws the same diagram read-only, with live occupancy.
+The drawing of a facility's blocks in travel order, with joins, turnouts, the entrance and exit ends and each **Signal** at its position. The editor's Blocks, Aspects and Wiring steps draw it interactively; the **Railroad Tab** facility card draws the same diagram read-only, with live occupancy and each **Signal**'s **Aspect**.
 _Avoid_: track plan, schematic
 
 **Aspect**:
