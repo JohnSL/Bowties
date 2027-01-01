@@ -1,9 +1,6 @@
 # Tower LCC+Q Logic, Starting with APB: Feature Proposal
 
-Status: **proposed input for `speckit.specify`** (2026-12-26).
-Can start now: the logic engine (stages 1 and 2).
-Start after Spec 024 (three-pin signal types and both directions) is merged: anything
-that changes Automatic Block Signals (stages 3 and 4).
+Status: **stages 1 and 2 done** by [Spec 026](spec.md) (2027-01-01). Stages 3 and 4 are input for the next spec.
 Part of: [Layout Logic: One Model, Several Places to Run](layout-logic-direction.md), as its
 first step.
 

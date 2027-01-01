@@ -121,9 +121,9 @@
     3. Test against the first real multi-binding scenario.
     3. When designed, restore an appropriate user-facing affordance (picker, row tooltip, and/or slot state) driven by the chosen mechanism.
 * Signaling UX — glossary gap in [product/glossary.md](../product/glossary.md)
-  * Root cause: **section** and **signalling system** are load-bearing terms in the [signaling UX charter](proposals/signaling-ux/goals-and-constraints.md) and [proposal](proposals/signaling-ux/signaling-ux-proposal.md) but have no glossary entries yet. (**Aspect** and **Indication** were added by Spec 020, and **Signal Type**, **Lamp**, **Head** and **Header** by Spec 024.)
+  * Root cause: **signalling system** is a load-bearing term in the [signaling UX charter](proposals/signaling-ux/goals-and-constraints.md) and [proposal](proposals/signaling-ux/signaling-ux-proposal.md) but has no glossary entry yet. (**Aspect** and **Indication** were added by Spec 020, **Signal Type**, **Lamp**, **Head** and **Header** by Spec 024, and **Section** by Spec 026.)
   * Follow-up:
-    1. Add glossary entries for the two remaining terms before the proposal is treated as settled.
+    1. Add the glossary entry before the proposal is treated as settled, and check that the proposal uses **Section** as the glossary defines it.
     2. Cross-reference the proposal §4 (system-level terms).
 * Signaling UX — extract the Signal-LCC manual's ABS/APB worked examples
   * Root cause: the manual's section 9, pages 35–47, contains worked ABS and APB configuration examples that were skipped in `profile-extractions/signal-lcc/recipes.yaml`. This is the highest-value gap in the current Signal-LCC profile extraction.
@@ -133,6 +133,9 @@
 * Bowtie catalog reads configuration through the effective view
   * The catalog (`app/src-tauri/src/commands/bowties.rs` ~385-450) builds its own overlay of Pending Changes on event leaves. Move it onto `LayoutState::effective_config_tree` (ADR-0015 2026-11-23) so unsaved drafts and Pending Changes resolve the same way for every backend reader.
   * The `modified_value` layer is gone (Spec 020 E3b-1) and `LayoutState` is the single owner of Pending Changes (E3b-0); this overlay is the last parallel reader. It already uses the shared still-waiting predicate.
+* `tools/tower-bench` is outside the complete test runner
+  * `app/run-all-tests.ps1` runs only Vitest, bowties-core, Tauri backend and lcc-rs, so a `bowties-core` or `lcc-rs` change can break the tool unnoticed. Add it as a suite, with its regression harness (`app/run-all-tests.Tests.ps1`), or decide that `product/quality/testing-strategy.md` asking for it is enough.
+  * In `trains.rs`, a power cut made before the "Cut the bus power" prompt is taken as the one asked for. The test then ends as Not proven with a misleading note. Count only restarts after the prompt.
 * Railroad editor walk-through tests time out under full-suite load
   * In full `npx vitest run`, `RailroadPanel.panel.integration.test.ts` "creates a Wired panel with three lamp channels…" and `RailroadPanel.integration.test.ts` "shows the rules of a joined block with a turnout on Aspects" exceed the 5 s default timeout (≈5.0–5.5 s); both pass alone in under 2 s. Seen 2026-11-26 after the shared `SignalLcc/PinGrid` landed.
   * Approach: follow the aiwiki/owners.md guidance — seed saved state (`railroadPanelTestSupport.seedSavedBlockSignals`-style) instead of walking every editor step, or split the walks; raise a per-test timeout only as a stopgap. The Panel create walk already carries a 15 s stopgap timeout (Spec 021 / S2); remove it once the walk is shortened. Spec 021 S4 added five more Panel walks (edit, same-board move, block removal, Cancel, Release) with the same 15 s stopgap.

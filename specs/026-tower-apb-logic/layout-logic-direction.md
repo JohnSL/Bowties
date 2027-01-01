@@ -112,7 +112,7 @@ Running STL that a modeler wrote by hand is not planned for any target except th
 
 | Step | Result | Notes |
 |---|---|---|
-| 1. Tower logic | Automaton, STL generator and simulator, proven with APB | [Proposed](tower-stl-logic-proposal.md) |
+| 1. Tower logic | Automaton, STL generator and simulator, proven with APB | Logic proven by [Spec 026](spec.md). Signals that obey it, and setup in Bowties, come next ([stages 3 and 4](tower-stl-logic-proposal.md#suggested-delivery-order)) |
 | 2. Computer logic | APB runs on the computer in place of a Tower. ABS and APB then run for signals on boards other than the Signal LCC | The second part moves the ABS aspect rules into the automaton |
 | 3. Custom logic | The language and its editor | Shaped by collected examples |
 | 4. Future node | Logic runs on a purpose-built board | Only if still wanted |

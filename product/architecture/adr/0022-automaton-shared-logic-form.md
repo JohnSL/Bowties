@@ -54,3 +54,13 @@ and a power cut. "False is the restrictive reading" therefore covers only what h
 been heard from. Holding at start-up is best effort: a detector that is silent then counts
 as its last state. Accepted, with no change to the generator. The automaton and simulator
 still start every input false. Evidence: `specs/026-tower-apb-logic/bench-record.md`.
+
+## 2027-01-01 extension: proven on a real Tower
+
+Every bench scenario matched the simulator, with faked occupancy and with real trains and
+power cuts, whole and split over two Logic groups. The approach stands.
+
+For later consumers of a Tower's outputs: after a restart the Tower announces its saved
+outputs before the program corrects them about 0.8 s later. "False is restrictive" does
+not cover this. The signal feature must decide how signals treat it. See
+[Tower LCC+Q Logic](../../hardware/tower-lcc-q/README.md).
