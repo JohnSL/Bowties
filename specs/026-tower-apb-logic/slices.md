@@ -2,7 +2,7 @@
 
 Branch: 026-tower-apb-logic
 Generated: 2026-12-27
-Status: 4/5 slices complete
+Status: 6/6 slices complete
 
 ## Architecture
 
@@ -44,9 +44,11 @@ flowchart LR
 | `bowties-core/src/automaton/model` | Does not exist | Describes, validates and runs an automaton |
 | `bowties-core/src/automaton/tower` | Does not exist | Board limits, addresses, program text, simulator |
 | `bowties-core/src/signaling/apb` | Does not exist | Turns a section into an automaton |
-| `bowties-core/examples/tower_apb` | Does not exist | Prints the JMRI entry sheet and bench scenarios |
+| `bowties-core/examples/tower_apb` | Does not exist | Prints the JMRI entry sheet |
+| `tools/tower-bench` | Does not exist | Loads a program into a real Tower, runs the bench scenarios and compares them with the simulator |
+| `lcc-rs/src/protocol/memory_config` | Reboot and factory reset commands have each other's codes | Each builds the right command |
 
-No app, IPC, layout file or protocol change. No seam in `aiwiki/seams.md` gains a Contributor or Consumer.
+No app, IPC or layout file change. The only `lcc-rs` change is the reset command fix (S5). No seam in `aiwiki/seams.md` gains a Contributor or Consumer.
 
 ### Behavior Summary
 
@@ -56,7 +58,8 @@ No app, IPC, layout file or protocol change. No seam in `aiwiki/seams.md` gains 
 | S2: First Tower check | The program runs on a real Tower and reacts to real detectors | Yes |
 | S3: Unknown means held | Neither direction is permitted when the direction can't be known | Yes |
 | S4: Any section length | A program prints for any section length, or says why it won't fit | Yes |
-| S5: Full bench proof | A real Tower is shown to behave as the simulator predicts | Yes |
+| S5: Bench runner | A developer runs the bench scenarios on a Tower with one command | Yes |
+| S6: Full bench proof | A real Tower is shown to behave as the simulator predicts | Yes |
 
 ---
 
@@ -68,16 +71,21 @@ No app, IPC, layout file or protocol change. No seam in `aiwiki/seams.md` gains 
 | S2 | First Tower check | HITL | S1 | done |
 | S3 | Unknown means held | AFK | S1 | done |
 | S4 | Any section length | AFK | S1 | done |
-| S5 | Full bench proof | HITL | S2, S3, S4 | sketched |
+| S5 | Bench runner | AFK | S2, S3, S4 | done |
+| S6 | Full bench proof | HITL | S5 | done |
 
 S3 and S4 may run before S2 if the Tower is not available, at the risk of rework.
 
-### Bench setup (S2 and S5)
+### Bench setup (S2 and S6)
 
 The bench is the four-block, two-direction ABS layout on real nodes. The Tower only listens to events, so no wiring changes and the ABS signals keep working. They do not react to the permissions yet. Testing has two passes:
 
 1. **Faked occupancy**: made-up event IDs in the Tower's Logic Inputs, sent from JMRI, for exact control of awkward cases. Nothing answers for them after a reboot, so each block reads occupied until its clear event is sent.
 2. **Real detectors**: each block detector's own clear and occupied events, with real trains. Only this pass shows what the Tower learns at start-up.
+
+All four detectors are wired to the Tower itself (Port I/O lines 1 to 4), so they always restart with it. A silent detector can only be tested with faked events, as S2 did.
+
+From S5, the runner replaces JMRI for the bench. It has its own GridConnect serial adapter, separate from JMRI's, so JMRI can stay open as an independent monitor.
 
 ### S1: A through train, end to end [AFK]
 
@@ -177,18 +185,52 @@ The bench is the four-block, two-direction ABS layout on real nodes. The Tower o
 - [x] S4-T3: `examples/tower_apb.rs`: optional group budget argument; the limit named in words
 - [x] S4-T4: Validate: `bowties-core` tests pass, the example runs, `aiwiki/owners.md` and the engine contract updated
 
-### S5: Full bench proof [HITL]
+### S5: Bench runner [AFK]
 
-**Intent**: A real Tower is shown to behave as the simulator predicts.
-**Boundary**: developer example → bench → `bench-record.md`
+**Intent**: A developer runs the bench scenarios on a real Tower with one command and gets a pass or fail for each.
+**Boundary**: `lcc-rs` (reset fix) → `tools/tower-bench`
 **Blocked by**: S2, S3, S4
-**Status**: sketched
+**Status**: done
+**Complexity**: large
+**User stories**: US3 (from spec.md)
 
 **Acceptance criteria**:
-- [ ] The sheet prints every scenario in [quickstart.md](quickstart.md), with expected results, for the number of blocks asked for
-- [ ] The record shows what the Tower did for each scenario on the four-block layout
-- [ ] The record shows compile success, input learning time, how long the out-of-date output announcement lasts, memory bits after a reboot and a power cut, and whether a saved input value is restored
-- [ ] Every difference from the simulator is resolved, or the approach is reconsidered, before later work starts
+- [x] Every scenario in [quickstart.md](quickstart.md) is defined once, and its expected results come from the simulator
+- [x] The runner takes its connection and the Tower's field addresses from a saved layout folder
+- [x] It loads the program and input events into the Tower, reads them back, reboots it and reports any syntax error
+- [x] Before its first write it saves the values it will replace, and one command puts them back
+- [x] It sends the faked occupancy events, watches the permission events, and asks the Tower for its output state when nothing should have changed
+- [x] A release 4 to 5 s after the section clears passes; an early, late, missing or extra event fails and is named
+- [x] When a step needs hands (trains, bus power) it says what to do, then carries on when it sees the result on the bus
+- [x] Each run leaves a timestamped log and a results table
+- [x] All of this is tested against a simulated Tower, with no hardware
+- [x] The reboot command sends `0xA9` and the factory reset sends `0xAA` with the node ID
+
+**Architecture note**: A developer tool beside `tools/cdi-probe`, so nothing for the bench ships in the app. It uses `bowties-core` for the program, the simulator and the layout files, and `lcc-rs` for the bus. It never sends a factory reset.
+
+One judge checks every scenario, faked or real: it records what happened on the bus with times, replays the same inputs and restarts through the simulator, and compares the permissions. So real trains need no script.
+
+**Tasks**:
+- [x] S5-T1: `lcc-rs` `memory_config.rs`: reboot is `0xA9`, factory reset is `0xAA` with the node ID
+- [x] S5-T2: `tools/tower-bench` `timeline.rs`: record of a run, and the judge that replays it through the simulator
+- [x] S5-T3: `scenario.rs`: the quickstart scenarios for any number of blocks
+- [x] S5-T4: `layout.rs`: connection, field addresses, faked and detector events from a layout folder
+- [x] S5-T5: `bus.rs`, `record.rs` and `program.rs`: load, read back, reboot, syntax result, backup and restore, against a simulated Tower
+- [x] S5-T6: `runner.rs` and `trains.rs`: scripted scenarios, and prompts that wait for the bus
+- [x] S5-T7: `report.rs`, `commands.rs`, `cli.rs` and `main.rs`: log, results table and commands; `README.md`
+- [x] S5-T8: Validate: `lcc-rs`, `bowties-core` and `tower-bench` tests pass, `aiwiki/owners.md`, quickstart and bench record updated
+
+### S6: Full bench proof [HITL]
+
+**Intent**: A real Tower is shown to behave as the simulator predicts.
+**Boundary**: bench runner → bench → `bench-record.md`
+**Blocked by**: S5
+**Status**: done
+
+**Acceptance criteria**:
+- [x] The record shows what the Tower did for each scenario on the four-block layout
+- [x] The record shows compile success, input learning time, how long the out-of-date output announcement lasts, memory bits after a reboot and a power cut, and whether a saved input value is restored
+- [x] Every difference from the simulator is resolved, or the approach is reconsidered, before later work starts
 
 **Architecture note**: This is the gate for the later signal and in-app features.
 
@@ -196,3 +238,7 @@ The bench is the four-block, two-direction ABS layout on real nodes. The Tower o
 <!-- Session: 2026-12-27 — Completed S2 on the Tower (bench-record.md). Accepted: start-up holding is best effort because the Tower remembers inputs, and the release delay is about 5 s (4 to 5 s). No code or generator change. Next: S3 or S4 (AFK). -->
 <!-- Session: 2026-12-27 — Completed S3: tests only (tests/apb_state_table.rs); the APB logic from S1 already met every criterion. Next: S4 (AFK). Its "split program behaves the same" check can reuse the Board harness in that file. -->
 <!-- Session: 2026-12-27 — Completed S4 (validated by the developer): programs split over Logic groups (6 blocks is the first to need two). Next: S5 (HITL, needs the Tower). For scenario 10, `-- 4 150` splits the four-block program into two groups. -->
+<!-- Session: 2026-12-27 — Merged main (Spec 025); the automaton ADR is now 0022. Split S5: the bench runner first (S5), then the bench proof (S6). Next: S5. -->
+<!-- Session: 2026-12-27 — Completed S5 against a simulated Tower only; no real adapter opened yet. Next: S6 (HITL, needs the Tower). Start with `check`, which only reads. To confirm on the board: it answers Identify Producers with Valid or Invalid, reports Build Successful after a reboot, and how it reacts to Update Complete. -->
+<!-- Session: 2026-12-28 — S6 on the Tower: `run` 11 of 11, `trains` T2, 8a and 8c passed (bench-record.md). Fixed: the runner did not make its output folder. Next: repeat `trains --only T1,8b`, then `restore`. -->
+<!-- Session: 2027-01-01 — Completed S6: T1 and 8b passed, settings restored. All slices done. Next: feature-finish. -->

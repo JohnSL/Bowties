@@ -2,7 +2,46 @@
 
 Expected results were written before the run, from the [spec's state table](spec.md#states-of-a-section).
 
-## Result
+## Bench runner results (2026-12-28 and 2027-01-01)
+
+**Every scenario passed.** The Tower behaved as the simulator predicts.
+
+Run with [`tools/tower-bench`](../../tools/tower-bench/README.md) on the same Tower and four
+blocks. The sections after this one are the earlier run by hand.
+
+**Faked occupancy** (`run`): 11 of 11 passed. That is scenarios 1 to 7, 9 and 11, and
+scenario 10 (1 and 6 again with the program split over two Logic groups).
+
+**Real detectors** (`trains`):
+
+| Test | Result | Seen |
+|---|---|---|
+| T1 Eastbound train | Pass (2027-01-01) | W false as block 1 was occupied; W true 4.9 s after block 4 cleared; E never false |
+| T2 Westbound train | Pass | E false as block 4 was occupied; E true 4.5 s after block 1 cleared; W never false |
+| 8a Power cut, train left in place | Pass | E and W stayed false |
+| 8b Power cut, train removed | Pass (2027-01-01) | E and W false at power-up; both true 6.1 s after Initialization Complete |
+| 8c Power cut, train added | Pass | Saved E and W true announced, both false 0.8 s later |
+
+T1 and 8b were first tried on 2026-12-28, when neither test was carried out as asked (the section
+was not empty for T1, and no train was detected before the cut for 8b).
+
+Times after Initialization Complete:
+
+| What | Seen |
+|---|---|
+| Program compiled | Yes, whole and split |
+| Real detector states reported after a power cut | 0.16 to 0.18 s |
+| Saved outputs announced | 0.2 to 0.3 s |
+| Out-of-date output corrected | 1.1 s, which is 0.8 s after it was announced (reboot and power cut) |
+| Release after a reboot with every remembered block clear | 6.1 s, which is 5.0 s after the correction |
+| Memory bits after a reboot | Not restored: the eastward bit was on, and E went false (scenario 9) |
+| Memory bits after a power cut | Not restored, from one power cycle on 2026-12-26 ([evidence](tower-stl-logic-proposal.md#bench-test-2026-12-26)). The runner's tests do not show it, as none cuts the power with a direction established |
+
+For that 0.8 s the Tower announces both directions as permitted with a train in the section.
+The spec accepts this for the program. Anything that later acts on the permissions, such as
+signals, has to allow for it.
+
+## Result of the run by hand
 
 Closed on 2026-12-27. Faked occupancy and one real detector (block 1, wired to the Tower)
 behaved as expected apart from the differences below. Not run: power cut with a real
@@ -129,7 +168,7 @@ listeners, such as signals, react to it too, and the detector sends again only o
 
 ### Override, by power cut
 
-The detector nodes start up at the same time as the Tower here, so they might answer late.
+The detectors are wired to the Tower, so they start up with it.
 
 | Step | Do | Expected | Seen |
 |---|---|---|---|
@@ -144,7 +183,7 @@ Give `I0.1` to `I0.3` their detectors' events too, write, and reboot the Tower.
 |---|---|---|---|
 | 1 | Reboot with the section empty | E true and W true once the Tower has its inputs and 5 s has passed | |
 | 2 | Run one eastbound train through | As the eastbound table: W false, then W true about 5 s after block 4 clears; E never false | |
-| 3 | With the section empty, turn one detector's node off, then reboot the Tower | E true and W true after the delay: the saved "clear" is used (see D1) | |
+| 3 | With the section empty, turn one detector's node off, then reboot the Tower | E true and W true after the delay: the saved "clear" is used (see D1) | Not possible here: every detector is wired to the Tower. Done with faked occupancy instead |
 
 ## Also record
 

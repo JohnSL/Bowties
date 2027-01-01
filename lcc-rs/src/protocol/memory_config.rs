@@ -4,6 +4,7 @@
 //! configuration data and CDI from nodes.
 
 use crate::protocol::frame::GridConnectFrame;
+use crate::types::NodeID;
 use crate::{Error, Result};
 
 /// Memory address space identifiers
@@ -415,25 +416,28 @@ impl MemoryConfigCmd {
         GridConnectFrame::create_datagram_frames(source_alias, dest_alias, data)
     }
 
-    /// D22: Build a Factory Reset (Reboot) command.
+    /// D22: Build a Factory Reset command, which erases the node's configuration.
     ///
-    /// Sends `[0x20, 0xA9]` to request the node perform a factory reset.
+    /// Sends `[0x20, 0xAA]` and the target's own NodeID, which the node checks
+    /// before it resets. OpenMRN: `MemoryConfigDefs::COMMAND_FACTORY_RESET`.
     pub fn build_factory_reset(
         source_alias: u16,
         dest_alias: u16,
+        node_id: NodeID,
     ) -> Result<Vec<GridConnectFrame>> {
-        let data = vec![0x20, 0xA9];
+        let mut data = vec![0x20, 0xAA];
+        data.extend_from_slice(node_id.as_bytes());
         GridConnectFrame::create_datagram_frames(source_alias, dest_alias, data)
     }
 
-    /// D22: Build a Reboot/Reset command.
+    /// D22: Build a Reboot command, which keeps the node's configuration.
     ///
-    /// Sends `[0x20, 0xAA]` to request the node reboot without factory reset.
+    /// Sends `[0x20, 0xA9]`. OpenMRN: `MemoryConfigDefs::COMMAND_RESET`.
     pub fn build_reboot(
         source_alias: u16,
         dest_alias: u16,
     ) -> Result<Vec<GridConnectFrame>> {
-        let data = vec![0x20, 0xAA];
+        let data = vec![0x20, 0xA9];
         GridConnectFrame::create_datagram_frames(source_alias, dest_alias, data)
     }
 
@@ -1200,16 +1204,17 @@ mod tests {
 
     #[test]
     fn test_build_factory_reset() {
-        let frames = MemoryConfigCmd::build_factory_reset(0x100, 0x200).unwrap();
+        let node_id = NodeID::new([0x02, 0x01, 0x57, 0x40, 0x02, 0xD7]);
+        let frames = MemoryConfigCmd::build_factory_reset(0x100, 0x200, node_id).unwrap();
         assert_eq!(frames.len(), 1);
-        assert_eq!(frames[0].data, vec![0x20, 0xA9]);
+        assert_eq!(frames[0].data, vec![0x20, 0xAA, 0x02, 0x01, 0x57, 0x40, 0x02, 0xD7]);
     }
 
     #[test]
     fn test_build_reboot() {
         let frames = MemoryConfigCmd::build_reboot(0x100, 0x200).unwrap();
         assert_eq!(frames.len(), 1);
-        assert_eq!(frames[0].data, vec![0x20, 0xAA]);
+        assert_eq!(frames[0].data, vec![0x20, 0xA9]);
     }
 
     #[test]
