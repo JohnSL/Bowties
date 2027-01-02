@@ -1,6 +1,7 @@
 #!/usr/bin/env pwsh
 # Create a new feature
-[CmdletBinding()]
+# No positional binding: otherwise a description without -Number binds to Number
+[CmdletBinding(PositionalBinding = $false)]
 param(
     [switch]$Json,
     [string]$ShortName,
@@ -18,7 +19,7 @@ if ($Help) {
     Write-Host "Options:"
     Write-Host "  -Json               Output in JSON format"
     Write-Host "  -ShortName <name>   Provide a custom short name (2-4 words) for the branch"
-    Write-Host "  -Number N           Specify branch number manually (overrides auto-detection)"
+    Write-Host "  -Number N           Use this number instead of the next free one (fails if already used)"
     Write-Host "  -Help               Show this help message"
     Write-Host ""
     Write-Host "Examples:"
@@ -59,69 +60,42 @@ function Find-RepositoryRoot {
     }
 }
 
-function Get-HighestNumberFromSpecs {
-    param([string]$SpecsDir)
-    
-    $highest = 0
-    if (Test-Path $SpecsDir) {
-        Get-ChildItem -Path $SpecsDir -Directory | ForEach-Object {
-            if ($_.Name -match '^(\d+)') {
-                $num = [int]$matches[1]
-                if ($num -gt $highest) { $highest = $num }
-            }
-        }
-    }
-    return $highest
-}
-
-function Get-HighestNumberFromBranches {
-    param()
-    
-    $highest = 0
-    try {
-        $branches = git branch -a 2>$null
-        if ($LASTEXITCODE -eq 0) {
-            foreach ($branch in $branches) {
-                # Clean branch name: remove leading markers and remote prefixes
-                $cleanBranch = $branch.Trim() -replace '^\*?\s+', '' -replace '^remotes/[^/]+/', ''
-                
-                # Extract feature number if branch matches pattern ###-*
-                if ($cleanBranch -match '^(\d+)-') {
-                    $num = [int]$matches[1]
-                    if ($num -gt $highest) { $highest = $num }
-                }
-            }
-        }
-    } catch {
-        # If git command fails, return 0
-        Write-Verbose "Could not check Git branches: $_"
-    }
-    return $highest
-}
-
-function Get-NextBranchNumber {
+# List every feature number already taken, as objects with Number and Source.
+# Covers spec folders plus local and remote branches, whatever their short name.
+function Get-UsedFeatureNumbers {
     param(
-        [string]$SpecsDir
+        [string]$SpecsDir,
+        [bool]$IncludeBranches
     )
 
-    # Fetch all remotes to get latest branch info (suppress errors if no remotes)
-    try {
-        git fetch --all --prune 2>$null | Out-Null
-    } catch {
-        # Ignore fetch errors
+    if (Test-Path $SpecsDir) {
+        Get-ChildItem -Path $SpecsDir -Directory | ForEach-Object {
+            if ($_.Name -match '^(\d+)-') {
+                [PSCustomObject]@{ Number = [int]$matches[1]; Source = "spec folder specs/$($_.Name)" }
+            }
+        }
     }
 
-    # Get highest number from ALL branches (not just matching short name)
-    $highestBranch = Get-HighestNumberFromBranches
+    if ($IncludeBranches) {
+        # Get latest remote branches (suppress errors if offline or no remotes)
+        try {
+            git fetch --all --prune 2>$null | Out-Null
+        } catch {
+            # Ignore fetch errors
+        }
 
-    # Get highest number from ALL specs (not just matching short name)
-    $highestSpec = Get-HighestNumberFromSpecs -SpecsDir $SpecsDir
-
-    # Take the maximum of both
-    $maxNum = [Math]::Max($highestBranch, $highestSpec)
-
-    # Return next number
-    return $maxNum + 1
+        # for-each-ref prints bare ref names. 'git branch' marks the current branch
+        # with '*' and branches checked out in other worktrees with '+'.
+        $refs = git for-each-ref --format='%(refname)' refs/heads refs/remotes
+        if ($LASTEXITCODE -ne 0) {
+            throw "Could not list Git branches, so the feature number can't be checked."
+        }
+        foreach ($ref in $refs) {
+            if ($ref -match '^refs/(?:heads|remotes/[^/]+)/((\d+)-.*)$') {
+                [PSCustomObject]@{ Number = [int]$matches[2]; Source = "branch $($ref -replace '^refs/(heads|remotes)/', '')" }
+            }
+        }
+    }
 }
 
 function ConvertTo-CleanBranchName {
@@ -206,14 +180,16 @@ if ($ShortName) {
     $branchSuffix = Get-BranchName -Description $featureDesc
 }
 
-# Determine branch number
+# Determine branch number, or check the one that was passed
+$usedNumbers = @(Get-UsedFeatureNumbers -SpecsDir $specsDir -IncludeBranches $hasGit)
 if ($Number -eq 0) {
-    if ($hasGit) {
-        # Check existing branches on remotes
-        $Number = Get-NextBranchNumber -SpecsDir $specsDir
-    } else {
-        # Fall back to local directory check
-        $Number = (Get-HighestNumberFromSpecs -SpecsDir $specsDir) + 1
+    $highest = ($usedNumbers | Measure-Object -Property Number -Maximum).Maximum
+    $Number = [int]$highest + 1
+} else {
+    $conflicts = @($usedNumbers | Where-Object { $_.Number -eq $Number })
+    if ($conflicts.Count -gt 0) {
+        Write-Error "Feature number $Number is already used by: $($conflicts.Source -join ', '). Omit -Number to use the next free number."
+        exit 1
     }
 }
 
