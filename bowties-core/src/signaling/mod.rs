@@ -1,13 +1,13 @@
-//! Pure, preview-only Automatic Block Signals policy.
+//! Pure signaling policy, with no I/O or bus operations.
 //!
-//! A request lists detected blocks in travel order, with hand-thrown turnouts
-//! in the blocks that contain them. [`chain`] derives one entrance signal per
-//! signal block and signaled direction, with the rules that decide its
-//! indication. S2 adds a read-only role/style/binding projection for the
-//! supported two-driver Signal-LCC display. Everything here is transient:
-//! this module creates no channel, claim, draft, patch, persistence record, or
-//! bus operation.
+//! For Automatic Block Signals, a request lists detected blocks in travel
+//! order, with hand-thrown turnouts in the blocks that contain them.
+//! [`chain`] derives one entrance signal per signal block and signaled
+//! direction, with the rules that decide its indication; [`compiler`] turns
+//! that into a preview and [`emit`] into node configuration. [`apb`] builds
+//! the Absolute Permissive Block automaton for a single-track section.
 
+pub mod apb;
 mod chain;
 pub(crate) use chain::signal_blocks;
 pub mod compiler;

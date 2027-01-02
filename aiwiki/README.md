@@ -43,6 +43,7 @@ What to read at each phase of a feature:
 | Vocabulary | `product/glossary.md` | Use canonical terms in code and output |
 | Constraints | `product/architecture/adr/` | Check for rejected approaches |
 | Node behavior | `product/hardware/signal-lcc/` | Signal-LCC capacity limits, aspect vs direct-lamp choice, conditional short-circuit semantics, cascade rules |
+| Node behavior | `product/hardware/tower-lcc-q/` | Tower LCC+Q restarts, saved inputs and outputs, loading STL |
 | Implementation | Layer-specific `.github/instructions/` file | Follow layer conventions |
 | Graduation | Run `/feature-finish` skill | Sync product/ and aiwiki/ before merge |
 

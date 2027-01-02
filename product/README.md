@@ -51,6 +51,7 @@ When current code, active tests, and `product/` disagree with older design or te
 ### Hardware Behavior
 
 - `product/hardware/signal-lcc/` — how the RR-CirKits Signal-LCC node actually behaves: capacity limits, Rule to Aspect, Direct Lamp Control, conditional evaluation and its short-circuit semantics, track-circuit cascade, and the UX implications for Bowties. Every claim cites the CDI, the manual, or a community source URL.
+- `product/hardware/tower-lcc-q/` — what a Tower LCC+Q was seen to do when running STL programs: what it keeps through a restart, out-of-date outputs at start-up, and how a program is loaded.
 
 ### User Experience
 

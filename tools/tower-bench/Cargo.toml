@@ -1,0 +1,30 @@
+[package]
+name = "tower-bench"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Developer tool that bench-tests a generated APB program on a real Tower LCC+Q"
+license = "MIT OR Apache-2.0"
+
+[lib]
+name = "tower_bench"
+path = "src/lib.rs"
+
+[[bin]]
+name = "tower-bench"
+path = "src/main.rs"
+
+[dependencies]
+bowties-core = { path = "../../bowties-core" }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+clap = { version = "4.5", features = ["derive"] }
+lcc-rs = { path = "../../lcc-rs" }
+serde = { version = "1", features = ["derive"] }
+serde_yaml_ng = "0.10"
+thiserror = "1.0"
+tokio = { version = "1.41", features = ["macros", "rt-multi-thread", "sync", "time"] }
+
+[dev-dependencies]
+async-trait = "0.1"
+tempfile = "3"
+tokio = { version = "1.41", features = ["test-util"] }

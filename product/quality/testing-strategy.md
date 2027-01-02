@@ -177,6 +177,18 @@ Use `lcc-rs` tests for:
 
 Because `lcc-rs` is a reusable protocol library, it should carry stronger low-level test evidence than app glue code.
 
+### Developer Tool Tests
+
+The complete runner does not include `tools/**`. When a change touches `tools/tower-bench`, or the
+parts of `bowties-core` or `lcc-rs` it uses (automaton, Tower generator and simulator, layout
+files, memory configuration, transport), also run:
+
+```powershell
+cargo test --manifest-path tools\tower-bench\Cargo.toml
+```
+
+These tests need no hardware. Running the tool against a real Tower is a separate bench step.
+
 ## Choosing The Right Test
 
 Use this order when choosing a test seam:
