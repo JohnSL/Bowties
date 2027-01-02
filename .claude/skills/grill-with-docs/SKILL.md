@@ -5,11 +5,43 @@ description: Grilling session that challenges your plan against the existing dom
 
 <what-to-do>
 
-Interview me relentlessly about every aspect of this plan until we reach a shared understanding. Walk down each branch of the design tree, resolving dependencies between decisions one-by-one. For each question, provide your recommended answer.
+Interview me relentlessly about this plan until we reach a shared understanding. Map it as a **design tree**: every decision branches into the decisions that depend on it.
 
-Ask the questions one at a time, waiting for feedback on each question before continuing.
+### Work in rounds
 
-If a question can be answered by exploring the codebase, explore the codebase instead.
+The **frontier** is every decision whose prerequisites are already settled: the questions you can ask now without guessing at answers you haven't heard. Ask the whole frontier in one round, then wait for my answers. If a question depends on another question that is still open, save it for a later round.
+
+If I ask for one question at a time, do that instead.
+
+Write each round as a plain chat message in this format:
+
+```
+❓ **Q1** - **<question title>**: <question, with choices if useful>
+
+➡️ <your recommended answer, and why>
+
+---
+
+❓ **Q2** - **<question title>**: <question, with choices if useful>
+
+➡️ <your recommended answer, and why>
+```
+
+- Number questions continuously across rounds, so "Q7" always means one question.
+- Word each question so that "yes" accepts your recommendation.
+- After each round, work out the frontier again. If an answer changes an earlier decision, say so and reopen it.
+
+### Facts are your job, decisions are mine
+
+Look up anything the code, `product/`, `aiwiki/`, the ADRs, existing specs or open `kind/idea` issues can answer. Don't ask me for it. When a lookup means reading three or more files, use an `Explore` subagent and work from its summary.
+
+Put every decision to me and wait. Never answer one on my behalf. If talking can't settle a question (it needs a bench test, a trace or a mockup), record it as open and carry on with the branches that don't depend on it.
+
+### Finishing
+
+The session is done when the frontier is empty: every branch visited, every fact looked up, nothing silently assumed. Then summarize the decisions and open items, and ask me to confirm that we have a shared understanding. Do not act on the plan before I confirm.
+
+Most decisions belong in neither the glossary nor an ADR, so they exist only in this conversation. Once I confirm, if this is a new feature without a spec, suggest running `/to-proposal` in this same conversation.
 
 </what-to-do>
 

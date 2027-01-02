@@ -695,6 +695,16 @@ second constraint-source contract.
 
 Skills that own specific workflow phases. Located in `.claude/skills/`.
 
+### grill-with-docs
+**Files:** `SKILL.md`, `ADR-FORMAT.md`, `GLOSSARY-FORMAT.md`
+**Purpose:** Interview that settles a feature idea or stress-tests a plan. Asks in rounds (every question whose prerequisites are settled), updates `product/glossary.md` inline and offers ADRs. Other decisions stay in the conversation.
+**Adapted from:** Matt Pocock's `grilling` and `domain-modeling` skills, merged into one file so it does not depend on loading other skills
+
+### to-proposal
+**Files:** `SKILL.md`, `PROPOSAL-FORMAT.md`
+**Purpose:** Writes up a `/grill-with-docs` conversation as the input to `/speckit.specify`, without a new interview. Labels items *Decided*, *Recommended* or *Open*, and checks for gaps and lost decisions.
+**Output:** `specs/proposals/<slug>-proposal.md`
+
 ### design
 **Files:** `SKILL.md`, `ASSESSMENT.md`, `SLICING.md`
 **Purpose:** Feature-scoped architecture assessment and vertical slice planning. Runs after `/plan`, before `/slices`. Evaluates module depth, placement compliance, ADR compliance, and defines vertical slices with HITL/AFK labels.

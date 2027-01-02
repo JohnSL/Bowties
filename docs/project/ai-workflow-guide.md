@@ -18,7 +18,8 @@ How to work with AI agents on Bowties. You own behavior and design decisions; th
 | Implement slices with TDD | `/build` skill |
 | See available work | `/whatsnext` prompt |
 | Review architecture | `/improve-codebase-architecture` skill |
-| Stress-test a plan | `/grill-with-docs` skill |
+| Work out a feature idea, or stress-test a plan | `/grill-with-docs` skill |
+| Turn a grilling session into a proposal | `/to-proposal` skill |
 | Prepare a release | `/release-prepare` then `/release-publish` skills |
 
 ### Bug fix or quick change flow
@@ -41,7 +42,7 @@ For non-trivial changes that touched multiple modules, run `/feature-finish` bef
 
 For larger work that needs planning:
 
-1. **`/speckit.specify`** — describe the feature. AI produces a spec. Review and refine.
+1. **`/speckit.specify`** — describe the feature, or give it the path of a proposal (see below). AI produces a spec. Review and refine.
 2. **`/speckit.clarify`** — AI identifies underspecified areas. You answer targeted questions.
 3. **`/speckit.plan`** — AI produces an implementation plan. Review and approve.
 4. **`/design`** — AI assesses architecture and validates the **slice set** (the roadmap) against placement rules and ADRs. It does *not* drill slices into tasks. Review findings and trade-offs.
@@ -54,7 +55,17 @@ For larger work that needs planning:
 
 Always run `/feature-finish` before merging so its updates are part of the squash — not a separate commit on main.
 
-You can use `/grill-with-docs` between steps 2-3 to stress-test the design against the glossary and past ADRs.
+You can also use `/grill-with-docs` between steps 2-3 to stress-test the spec against the glossary and past ADRs.
+
+### Writing a proposal first
+
+For a feature with real design choices, work out a proposal before step 1:
+
+1. **`/grill-with-docs`** — describe the idea. The AI researches the code and docs, then asks questions in rounds: every question it can ask now, each with a recommended answer. Reply by number ("1 yes, 2 the second option, 3 no, because..."). Say "one question at a time" if you prefer. It updates the glossary as terms are settled and offers ADRs when they are warranted.
+2. **`/to-proposal`** — run it in the **same conversation**, before `/clear`. It writes `specs/proposals/<slug>-proposal.md`, marking each item *Decided*, *Recommended* or *Open*, and lists where each decision landed. Check that list: most decisions exist nowhere else. In a long session, run it partway through and again at the end.
+3. **`/speckit.specify`** — give it the proposal's path. It creates the feature branch, and uncommitted files move to it, so don't commit the proposal, glossary or ADR edits to `main` first.
+
+Questions that talking can't settle, such as hardware behavior or how a screen should look, stay *Open* until a bench test or mockup answers them.
 
 ### Vertical slices and just-in-time tasking
 
@@ -196,7 +207,7 @@ Brainstorm ─► /specify ─► /clarify ─► /plan ─► /design ─► /s
 
 | Phase | What happens | Who drives | Artifacts |
 |-------|-------------|------------|-----------|
-| **Brainstorm** | Discuss the feature idea | You | Conversation only |
+| **Brainstorm** | Discuss the feature idea, optionally with `/grill-with-docs` then `/to-proposal` | AI asks, you decide | Conversation, or `specs/proposals/<slug>-proposal.md` |
 | **Specify** | `/speckit.specify` — AI creates spec | You describe, AI writes | `specs/NNN-feature/spec.md` |
 | **Clarify** | `/speckit.clarify` — AI asks targeted questions | AI asks, you answer | Updated `spec.md` |
 | **Plan** | `/speckit.plan` — AI creates implementation plan | AI proposes, you approve | `specs/NNN-feature/plan.md` |
@@ -213,7 +224,7 @@ Brainstorm ─► /specify ─► /clarify ─► /plan ─► /design ─► /s
 |-----------|------|
 | Bug fix | `/bugfix` → review analysis → approve → AI fixes → optional `/feature-finish` → merge |
 | Quick change | `/quickchange` → review analysis → approve → AI implements → optional `/feature-finish` → merge |
-| Feature | `/speckit.specify` → `/speckit.clarify` → `/speckit.plan` → `/design` → `/slices` → `/build` (multi-session) → `/feature-finish` → merge |
+| Feature | optional `/grill-with-docs` → `/to-proposal`, then `/speckit.specify` → `/speckit.clarify` → `/speckit.plan` → `/design` → `/slices` → `/build` (multi-session) → `/feature-finish` → merge |
 
 Run `/feature-finish` before merge whenever the change touched multiple modules or changed behavior. Skip it for trivial single-file fixes.
 
